@@ -148,8 +148,16 @@ func pppoeAccessReason(file *cliFile, live *liveState, base *liveInterface) stri
 	return ""
 }
 
+// pppoeMissing is why there is no dialling on a VPP without the plugin, which an older
+// installation does not build or load.
+const pppoeMissing = "VPP 没有加载 PPPoE 客户端插件（pppoeclient），不能新建拨号接口。" +
+	"用当前版本的安装器重新编译安装 VPP 后才能用"
+
 // pppoeCreate is the creation of a client on q.Parent, for CreateDevice.
 func pppoeCreate(file *cliFile, live *liveState, q DeviceRequest) (*pppoeConfig, error) {
+	if !live.PPPoEPlugin {
+		return nil, errors.New(pppoeMissing)
+	}
 	base, err := editable(file, live, strings.TrimSpace(q.Parent))
 	if err != nil {
 		return nil, err

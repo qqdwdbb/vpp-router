@@ -454,6 +454,8 @@ type State struct {
 	Pending          *Pending        `json:"pending"`
 	SecondsRemaining float64         `json:"seconds_remaining"`
 	Last             *Result         `json:"last"`
+	// PPPoEPlugin is whether VPP can dial PPPoE, so the page offers it.
+	PPPoEPlugin bool `json:"pppoe_plugin"`
 }
 
 func (s *Service) State() *State {
@@ -481,6 +483,7 @@ func (s *Service) stateLocked() *State {
 		state.Error = "读取 VPP 状态失败：" + err.Error()
 		return state
 	}
+	state.PPPoEPlugin = live.PPPoEPlugin
 	for _, iface := range live.Interfaces {
 		if iface.Name == "local0" {
 			continue

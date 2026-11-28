@@ -515,6 +515,8 @@ const DEVICE_HELP = {
   pppoe: '在以太网口或 VLAN 子接口上拨号（光猫设成桥接），新建的接口是 pppoeN，拨通后得到 IPv4 地址和默认路由，MTU 1492，TCP MSS 自动修正。拨号用的接口是出口时，pppoeN 也设为出口。IPv6 在 pppoeN 的“编辑”里设置 SLAAC 或 DHCPv6。',
 };
 
+const PPPOE_MISSING = 'VPP 没有加载 PPPoE 客户端插件（pppoeclient），不能拨号。用当前版本的安装器重新编译安装 VPP 后才能用。';
+
 const PPPOE_WARNING = '拨通后 PPPoE 的默认路由优先于 DHCP 给的默认路由，经默认出口的流量改走 pppoeN。原来接口的 DHCP 和出口不会自动取消，确认能上网后再在它的“编辑”里改掉。'
   + '端口转发、WireGuard 监听端口如果写的是原来接口的名字，要改到 pppoeN。';
 
@@ -529,7 +531,13 @@ function renderDevice() {
     const access = page.state.interfaces.filter(iface => !iface.reason && !iface.pppoe_reason && !iface.bvi);
     setOptions($('dev-parent'), access.map(iface => ({ value: iface.name, label: shown(iface.name) })));
   }
-  $('dev-add').disabled = !page.state || !!page.state.pending || page.busy;
+  // VPP installed before the PPPoE client plugin was added cannot dial.
+  const noPPPoE = !!page.state && page.state.pppoe_plugin === false;
+  const pppoeOption = $('dev-kind').querySelector('option[value="pppoe"]');
+  pppoeOption.disabled = noPPPoE;
+  pppoeOption.textContent = noPPPoE ? 'PPPoE 拨号（VPP 没有加载插件）' : 'PPPoE 拨号';
+  if (noPPPoE && kind === 'pppoe') $('dev-help').textContent = PPPOE_MISSING;
+  $('dev-add').disabled = !page.state || !!page.state.pending || page.busy || (noPPPoE && kind === 'pppoe');
 }
 
 function addDevice() {
