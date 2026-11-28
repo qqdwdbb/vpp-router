@@ -16,9 +16,21 @@ dnsmasq 或 strongSwan。
 - PIO 有效期/首选期来自租约剩余时间；同前缀续租只刷新变化的到期时间。
 - 只发布实际配置到 BVI 的前缀。重叠期保留仍有效的 PIO，VPN 池继续使用当前
   首选且已消费的前缀；旧前缀撤销后切换至新前缀，不根据未消费的新 PD 猜地址。
-- 前缀撤销、失效或指定 WAN 默认路由消失时，发送 L=1/A=1 的短 valid lifetime、preferred lifetime=0 PIO，撤销 on-link 路由并废弃旧 SLAAC 首选地址，
+- 前缀撤销、失效或指定 WAN 默认路由消失时，发送 L=1/A=1、preferred lifetime=0 的 PIO，撤销 on-link 路由并废弃旧 SLAAC 首选地址，
   同时撤销 VPN
-  IPv6 池，保留原 IPv4 池；清理等待期结束后删除旧 PIO。
+  IPv6 池，保留原 IPv4 池。
+- 撤销的 PIO 一直宣告到客户端可能不再首选它为止：取 VPP 最后宣告的首选期到期时刻，但至少
+  `deprecate_seconds`（默认 6 小时，覆盖镜像 LAN 地址的 RA，例如 dnsmasq `constructor:` 给的 6h），
+  最多 `deprecate_max_seconds`（默认 3 天）。只发一两个 RA 时，错过的客户端（休眠、Wi-Fi 丢包）会一直用
+  旧前缀做源地址，而运营商已经不再路由它。客户端按前缀更新地址的 lifetime，不管 RA 来自哪个路由器，所以
+  VPP 的 RA 也废弃从 dnsmasq 学到的地址；dnsmasq 2.90 自己不会持续宣告废弃的前缀（只在 vpp-host 的地址
+  消失时短暂发一次），它也不会再把它宣告成首选：vpp-host 的地址同样被 VPP 的 RA 废弃了。
+- VPP 把写明的有限 lifetime 从配置时起倒数，到 0 时记 BUG 日志，所以撤销期间每
+  `deprecate_refresh_seconds`（默认 30 分钟）重新下发一次，valid 最多 7200 秒（客户端反正只接受把 valid
+  降到 2 小时，RFC 4862 5.5.3 e），撤销期结束后删除 PIO。
+- 状态在 `/run` 里：同步程序重启后按原来的结束时刻接着宣告；VPP 重启后（CLI socket 变了）撤销中的前缀
+  立即重新下发，结束时刻不变；重启期间消失的前缀（重启前发布过、重启后不再委派）同样开始撤销。整机重启后
+  `/run` 清空，这些记录也没有了。
 - 状态存放 `/run`，只有状态变化才写 RAM 文件。同一 VPP 下重启同步程序会复用
   状态，不重新清除工作中的前缀。CLI socket 更换后重新建立发布状态。
 - VPP 读取失败时保留最近状态并重试，不把命令失败当成没有租约。

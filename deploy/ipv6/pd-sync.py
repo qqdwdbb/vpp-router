@@ -14,6 +14,18 @@ import threading
 import time
 
 LOG = logging.getLogger('vrouter-pd-sync')
+
+# A withdrawn prefix stays in the RA with preferred lifetime 0 for as long as clients may still
+# prefer an address from it: what VPP last advertised as its preferred lifetime, and at least
+# deprecate_seconds, which covers RA senders that mirror the LAN (dnsmasq's constructor gives
+# 6 hours). Clients that were asleep or missed an RA then still hear it once. VPP counts a
+# finite lifetime down from the time it is configured and logs a BUG when it would advertise
+# valid 0, so the command is issued again every deprecate_refresh_seconds with at most
+# DEPRECATED_VALID, which clients cap at two hours anyway (RFC 4862 5.5.3 e).
+DEPRECATE_SECONDS = 6 * 3600
+DEPRECATE_MAX_SECONDS = 3 * 86400
+DEPRECATE_REFRESH_SECONDS = 1800
+DEPRECATED_VALID = 7200
 def _shared_tool(name):
     installed = Path(__file__).resolve().parent / name
     if installed.is_file():
@@ -111,12 +123,35 @@ class Publisher:
         suffix = ' no-autoconfig' if no_autoconfig else ''
         return f"{2 * self.config['withdraw_seconds']} 0{suffix}"
 
+    def withdrawal(self, state, now):
+        """Start withdrawing a prefix: until when it is announced as deprecated."""
+        held = max(0, state.get('preferred_until', 0) - now)
+        hold = max(self.config.get('deprecate_seconds', DEPRECATE_SECONDS),
+                   min(held, self.config.get('deprecate_max_seconds', DEPRECATE_MAX_SECONDS)),
+                   self.config['withdraw_seconds'])
+        return {'phase': 'withdrawing', 'since': now, 'until': now + hold, 'issued': None}
+
+    def deprecated_lifetime(self, remaining):
+        """Lifetimes of a withdrawn prefix: preferred 0, valid until a little past its end."""
+        valid = int(min(DEPRECATED_VALID, max(0, remaining)) + 2 * self.config['withdraw_seconds'])
+        return f'{valid} 0'
+
     def sync(self, now=None):
         now = time.monotonic() if now is None else now
         generation = Path(self.config['vpp_socket']).stat().st_ino
         restarted = generation != self.generation
         if restarted:
-            self.managed = {prefix: {'phase': 'new', 'since': 0} for prefix in self.managed}
+            # VPP starts without our PIOs. Working prefixes are cleared and published again;
+            # withdrawn ones are announced again at once and keep their end.
+            managed = {}
+            for prefix, state in self.managed.items():
+                if state.get('phase') == 'withdrawing' and 'until' in state:
+                    managed[prefix] = dict(state, issued=None)
+                else:
+                    managed[prefix] = {'phase': 'new', 'since': 0}
+                    if 'preferred_until' in state:
+                        managed[prefix]['preferred_until'] = state['preferred_until']
+            self.managed = managed
             self.published.clear()
             self.generation = generation
             self.pool_routes, self.pool_gateway, self.pool_interface = [], None, None
@@ -135,17 +170,23 @@ class Publisher:
         if not gateway:
             active = {}
         # Remove expired publications before introducing the new pool.
+        refresh = self.config.get('deprecate_refresh_seconds', DEPRECATE_REFRESH_SECONDS)
         for prefix in list(self.managed):
             if prefix in active:
                 continue
             state = self.managed[prefix]
-            if state['phase'] != 'withdrawing':
-                self.command(prefix, self.withdrawal_lifetime())
-                self.managed[prefix] = {'phase': 'withdrawing', 'since': now}
+            if state['phase'] != 'withdrawing' or 'until' not in state:
+                # A withdrawal an older version started has no end yet: it gets one now.
+                state = self.withdrawal(state, now)
+                self.managed[prefix] = state
                 self.published.pop(prefix, None)
-            elif now - state['since'] >= self.config['withdraw_seconds']:
+            if now >= state['until']:
                 self.cli(f"ip6 nd {self.config['lan_interface']} no prefix {prefix}")
                 del self.managed[prefix]
+                continue
+            if state['issued'] is None or now - state['issued'] >= refresh:
+                self.command(prefix, self.deprecated_lifetime(state['until'] - now))
+                state['issued'] = now
         ready = {}
         for prefix, lifetimes in active.items():
             state = self.managed.get(prefix, {'phase': 'new', 'since': now})
@@ -169,6 +210,8 @@ class Publisher:
             if previous is None or any(abs(a-b) > 2 for a, b in zip(previous, expires)):
                 self.command(prefix, f'{valid} {preferred} off-link')
                 self.published[prefix] = expires
+                # Clients may prefer it until then, so a withdrawal is announced as long.
+                state['preferred_until'] = now + preferred
             if preferred > 0:
                 ready[prefix] = preferred
         # Keep both valid PIOs during overlap, but select a single preferred VPN pool.
@@ -265,6 +308,11 @@ def main():
         raise ValueError('interval_seconds out of range')
     if config['withdraw_seconds'] <= config['ra_max_interval_seconds']:
         raise ValueError('withdraw_seconds must exceed LAN maximum RA interval')
+    refresh = config.get('deprecate_refresh_seconds', DEPRECATE_REFRESH_SECONDS)
+    if not config['ra_max_interval_seconds'] < refresh <= DEPRECATED_VALID // 2:
+        raise ValueError('deprecate_refresh_seconds out of range')
+    if not 0 <= config.get('deprecate_seconds', DEPRECATE_SECONDS) <= config.get('deprecate_max_seconds', DEPRECATE_MAX_SECONDS):
+        raise ValueError('deprecate_seconds must not exceed deprecate_max_seconds')
     for key in ('lan_interface', 'wan_interface', 'prefix_group'):
         if not re.fullmatch(r'[A-Za-z0-9_.:/-]+', config[key]):
             raise ValueError('invalid ' + key)
