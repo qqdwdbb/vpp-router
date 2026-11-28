@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -61,7 +63,7 @@ func TestCreatePPPoEOnAnExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	create := "create pppoe client eth0.100 host-uniq 1 name pppoe0 username u@isp password s3cret use-peer-dns add-default-route4"
+	create := "create pppoe client eth0.100 host-uniq 1 name pppoe0 username u@isp password s3cret use-peer-dns add-default-route4 add-default-route6"
 	want := []string{create, "nat44 ei add interface address pppoe0", "set interface nat44 ei out pppoe0 output-feature"}
 	if !slices.Equal(sys.commands, want) {
 		t.Fatalf("commands %q", sys.commands)
@@ -172,14 +174,21 @@ func TestSetPPPoEAccount(t *testing.T) {
 	if read(t, path) != pppoeFile {
 		t.Fatalf("rollback left\n%s", read(t, path))
 	}
-	// IPv4 stays the client's; IPv6 can be set on the PPPoX interface.
+	// Both families are the client's: a PPPoX interface takes no RAs, so no SLAAC or DHCPv6.
 	if _, err := s.SetFamily("pppoe0", false, Family{Mode: modeDHCP}, "admin"); err == nil {
 		t.Fatal("IPv4 of pppoe0 changed")
 	}
-	if _, err := s.SetFamily("pppoe0", true, Family{Mode: modeSLAAC}, "admin"); err != nil {
+	for _, mode := range []string{modeSLAAC, modeDHCP6, modeNone} {
+		if _, err := s.SetFamily("pppoe0", true, Family{Mode: mode}, "admin"); err == nil {
+			t.Fatalf("IPv6 of pppoe0 set to %s", mode)
+		}
+	}
+	// SLAAC an older panel wrote there can be taken out.
+	s, sys, _ = setup(t, pppoeFile+"ip6 nd address autoconfig pppoe0 default-route\n", "")
+	sys.live = pppoeLive()
+	if _, err := s.SetFamily("pppoe0", true, Family{Mode: modeNone}, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	s.Rollback("admin")
 }
 
 func TestDeletePPPoE(t *testing.T) {
@@ -238,5 +247,145 @@ func TestCreatePPPoEWithoutThePlugin(t *testing.T) {
 	}
 	if len(sys.commands) != 0 || read(t, path) != installerFile {
 		t.Fatalf("commands %q, file\n%s", sys.commands, read(t, path))
+	}
+}
+
+// pppoeIPv6File has the installer's IPv6 lines on the interface the client will dial on.
+const pppoeIPv6File = installerFile + `enable ip6 interface eth0.100
+ip6 nd eth0.100 ra-suppress
+ip6 nd address autoconfig eth0.100 default-route
+dhcp6 pd client eth0.100 prefix group wan-pd
+enable ip6 interface loop0
+set ip6 address loop0 prefix group wan-pd ::1/64
+`
+
+const pdSyncConfig = `{
+  "lan_interface": "loop0",
+  "wan_interface": "eth0.100",
+  "prefix_group": "wan-pd"
+}
+`
+
+// setupPDSync is setup with pd-sync's configuration and a recorder of the commands run outside VPP.
+func setupPDSync(t *testing.T, content string) (*Service, *fakeSystem, string, string, *[]string) {
+	t.Helper()
+	s, sys, path := setup(t, content, "")
+	pdsync := filepath.Join(t.TempDir(), "router-pd-sync.json")
+	if err := os.WriteFile(pdsync, []byte(pdSyncConfig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.opts.PDSync, s.opts.PDSyncUnit = pdsync, "vpp-router-pd-sync.service"
+	var ran []string
+	s.run = func(name string, args ...string) error {
+		ran = append(ran, name+" "+strings.Join(args, " "))
+		return nil
+	}
+	return s, sys, path, pdsync, &ran
+}
+
+func TestCreatePPPoEMovesIPv6(t *testing.T) {
+	s, sys, path, pdsync, ran := setupPDSync(t, pppoeIPv6File)
+	if state := s.State(); !slices.ContainsFunc(state.Interfaces, func(v InterfaceView) bool { return v.Name == "eth0.100" && v.PD == "wan-pd" && v.PDSync }) {
+		t.Fatalf("eth0.100 does not show its delegation: %+v", state.Interfaces)
+	}
+	if _, err := s.CreateDevice(DeviceRequest{Kind: "pppoe", Parent: "eth0.100", Username: "u@isp", Password: "s3cret", IPv6: true}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	create := "create pppoe client eth0.100 host-uniq 1 name pppoe0 username u@isp password s3cret use-peer-dns add-default-route4 add-default-route6"
+	want := []string{create,
+		"dhcp6 pd client eth0.100 disable", "dhcp6 pd client pppoe0 prefix group wan-pd",
+		"ip6 nd address autoconfig eth0.100 disable", "ip6 nd address autoconfig eth0.100",
+		"nat44 ei add interface address pppoe0", "set interface nat44 ei out pppoe0 output-feature"}
+	if !slices.Equal(sys.commands, want) {
+		t.Fatalf("commands %q", sys.commands)
+	}
+	text := read(t, path)
+	if !strings.Contains(text, "ip6 nd address autoconfig eth0.100\n") || strings.Contains(text, "dhcp6 pd client eth0.100") ||
+		!strings.Contains(text, "\ndhcp6 pd client pppoe0 prefix group wan-pd\n") ||
+		strings.Index(text, create) > strings.Index(text, "dhcp6 pd client pppoe0") {
+		t.Fatalf("file\n%s", text)
+	}
+	if got := read(t, pdsync); got != strings.Replace(pdSyncConfig, `"eth0.100"`, `"pppoe0"`, 1) {
+		t.Fatalf("pd-sync\n%s", got)
+	}
+	if !slices.Equal(*ran, []string{"systemctl restart vpp-router-pd-sync.service"}) {
+		t.Fatalf("ran %q", *ran)
+	}
+	sys.commands, *ran = nil, nil
+	s.Rollback("admin")
+	wantUndo := []string{"set interface nat44 ei out pppoe0 output-feature del", "nat44 ei add interface address pppoe0 del",
+		"ip6 nd address autoconfig eth0.100 disable", "ip6 nd address autoconfig eth0.100 default-route",
+		"dhcp6 pd client pppoe0 disable", "dhcp6 pd client eth0.100 prefix group wan-pd",
+		"create pppoe client eth0.100 host-uniq 1 del"}
+	if !slices.Equal(sys.commands, wantUndo) {
+		t.Fatalf("undo %q", sys.commands)
+	}
+	if read(t, path) != pppoeIPv6File || read(t, pdsync) != pdSyncConfig || !slices.Equal(*ran, []string{"systemctl restart vpp-router-pd-sync.service"}) {
+		t.Fatalf("rollback left\n%s\n%s\nran %q", read(t, path), read(t, pdsync), *ran)
+	}
+}
+
+func TestCreatePPPoEKeepsIPv6Unless(t *testing.T) {
+	s, sys, path, pdsync, ran := setupPDSync(t, pppoeIPv6File)
+	if _, err := s.CreateDevice(DeviceRequest{Kind: "pppoe", Parent: "eth0.100", Username: "u", Password: "p"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(sys.commands, func(c string) bool { return strings.HasPrefix(c, "dhcp6") || strings.Contains(c, "autoconfig") }) {
+		t.Fatalf("commands %q", sys.commands)
+	}
+	// eth0.100 keeps its IPv6 default route, so the session does not add a second one.
+	if !strings.HasSuffix(sys.commands[0], " use-peer-dns add-default-route4") {
+		t.Fatalf("create %q", sys.commands[0])
+	}
+	if !strings.Contains(read(t, path), "dhcp6 pd client eth0.100 prefix group wan-pd\n") || read(t, pdsync) != pdSyncConfig || len(*ran) != 0 {
+		t.Fatalf("IPv6 moved without being asked\n%s", read(t, path))
+	}
+	// Nothing to move: no delegation on the interface.
+	s, _, path = setup(t, installerFile, "")
+	if _, err := s.CreateDevice(DeviceRequest{Kind: "pppoe", Parent: "eth0.100", Username: "u", Password: "p", IPv6: true}, "admin"); err == nil {
+		t.Fatal("moved a delegation that is not there")
+	}
+	if read(t, path) != installerFile {
+		t.Fatalf("file\n%s", read(t, path))
+	}
+}
+
+func TestDeletePPPoEMovesIPv6Back(t *testing.T) {
+	moved := strings.Replace(strings.Replace(pppoeIPv6File, "ip6 nd address autoconfig eth0.100 default-route\ndhcp6 pd client eth0.100 prefix group wan-pd\n",
+		"ip6 nd address autoconfig eth0.100\n", 1), "", "", 1) +
+		"create pppoe client eth0.100 host-uniq 1 name pppoe0 username u@isp password s3cret use-peer-dns add-default-route4 add-default-route6\n" +
+		"dhcp6 pd client pppoe0 prefix group wan-pd\n"
+	s, sys, path, pdsync, ran := setupPDSync(t, moved)
+	os.WriteFile(pdsync, []byte(strings.Replace(pdSyncConfig, `"eth0.100"`, `"pppoe0"`, 1)), 0o644)
+	sys.live = pppoeLive()
+	for _, v := range s.State().Interfaces {
+		if v.Name == "pppoe0" && (v.IPv6.Mode != modePPPoE || v.PD != "wan-pd" || !v.PDSync || v.DeleteReason != "") {
+			t.Fatalf("pppoe0 %+v", v)
+		}
+	}
+	if _, err := s.DeleteDevice("pppoe0", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"dhcp6 pd client pppoe0 disable", "create pppoe client eth0.100 host-uniq 1 del",
+		"dhcp6 pd client eth0.100 prefix group wan-pd",
+		"ip6 nd address autoconfig eth0.100 disable", "ip6 nd address autoconfig eth0.100 default-route"}
+	if !slices.Equal(sys.commands, want) {
+		t.Fatalf("commands %q", sys.commands)
+	}
+	text := read(t, path)
+	if strings.Contains(text, "pppoe0") || !strings.Contains(text, "ip6 nd address autoconfig eth0.100 default-route\n") ||
+		!strings.Contains(text, "dhcp6 pd client eth0.100 prefix group wan-pd\n") {
+		t.Fatalf("file\n%s", text)
+	}
+	if read(t, pdsync) != pdSyncConfig || !slices.Equal(*ran, []string{"systemctl restart vpp-router-pd-sync.service"}) {
+		t.Fatalf("pd-sync\n%s\nran %q", read(t, pdsync), *ran)
+	}
+	sys.commands = nil
+	s.Rollback("admin")
+	if read(t, path) != moved || !strings.Contains(read(t, pdsync), `"pppoe0"`) {
+		t.Fatalf("rollback left\n%s", read(t, path))
+	}
+	if sys.commands[len(sys.commands)-1] != "dhcp6 pd client pppoe0 prefix group wan-pd" {
+		t.Fatalf("undo %q", sys.commands)
 	}
 }

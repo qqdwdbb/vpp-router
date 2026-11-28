@@ -136,6 +136,7 @@ function addressText(iface) {
   if (iface.pppoe && !iface.addresses.length) return `${PPPOE_STATE[iface.pppoe.state] || '未运行'}（PPPoE）`;
   if (iface.ipv4 && ['dhcp', 'pppoe'].includes(iface.ipv4.mode)) ways.push('IPv4 ' + MODE[iface.ipv4.mode]);
   if (iface.ipv6 && ['slaac', 'dhcpv6'].includes(iface.ipv6.mode)) ways.push('IPv6 ' + MODE[iface.ipv6.mode]);
+  if (iface.pppoe && iface.pd) ways.push('IPv6 经 PPPoE');
   const text = iface.addresses.join(' ') || (ways.length ? '获取中' : '—');
   return ways.length ? `${text}（${ways.join('，')}）` : text;
 }
@@ -422,11 +423,20 @@ const FAMILY_HELP = {
   dhcpv6: '由 DHCPv6 服务器分配地址，默认路由来自路由器通告（RA）；通告里允许自动配置的前缀也会生成地址。',
 };
 
+/* Why a PPPoX interface's family is the session's. RAs are not handled on PPPoX interfaces, so
+   IPv6 is the dialled default route and, if moved here, the prefix delegation. */
+function pppoeFamilyText(iface, v) {
+  if (v === '4') return 'IPv4 地址和默认路由由 PPPoE 拨号获得；不用了就删除这个接口。';
+  const route = 'IPv6 经 PPPoE 获得：默认路由由拨号装（经对端的链路本地地址），接口本身没有全局地址，转发不需要。';
+  if (iface.pd) return route + `LAN 前缀由这个接口的 DHCPv6 前缀委派（${iface.pd}）获得${iface.pd_sync ? '，由 pd-sync 向局域网发布' : ''}。`;
+  return route + '这个接口上没有前缀委派，局域网拿不到拨号的 IPv6 前缀；要用的话，删除它后重新新建，勾选“IPv6 也经 PPPoE 获得”。';
+}
+
 function renderFamily(iface, v, locked, reason) {
   const mode = $(`ip${v}-mode`).value;
   const loopback = iface.kind === 'loopback';
-  const pppoe = v === '4' && !!iface.pppoe;
-  const why = iface.address_reason || (pppoe ? 'IPv4 地址和默认路由由 PPPoE 拨号获得；不用了就删除这个接口。' : '') ||
+  const pppoe = !!iface.pppoe;
+  const why = iface.address_reason || (pppoe ? pppoeFamilyText(iface, v) : '') ||
     (loopback && ['dhcp', 'slaac', 'dhcpv6'].includes(mode) ? 'loopback 没有链路，只能用静态地址。' : '');
   reason(`ip${v}-reason`, why);
   $(`ip${v}-mode`).disabled = !!iface.address_reason || pppoe;
@@ -437,7 +447,8 @@ function renderFamily(iface, v, locked, reason) {
   const ipv6 = v === '6';
   const now = iface.addresses.filter(address => address.includes(':') === ipv6);
   const configured = iface['ipv' + v];
-  $(`ip${v}-current`).textContent = `现在：${MODE[configured.mode]}${now.length ? '，' + now.join(' ') : ''}`;
+  const shownMode = v === '6' && configured.mode === 'pppoe' ? '经 PPPoE 获得' : MODE[configured.mode];
+  $(`ip${v}-current`).textContent = `现在：${shownMode}${now.length ? '，' + now.join(' ') : ''}`;
 }
 
 async function editorApply(path, body, description, warning) {
@@ -512,7 +523,7 @@ const DEVICE_HELP = {
   ipip: '三层隧道（IP-in-IP），名字是 ipipN，在“编辑”里给它设地址。',
   loopback: '名字是 loopN，没有链路，只能设静态地址，常用作路由器自己的地址。',
   af_packet: '把一块 Linux 网卡接进 VPP，名字是 host-网卡名。Linux 不要再用这块网卡（不设地址、不让 NetworkManager 管理），开机时网卡要已经存在。经过它连到面板时，接错了会断开，60 秒内不确认会自动恢复。',
-  pppoe: '在以太网口或 VLAN 子接口上拨号（光猫设成桥接），新建的接口是 pppoeN，拨通后得到 IPv4 地址和默认路由，MTU 1492，TCP MSS 自动修正。拨号用的接口是出口时，pppoeN 也设为出口。IPv6 在 pppoeN 的“编辑”里设置 SLAAC 或 DHCPv6。',
+  pppoe: '在以太网口或 VLAN 子接口上拨号（光猫设成桥接），新建的接口是 pppoeN，拨通后得到 IPv4 地址和默认路由，MTU 1492，TCP MSS 自动修正；IPv6 默认路由也由拨号装。拨号用的接口是出口时，pppoeN 也设为出口。拨号用的接口有 IPv6 前缀委派时，可以勾选“IPv6 也经 PPPoE 获得”，把委派和局域网前缀发布一起移到 pppoeN；VPP 在 PPPoE 接口上不处理路由通告，所以 pppoeN 不能设 SLAAC 或 DHCPv6。',
 };
 
 const PPPOE_MISSING = 'VPP 没有加载 PPPoE 客户端插件（pppoeclient），不能拨号。用当前版本的安装器重新编译安装 VPP 后才能用。';
@@ -531,6 +542,12 @@ function renderDevice() {
     const access = page.state.interfaces.filter(iface => !iface.reason && !iface.pppoe_reason && !iface.bvi);
     setOptions($('dev-parent'), access.map(iface => ({ value: iface.name, label: shown(iface.name) })));
   }
+  // Moving IPv6 to the session is offered when the interface it dials on has a delegation.
+  const parent = page.state && page.state.interfaces.find(iface => iface.name === $('dev-parent').value);
+  const delegated = kind === 'pppoe' && !!parent && !!parent.pd;
+  $('dev-ipv6-label').hidden = !delegated;
+  if (!delegated) $('dev-ipv6').checked = false;
+  else $('dev-ipv6-text').textContent = `IPv6 也经 PPPoE 获得：把 ${shown(parent.name)} 的 IPv6 前缀委派（${parent.pd}）${parent.pd_sync ? '和局域网前缀发布' : ''}移到新接口，${shown(parent.name)} 不再取 IPv6 默认路由`;
   // VPP installed before the PPPoE client plugin was added cannot dial.
   const noPPPoE = !!page.state && page.state.pppoe_plugin === false;
   const pppoeOption = $('dev-kind').querySelector('option[value="pppoe"]');
@@ -559,7 +576,8 @@ function addDevice() {
     body.parent = $('dev-parent').value;
     body.username = $('dev-username').value.trim();
     body.password = $('dev-password').value;
-    text = `在 ${shown(body.parent)} 上新建 PPPoE 拨号，账号 ${body.username}`;
+    body.ipv6 = !$('dev-ipv6-label').hidden && $('dev-ipv6').checked;
+    text = `在 ${shown(body.parent)} 上新建 PPPoE 拨号，账号 ${body.username}${body.ipv6 ? '，IPv6 也经 PPPoE 获得' : ''}`;
   }
   const warning = kind === 'af_packet' ? DEVICE_HELP.af_packet : kind === 'pppoe' ? PPPOE_WARNING : '';
   apply('create', body, text, warning).then(done => {
@@ -569,6 +587,7 @@ function addDevice() {
 
 export function start() {
   $('dev-kind').onchange = renderDevice;
+  $('dev-parent').onchange = renderDevice;
   $('dev-add').onclick = addDevice;
   $('ifaces-confirm').onclick = () => act('confirm', '正在确认…');
   $('ifaces-rollback').onclick = () => { if (confirm('立即恢复到修改前？')) act('rollback', '正在恢复…'); };

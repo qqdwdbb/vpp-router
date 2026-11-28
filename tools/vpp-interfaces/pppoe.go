@@ -176,6 +176,12 @@ func pppoeCreate(file *cliFile, live *liveState, q DeviceRequest) (*pppoeConfig,
 		}
 	}
 	c := &pppoeConfig{base: base.Name, username: q.Username, password: q.Password, rest: []string{"use-peer-dns", "add-default-route4"}}
+	// The session's IPv6 default route, unless the interface keeps its own (IPv6 not moved to the
+	// session): two paths for ::/0 would send part of the LAN's traffic, from the prefix delegated
+	// there, out of the session, where it is dropped.
+	if _, route := slaacLine(file, base.Name); q.IPv6 || !route {
+		c.rest = append(c.rest, "add-default-route6")
+	}
 	for c.hostUniq = 1; used[c.hostUniq]; c.hostUniq++ {
 	}
 	n := freeInstance(file, live, 0, func(n int) string { return "pppoe" + strconv.Itoa(n) })

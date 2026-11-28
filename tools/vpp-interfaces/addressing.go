@@ -222,6 +222,11 @@ func (s *Service) SetFamily(name string, v6 bool, request Family, user string) (
 			}
 		}
 		old := fileFamily(file, name, v6)
+		// A PPPoX interface takes no RAs, so neither SLAAC nor DHCPv6 (which needs one for its
+		// route) works there; lines an older panel wrote can still be taken out.
+		if v6 && pppoeLine(file, name) != nil && (wanted.mode != modeNone || old.mode == modeNone) {
+			return nil, fmt.Errorf("%s 的 IPv6 经 PPPoE 获得：默认路由由拨号装，LAN 前缀用 DHCPv6 前缀委派；不能改成别的方式", name)
+		}
 		if old.mode == modePPPoE {
 			return nil, fmt.Errorf("%s 的 IPv4 由 PPPoE 拨号获得；改账号在 PPPoE 一栏，不用了就删除这个接口", name)
 		}

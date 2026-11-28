@@ -135,7 +135,7 @@ Gate 只在启动时读配置，所以每次修改都会：备份涉及的文件
 
 ## 接口管理
 
-“接口”页面分网桥和接口两部分。网桥是一个二层网络（比如局域网），在这里设置它的网关地址、加入和移出成员、新建网桥；网关地址在 VPP 里由 BVI（loopback 接口）承载，所以 BVI 不出现在接口表里。接口表是物理口和 VLAN 子接口，可以按 IPv4（静态、DHCP）和 IPv6（静态、SLAAC、DHCPv6）分别设置地址，新建、删除 VLAN 子接口和修改 VLAN ID，切换 up/down 和修改 MTU，把接口设为出口（NAT，第二条上行不用再手写 NAT 配置）。这些操作由 `vpp-interfaces` 执行（见 `tools/vpp-interfaces/README.md`），面板通过 `--interfaces-socket` 转发请求，它没运行时这个页面显示不可用。
+“接口”页面分网桥和接口两部分。网桥是一个二层网络（比如局域网），在这里设置它的网关地址、加入和移出成员、新建网桥；网关地址在 VPP 里由 BVI（loopback 接口）承载，所以 BVI 不出现在接口表里。接口表是物理口和 VLAN 子接口，可以按 IPv4（静态、DHCP）和 IPv6（静态、SLAAC、DHCPv6）分别设置地址（PPPoE 拨号接口的两个地址族都经拨号获得），新建、删除 VLAN 子接口和修改 VLAN ID，切换 up/down 和修改 MTU，把接口设为出口（NAT，第二条上行不用再手写 NAT 配置）。这些操作由 `vpp-interfaces` 执行（见 `tools/vpp-interfaces/README.md`），面板通过 `--interfaces-socket` 转发请求，它没运行时这个页面显示不可用。
 
 每次修改同时写入 VPP 的启动 CLI 文件并立即生效，60 秒内不确认就自动恢复。修改 VLAN ID 要重启 VPP。配置文件里没有的接口（WireGuard、TAP 等）只显示，不能修改。依赖接口地址的其他配置（dnsmasq、Gate、Linux 管理口）不会跟着修改。
 

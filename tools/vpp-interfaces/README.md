@@ -88,11 +88,22 @@ sudo systemctl enable --now vpp-interfaces
 
 “新建其他接口”里的 PPPoE 拨号在一个以太网口或 VLAN 子接口上建 PPPoE 客户端（插件
 [plugins/pppoeclient](../../plugins/pppoeclient/README.md)），写一行
-`create pppoe client 接口 host-uniq N name pppoeN username 账号 password 密码 use-peer-dns add-default-route4`。
+`create pppoe client 接口 host-uniq N name pppoeN username 账号 password 密码 use-peer-dns add-default-route4 add-default-route6`。
+拨号用的接口自己用 SLAAC 取 IPv6 默认路由、又没有勾选把 IPv6 移过来时不带 `add-default-route6`：两条 `::/0`
+会让局域网一部分用原接口前缀的流量从拨号出去，被对端丢掉。
 
 - pppoeN 是点对点的接口，IPv4 方式显示为 PPPoE：地址、默认路由和对端 DNS 由拨号得到，不能改成别的方式；
-  它可以做出口，IPv6 可以设 SLAAC 或 DHCPv6。名字和 Host-Uniq 取没用过的最小值，名字总是写进这一行，
+  它可以做出口。名字和 Host-Uniq 取没用过的最小值，名字总是写进这一行，
   插件默认的 pppoxN 随创建顺序变化，配置文件对不上。
+- IPv6 显示为“经 PPPoE 获得”，也不能改：VPP 只在以太网接口上处理路由通告（RA），PPPoX 接口上没有 SLAAC，
+  `ip6 nd pppoeN ra-suppress` 会报错。`add-default-route6` 让插件把 IPv6 默认路由装到 IPv6CP 对端的链路本地地址，
+  pppoeN 自己没有全局地址，转发不需要。以前的面板在 pppoeN 上写的 SLAAC、DHCPv6 行可以设成“不配置”去掉。
+- 拨号用的接口有 IPv6 前缀委派（`dhcp6 pd client 接口 prefix group 组`）时，新建时可以勾选“IPv6 也经 PPPoE
+  获得”（请求里的 `ipv6`）：这一行改到 pppoeN（放在拨号行之后），原接口的 SLAAC 去掉 `default-route`，免得
+  它的默认路由和拨号的分担 `::/0`；pd-sync 的 `wan_interface`（`--pd-sync`，默认
+  `/etc/vpp/router-pd-sync.json`）是原接口时改成 pppoeN 并重启 `--pd-sync-unit`，因为它只在默认路由经
+  `wan_interface` 出去时向局域网发布前缀。不确认或撤销时这些一起恢复。删除 pppoeN 时委派、SLAAC 的默认路由
+  和 pd-sync 移回原接口。没有勾选时 IPv6 前缀委派留在原接口上。
 - 拨号用的接口是出口时，pppoeN 同时设为出口。原来接口的 DHCP 和出口不动，确认拨通后再自己改掉；
   按接口名写的端口转发、WireGuard 监听端口也要改到 pppoeN。
 - 编辑 pppoeN 能看拨号状态（`show pppoe client`、`show pppoe client debug`：寻找服务器、请求会话、已连接，
