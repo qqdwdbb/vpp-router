@@ -1,0 +1,311 @@
+[
+  {
+    "run": 1,
+    "requests": 102,
+    "trace_lost_events": false,
+    "blocked_stacks": false,
+    "nat": {
+      "path": "LAN -> NAT44-ED -> WAN VLAN100 -> Linux sequence receiver",
+      "worker": "A55 cpu2",
+      "governor": "schedutil",
+      "minimum_khz": 408000,
+      "maximum_khz": 1800000,
+      "rounds": 100,
+      "burst_ms": 20,
+      "idle_gap_ms": 600,
+      "sent": 600000,
+      "received_unique": 596341,
+      "lost": 3659,
+      "duplicates": 0,
+      "capture_dropped": 0,
+      "capture_freezes": 0,
+      "sender_tx_dropped": 0,
+      "actual_pps_min": 297284,
+      "actual_pps_max": 299630
+    },
+    "cold_408_samples": 55,
+    "cold_408_stats": {
+      "trigger_to_wake_us": {
+        "n": 55,
+        "median": 183.463,
+        "p95": 332.51,
+        "max": 2878.834
+      },
+      "wake_to_write_us": {
+        "n": 55,
+        "median": 0.292,
+        "p95": 0.584,
+        "max": 0.584
+      },
+      "write_duration_us": {
+        "n": 55,
+        "median": 193.673,
+        "p95": 232.465,
+        "max": 4857.849
+      },
+      "write_end_to_frequency_us": {
+        "n": 55,
+        "median": 774.042,
+        "p95": 1515.465,
+        "max": 1643.407
+      },
+      "trigger_to_frequency_us": {
+        "n": 55,
+        "median": 1075.254,
+        "p95": 2163.755,
+        "max": 6523.711
+      },
+      "qos_queue_to_start_us": {
+        "n": 55,
+        "median": 52.0,
+        "p95": 84.0,
+        "max": 103.0
+      }
+    },
+    "maximum": {
+      "id": "17",
+      "trigger_ns": "388697145087289",
+      "before_khz": "408000",
+      "frequency_ns": "388697151611000",
+      "frequency_us": "6523.711",
+      "wake_us": "338.343",
+      "write_begin_us": "338.635",
+      "write_end_us": "5196.484",
+      "hold_us": "100107.000",
+      "trigger_to_wake_us": "338.343",
+      "wake_to_write_us": "0.292",
+      "write_duration_us": "4857.849",
+      "write_end_to_frequency_us": "1327.227",
+      "trigger_to_frequency_us": "6523.711",
+      "status": "after_write",
+      "error": "0",
+      "qos_match": "unique",
+      "qos_id": "1198",
+      "qos_queue_ns": "388697150097000",
+      "qos_start_ns": "388697150121000",
+      "qos_end_ns": "388697151665000",
+      "qos_executor_pid": "1818108",
+      "qos_queue_to_start_us": "24.0",
+      "qos_execution_us": "1544.0",
+      "qos_blocked_us": "1284.0",
+      "qos_runnable_us": "22.0",
+      "qos_on_cpu_or_irq_us": "238.0",
+      "controller_write_blocked_us": "4609.0",
+      "controller_write_runnable_us": "168.0",
+      "controller_write_on_cpu_or_irq_us": "80.849",
+      "frequency_emitter": "sugov:0",
+      "frequency_emitter_pid": "1727668",
+      "controller_write_stack_reasons": "",
+      "qos_stack_reasons": "",
+      "qos_contains_frequency": "True",
+      "qos_emitted_frequency": "False",
+      "sugov_work_ids": "1195,1197,1199"
+    }
+  },
+  {
+    "run": 2,
+    "requests": 108,
+    "trace_lost_events": false,
+    "blocked_stacks": true,
+    "nat": {
+      "path": "LAN -> NAT44-ED -> WAN VLAN100 -> Linux sequence receiver",
+      "worker": "A55 cpu2",
+      "governor": "schedutil",
+      "minimum_khz": 408000,
+      "maximum_khz": 1800000,
+      "rounds": 100,
+      "burst_ms": 20,
+      "idle_gap_ms": 600,
+      "sent": 600000,
+      "received_unique": 600000,
+      "lost": 0,
+      "duplicates": 0,
+      "capture_dropped": 0,
+      "capture_freezes": 0,
+      "sender_tx_dropped": 0,
+      "actual_pps_min": 297984,
+      "actual_pps_max": 299742
+    },
+    "cold_408_samples": 60,
+    "cold_408_stats": {
+      "trigger_to_wake_us": {
+        "n": 60,
+        "median": 168.8795,
+        "p95": 346.51,
+        "max": 382.094
+      },
+      "wake_to_write_us": {
+        "n": 60,
+        "median": 0.292,
+        "p95": 0.584,
+        "max": 0.584
+      },
+      "write_duration_us": {
+        "n": 60,
+        "median": 186.964,
+        "p95": 243.257,
+        "max": 344.76
+      },
+      "write_end_to_frequency_us": {
+        "n": 60,
+        "median": 731.8525,
+        "p95": 1425.422,
+        "max": 1736.237
+      },
+      "trigger_to_frequency_us": {
+        "n": 60,
+        "median": 1054.1825,
+        "p95": 1961.13,
+        "max": 2321.045
+      },
+      "qos_queue_to_start_us": {
+        "n": 60,
+        "median": 52.0,
+        "p95": 98.0,
+        "max": 184.0
+      }
+    },
+    "maximum": {
+      "id": "51",
+      "trigger_ns": "388988024593955",
+      "before_khz": "408000",
+      "frequency_ns": "388988026915000",
+      "frequency_us": "2321.045",
+      "wake_us": "361.677",
+      "write_begin_us": "361.968",
+      "write_end_us": "584.808",
+      "hold_us": "100108.747",
+      "trigger_to_wake_us": "361.677",
+      "wake_to_write_us": "0.291",
+      "write_duration_us": "222.84",
+      "write_end_to_frequency_us": "1736.237",
+      "trigger_to_frequency_us": "2321.045",
+      "status": "after_write",
+      "error": "0",
+      "qos_match": "unique",
+      "qos_id": "1829",
+      "qos_queue_ns": "388988024995000",
+      "qos_start_ns": "388988025049000",
+      "qos_end_ns": "388988026918000",
+      "qos_executor_pid": "1816498",
+      "qos_queue_to_start_us": "54.0",
+      "qos_execution_us": "1869.0",
+      "qos_blocked_us": "1116.0",
+      "qos_runnable_us": "253.0",
+      "qos_on_cpu_or_irq_us": "500.0",
+      "controller_write_blocked_us": "0.0",
+      "controller_write_runnable_us": "123.0",
+      "controller_write_on_cpu_or_irq_us": "99.84",
+      "frequency_emitter": "kworker/1:1",
+      "frequency_emitter_pid": "1816498",
+      "controller_write_stack_reasons": "",
+      "qos_stack_reasons": "pmic_spi_completion:5,regulator_delay:1",
+      "qos_contains_frequency": "True",
+      "qos_emitted_frequency": "True",
+      "sugov_work_ids": ""
+    }
+  },
+  {
+    "run": 3,
+    "requests": 203,
+    "trace_lost_events": false,
+    "blocked_stacks": true,
+    "nat": {
+      "path": "LAN -> NAT44-ED -> WAN VLAN100 -> Linux sequence receiver",
+      "worker": "A55 cpu2",
+      "governor": "schedutil",
+      "minimum_khz": 408000,
+      "maximum_khz": 1800000,
+      "rounds": 200,
+      "burst_ms": 20,
+      "idle_gap_ms": 600,
+      "sent": 1200000,
+      "received_unique": 1200000,
+      "lost": 0,
+      "duplicates": 0,
+      "capture_dropped": 0,
+      "capture_freezes": 0,
+      "sender_tx_dropped": 0,
+      "actual_pps_min": 297754,
+      "actual_pps_max": 299718
+    },
+    "cold_408_samples": 115,
+    "cold_408_stats": {
+      "trigger_to_wake_us": {
+        "n": 115,
+        "median": 168.588,
+        "p95": 326.968,
+        "max": 350.01
+      },
+      "wake_to_write_us": {
+        "n": 115,
+        "median": 0.292,
+        "p95": 0.584,
+        "max": 0.584
+      },
+      "write_duration_us": {
+        "n": 115,
+        "median": 178.797,
+        "p95": 251.715,
+        "max": 360.218
+      },
+      "write_end_to_frequency_us": {
+        "n": 115,
+        "median": 703.43,
+        "p95": 1397.762,
+        "max": 1616.572
+      },
+      "trigger_to_frequency_us": {
+        "n": 115,
+        "median": 1015.804,
+        "p95": 1819.361,
+        "max": 2156.463
+      },
+      "qos_queue_to_start_us": {
+        "n": 115,
+        "median": 53.0,
+        "p95": 88.0,
+        "max": 97.0
+      }
+    },
+    "maximum": {
+      "id": "83",
+      "trigger_ns": "389239883833359",
+      "before_khz": "1200000",
+      "frequency_ns": "389239890101000",
+      "frequency_us": "6267.641",
+      "wake_us": "78.461",
+      "write_begin_us": "78.461",
+      "write_end_us": "145.838",
+      "hold_us": "100150.166",
+      "trigger_to_wake_us": "78.461",
+      "wake_to_write_us": "0.0",
+      "write_duration_us": "67.377",
+      "write_end_to_frequency_us": "6121.803",
+      "trigger_to_frequency_us": "6267.641",
+      "status": "after_write",
+      "error": "0",
+      "qos_match": "unique",
+      "qos_id": "3177",
+      "qos_queue_ns": "389239883932000",
+      "qos_start_ns": "389239883953000",
+      "qos_end_ns": "389239890109000",
+      "qos_executor_pid": "1816498",
+      "qos_queue_to_start_us": "21.0",
+      "qos_execution_us": "6156.0",
+      "qos_blocked_us": "5899.0",
+      "qos_runnable_us": "79.0",
+      "qos_on_cpu_or_irq_us": "178.0",
+      "controller_write_blocked_us": "0.0",
+      "controller_write_runnable_us": "26.0",
+      "controller_write_on_cpu_or_irq_us": "41.377",
+      "frequency_emitter": "<...>",
+      "frequency_emitter_pid": "1816498",
+      "controller_write_stack_reasons": "",
+      "qos_stack_reasons": "pmic_spi_completion:5,regulator_delay:1,regulator_ww_mutex:1",
+      "qos_contains_frequency": "True",
+      "qos_emitted_frequency": "True",
+      "sugov_work_ids": "3178"
+    }
+  }
+]

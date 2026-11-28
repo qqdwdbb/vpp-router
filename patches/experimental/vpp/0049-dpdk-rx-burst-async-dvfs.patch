@@ -17,7 +17,7 @@ Packet workers only publish timestamps and wake a nonblocking eventfd.
    device/init.c
 --- /dev/null
 +++ b/src/plugins/dpdk/device/dvfs.c
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,145 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +#include <vlib/vlib.h>
 +#include <vlib/threads.h>
@@ -131,6 +131,8 @@ Packet workers only publish timestamps and wake a nonblocking eventfd.
 +                   selected_policy[0] ? selected_policy : "disabled",
 +                   s.boosts, s.releases, s.failures, s.active);
 +  vlib_cli_output (vm, "idle_khz %u boost_khz %u original_khz %u", s.idle_khz, s.boost_khz, s.original_khz);
++  vlib_cli_output (vm, "release_cancelled %u release_reboosts %u",
++                   s.release_cancelled, s.release_reboosts);
 +  vlib_cli_output (vm, "id trigger_ns wake_us write_begin_us write_end_us hold_us error");
 +  unsigned begin = s.count > DPDK_DVFS_SAMPLES ? s.count - DPDK_DVFS_SAMPLES : 0;
 +  for (unsigned i = begin; i < s.count; ++i)
@@ -163,7 +165,7 @@ Packet workers only publish timestamps and wake a nonblocking eventfd.
 +VLIB_MAIN_LOOP_EXIT_FUNCTION (dvfs_exit);
 --- /dev/null
 +++ b/src/plugins/dpdk/device/dvfs.h
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,97 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +#ifndef included_dpdk_dvfs_h
 +#define included_dpdk_dvfs_h
@@ -195,6 +197,7 @@ Packet workers only publish timestamps and wake a nonblocking eventfd.
 +typedef struct
 +{
 +  unsigned count, boosts, releases, failures;
++  unsigned release_cancelled, release_reboosts;
 +  unsigned idle_khz, boost_khz, original_khz;
 +  int active;
 +  dpdk_dvfs_sample_t samples[DPDK_DVFS_SAMPLES];
@@ -262,7 +265,7 @@ Packet workers only publish timestamps and wake a nonblocking eventfd.
 +#endif
 --- /dev/null
 +++ b/src/plugins/dpdk/device/dvfs_control.c
-@@ -0,0 +1,232 @@
+@@ -0,0 +1,274 @@
 +/* SPDX-License-Identifier: Apache-2.0 */
 +#define _GNU_SOURCE
 +#include "dvfs.h"
@@ -324,6 +327,63 @@ Packet workers only publish timestamps and wake a nonblocking eventfd.
 +  return open (path, flags | O_CLOEXEC);
 +}
 +
++/* Snapshot only published worker requests; no packet-thread lock. */
++static uint64_t
++latest_request (uint64_t now, uint64_t *first)
++{
++  uint64_t last = 0;
++  *first = UINT64_MAX;
++  for (unsigned i = 0; i < n_slots; ++i)
++    {
++      uint64_t t = __atomic_load_n (&slots[i].last, __ATOMIC_ACQUIRE);
++      if (t && (t > now || now - t < DPDK_DVFS_HOLD_NS))
++        {
++          if (t > last)
++            last = t;
++          uint64_t f = __atomic_load_n (&slots[i].first, __ATOMIC_RELAXED);
++          if (f < *first)
++            *first = f;
++        }
++    }
++  return last;
++}
++
++/* A stale expiry snapshot must not release a renewed lease. A sysfs write
++ * already in flight cannot be cancelled; recheck after it and compensate
++ * immediately, without publishing idle state or waiting on the eventfd. */
++static int
++release_floor (dpdk_dvfs_sample_t *sample, uint64_t *last)
++{
++  uint64_t first;
++  *last = latest_request (dpdk_dvfs_now (), &first);
++  if (*last)
++    {
++      sample->latest = *last;
++      pthread_mutex_lock (&stats_lock);
++      stats.release_cancelled++;
++      pthread_mutex_unlock (&stats_lock);
++      return 0;
++    }
++  int err = write_floor (idle);
++  uint64_t released = dpdk_dvfs_now ();
++  if (!sample->error)
++    sample->error = err;
++  *last = latest_request (dpdk_dvfs_now (), &first);
++  if (*last)
++    {
++      err = write_floor (boost);
++      if (!sample->error)
++        sample->error = err;
++      sample->latest = *last;
++      pthread_mutex_lock (&stats_lock);
++      stats.release_reboosts++;
++      pthread_mutex_unlock (&stats_lock);
++      return 0;
++    }
++  sample->released = released;
++  return 1;
++}
++
 +static void *
 +control_loop (void *unused)
 +{
@@ -334,18 +394,7 @@ Packet workers only publish timestamps and wake a nonblocking eventfd.
 +  while (!__atomic_load_n (&stopping, __ATOMIC_ACQUIRE))
 +    {
 +      uint64_t now = dpdk_dvfs_now (), last = 0, first = UINT64_MAX;
-+      for (unsigned i = 0; i < n_slots; ++i)
-+        {
-+          uint64_t t = __atomic_load_n (&slots[i].last, __ATOMIC_ACQUIRE);
-+          if (t && (t > now || now - t < DPDK_DVFS_HOLD_NS))
-+            {
-+              if (t > last)
-+                last = t;
-+              uint64_t f = __atomic_load_n (&slots[i].first, __ATOMIC_RELAXED);
-+              if (f < first)
-+                first = f;
-+            }
-+        }
++      last = latest_request (now, &first);
 +      if (last && !active)
 +        {
 +          sample = (dpdk_dvfs_sample_t) { .trigger = first, .wake = dpdk_dvfs_now () };
@@ -361,12 +410,8 @@ Packet workers only publish timestamps and wake a nonblocking eventfd.
 +        }
 +      if (active && last)
 +        sample.latest = last;
-+      if (active && !last)
++      if (active && !last && release_floor (&sample, &last))
 +        {
-+          int err = write_floor (idle);
-+          if (!sample.error)
-+            sample.error = err;
-+          sample.released = dpdk_dvfs_now ();
 +          pthread_mutex_lock (&stats_lock);
 +          stats.samples[stats.count++ % DPDK_DVFS_SAMPLES] = sample;
 +          stats.releases++;

@@ -1,0 +1,10 @@
+{
+  "original.Image": {
+    "size": 38094856,
+    "sha256": "f0ac93bfb3d6ed656e672220375448d138756591c8290c240cffc15663543010"
+  },
+  "original.initrd": {
+    "size": 7946176,
+    "sha256": "848b1d2cd935b29cdaab31c6315eae485f06b8c7e63e2e859a8190bb41836bd4"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "writer_tid": 1036,
+  "functions": [
+    "rockchip_opp_config_regulators",
+    "rockchip_opp_set_volt",
+    "regulator_set_voltage",
+    "regulator_set_voltage_unlocked",
+    "regulator_lock_dependent",
+    "regulator_balance_voltage",
+    "_regulator_do_set_voltage",
+    "regulator_get_voltage_rdev",
+    "regulator_get_voltage_sel_regmap",
+    "rk806_regulator_is_enabled_regmap",
+    "_regulator_call_set_voltage_sel",
+    "regulator_set_voltage_sel_regmap",
+    "rk806_get_voltage_sel_regmap",
+    "rk806_set_voltage",
+    "rk806_spi_bus_read",
+    "rk806_spi_bus_write",
+    "regulator_set_voltage_pair"
+  ],
+  "clock": "mono",
+  "stats": {
+    "cpu7": "entries: 0\noverrun: 0\ncommit overrun: 0\nbytes: 0\noldest event ts:     0.000000\nnow ts:   137.934886\ndropped events: 0\nread events: 0\n",
+    "cpu6": "entries: 152\noverrun: 0\ncommit overrun: 0\nbytes: 5240\noldest event ts:   136.496374\nnow ts:   137.935131\ndropped events: 0\nread events: 0\n",
+    "cpu5": "entries: 0\noverrun: 0\ncommit overrun: 0\nbytes: 0\noldest event ts:     0.000000\nnow ts:   137.935323\ndropped events: 0\nread events: 0\n",
+    "cpu4": "entries: 0\noverrun: 0\ncommit overrun: 0\nbytes: 0\noldest event ts: 18446743528.397873\nnow ts:   137.935536\ndropped events: 0\nread events: 0\n",
+    "cpu3": "entries: 0\noverrun: 0\ncommit overrun: 0\nbytes: 0\noldest event ts:     0.000000\nnow ts:   137.935733\ndropped events: 0\nread events: 0\n",
+    "cpu2": "entries: 0\noverrun: 0\ncommit overrun: 0\nbytes: 0\noldest event ts:     0.000000\nnow ts:   137.935920\ndropped events: 0\nread events: 0\n",
+    "cpu1": "entries: 0\noverrun: 0\ncommit overrun: 0\nbytes: 0\noldest event ts: 18446743528.379409\nnow ts:   137.936103\ndropped events: 0\nread events: 0\n",
+    "cpu0": "entries: 0\noverrun: 0\ncommit overrun: 0\nbytes: 0\noldest event ts: 18446743528.323314\nnow ts:   137.936294\ndropped events: 0\nread events: 0\n"
+  }
+}

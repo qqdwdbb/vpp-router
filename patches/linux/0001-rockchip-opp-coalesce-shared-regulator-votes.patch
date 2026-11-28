@@ -1,0 +1,234 @@
+From: vpp-router maintainers
+Subject: [RFC] regulator: coalesce identical Rockchip shared-rail OPP votes
+
+Base: friendlyarm/kernel-rockchip 8009295ddb023a48e19dcacd0058760bf03497e7
+(nanopi6-v6.1.y_rt16, Linux 6.1.57). Candidate only; not a running-kernel fix.
+
+Keep both consumer votes and aggregate once under the existing dependent lock.
+Retain ordered per-consumer updates for distinct rails or different requests.
+No voltage cache or PMIC status checks are bypassed. Preserve the original
+transition error if restoring the previous votes succeeds.
+
+--- a/drivers/regulator/core.c
++++ b/drivers/regulator/core.c
+@@ -4191,6 +4191,76 @@
+ 	return ret;
+ }
+ EXPORT_SYMBOL_GPL(regulator_set_voltage);
++
++/**
++ * regulator_set_voltage_pair - update two identical votes on one regulator
++ * @first: first logical consumer
++ * @second: second logical consumer of the same physical regulator
++ * @min_uV: minimum required voltage for each consumer
++ * @max_uV: maximum acceptable voltage for each consumer
++ *
++ * Keep both votes and aggregate all consumers once under the dependent-regulator
++ * lock. On error both software votes are restored; hardware recovery remains
++ * the caller's responsibility, as with regulator_set_voltage().
++ *
++ * Return: zero on success, -EINVAL for distinct regulators or an invalid range,
++ * -EOPNOTSUPP for a regulator without voltage-change permission, or the original
++ * validation/aggregation/driver error. No hardware-voltage cache is used.
++ */
++int regulator_set_voltage_pair(struct regulator *first, struct regulator *second,
++			       int min_uV, int max_uV)
++{
++	struct regulator_dev *rdev = first->rdev;
++	struct regulator_voltage *a, *b;
++	struct regulator_voltage saved;
++	struct ww_acquire_ctx ww_ctx;
++	int ret;
++
++	if (min_uV > max_uV)
++		return -EINVAL;
++	if (first == second)
++		return regulator_set_voltage(first, min_uV, max_uV);
++	if (rdev != second->rdev)
++		return -EINVAL;
++
++	regulator_lock_dependent(rdev, &ww_ctx);
++	a = &first->voltage[PM_SUSPEND_ON];
++	b = &second->voltage[PM_SUSPEND_ON];
++	if (a->min_uV == min_uV && a->max_uV == max_uV &&
++	    b->min_uV == min_uV && b->max_uV == max_uV) {
++		ret = 0;
++		goto out;
++	}
++	if (!regulator_ops_is_valid(rdev, REGULATOR_CHANGE_VOLTAGE)) {
++		ret = -EOPNOTSUPP;
++		goto out;
++	}
++	ret = regulator_check_voltage(rdev, &min_uV, &max_uV);
++	if (ret)
++		goto out;
++
++	/* The normal helper must run on a changed vote, otherwise its existing
++	 * same-request fast path could leave the other update unapplied.
++	 */
++	if (a->min_uV == min_uV && a->max_uV == max_uV) {
++		struct regulator *swap = first;
++
++		first = second;
++		second = swap;
++		b = &second->voltage[PM_SUSPEND_ON];
++	}
++	saved = *b;
++	b->min_uV = min_uV;
++	b->max_uV = max_uV;
++	ret = regulator_set_voltage_unlocked(first, min_uV, max_uV,
++					     PM_SUSPEND_ON);
++	if (ret)
++		*b = saved;
++out:
++	regulator_unlock_dependent(rdev, &ww_ctx);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(regulator_set_voltage_pair);
+ 
+ static inline int regulator_suspend_toggle(struct regulator_dev *rdev,
+ 					   suspend_state_t state, bool en)
+--- a/include/linux/regulator/consumer.h
++++ b/include/linux/regulator/consumer.h
+@@ -268,6 +268,8 @@
+ 				   int min_uV, int max_uV);
+ unsigned int regulator_get_linear_step(struct regulator *regulator);
+ int regulator_set_voltage(struct regulator *regulator, int min_uV, int max_uV);
++int regulator_set_voltage_pair(struct regulator *first, struct regulator *second,
++			       int min_uV, int max_uV);
+ int regulator_set_voltage_time(struct regulator *regulator,
+ 			       int old_uV, int new_uV);
+ int regulator_get_voltage(struct regulator *regulator);
+@@ -515,6 +517,13 @@
+ 	return 0;
+ }
+ 
++static inline int regulator_set_voltage_pair(struct regulator *first,
++					     struct regulator *second,
++					     int min_uV, int max_uV)
++{
++	return 0;
++}
++
+ static inline int regulator_set_voltage_time(struct regulator *regulator,
+ 					     int old_uV, int new_uV)
+ {
+--- a/drivers/soc/rockchip/rockchip_opp_select.c
++++ b/drivers/soc/rockchip/rockchip_opp_select.c
+@@ -2179,6 +2179,41 @@
+ 	return ret;
+ }
+ 
++/* Only identical requests on the same rail can be coalesced. Keep the
++ * established ordering for independent rails and non-adjustable providers.
++ */
++static int rockchip_opp_set_voltages(struct device *dev,
++				    struct regulator **regulators,
++				    struct dev_pm_opp_supply *supplies,
++				    unsigned int count, bool scaling_up)
++{
++	int ret;
++
++	if (count == 2 && regulator_is_equal(regulators[0], regulators[1]) &&
++	    supplies[0].u_volt_min == supplies[1].u_volt_min &&
++	    supplies[0].u_volt == supplies[1].u_volt &&
++	    supplies[0].u_volt_max == supplies[1].u_volt_max) {
++		ret = regulator_set_voltage_pair(regulators[0], regulators[1],
++					 supplies[0].u_volt, supplies[0].u_volt_max);
++		if (ret && ret != -EOPNOTSUPP)
++			ret = regulator_set_voltage_pair(regulators[0], regulators[1],
++					 supplies[0].u_volt_min, supplies[0].u_volt_max);
++		if (ret != -EOPNOTSUPP)
++			return ret;
++	}
++	if (scaling_up && count > 1) {
++		ret = rockchip_opp_set_volt(dev, regulators[1], &supplies[1], "mem");
++		if (ret)
++			return ret;
++	}
++	ret = rockchip_opp_set_volt(dev, regulators[0], &supplies[0], "vdd");
++	if (ret)
++		return ret;
++	if (!scaling_up && count > 1)
++		return rockchip_opp_set_volt(dev, regulators[1], &supplies[1], "mem");
++	return 0;
++}
++
+ int rockchip_opp_config_regulators(struct device *dev,
+ 				   struct dev_pm_opp *old_opp,
+ 				   struct dev_pm_opp *new_opp,
+@@ -2186,16 +2221,11 @@
+ 				   unsigned int count,
+ 				   struct rockchip_opp_info *info)
+ {
+-	struct regulator *vdd_reg = regulators[0];
+-	struct regulator *mem_reg;
+ 	struct dev_pm_opp_supply old_supplies[2] = { 0 };
+ 	struct dev_pm_opp_supply new_supplies[2] = { 0 };
+ 	unsigned long old_freq, freq;
+ 	u32 target_rm = UINT_MAX;
+ 	int ret = 0;
+-
+-	if (count > 1)
+-		mem_reg = regulators[1];
+ 
+ 	ret = dev_pm_opp_get_supplies(new_opp, new_supplies);
+ 	if (ret)
+@@ -2224,25 +2254,15 @@
+ 			new_supplies[0].u_volt);
+ 
+ 	if (freq > old_freq) {
+-		if (count > 1) {
+-			ret = rockchip_opp_set_volt(dev, mem_reg, &new_supplies[1], "mem");
+-			if (ret)
+-				goto restore_voltage;
+-		}
+-		ret = rockchip_opp_set_volt(dev, vdd_reg, &new_supplies[0], "vdd");
++		ret = rockchip_opp_set_voltages(dev, regulators, new_supplies, count, true);
+ 		if (ret)
+ 			goto restore_voltage;
+ 		rockchip_set_read_margin(dev, info, target_rm, info->is_runtime_active);
+ 	} else {
+ 		rockchip_set_read_margin(dev, info, target_rm, info->is_runtime_active);
+-		ret = rockchip_opp_set_volt(dev, vdd_reg, &new_supplies[0], "vdd");
++		ret = rockchip_opp_set_voltages(dev, regulators, new_supplies, count, false);
+ 		if (ret)
+ 			goto restore_voltage;
+-		if (count > 1) {
+-			ret = rockchip_opp_set_volt(dev, mem_reg, &new_supplies[1], "mem");
+-			if (ret)
+-				goto restore_voltage;
+-		}
+ 	}
+ 
+ 	clk_bulk_disable_unprepare(info->nclocks, info->clocks);
+@@ -2254,17 +2274,18 @@
+ 	rockchip_set_read_margin(dev, info, target_rm, info->is_runtime_active);
+ 
+ 	if (old_supplies[0].u_volt) {
+-		if (count > 1 && old_supplies[1].u_volt) {
+-			ret = rockchip_opp_set_volt(dev, mem_reg, &old_supplies[1], "mem");
+-			if (ret)
+-				goto dis_clks;
+-		}
+-		ret = rockchip_opp_set_volt(dev, vdd_reg, &old_supplies[0], "vdd");
+-		if (ret)
+-			goto dis_clks;
+-	}
+-
+-dis_clks:
++		int restore_ret;
++
++		if (count > 1 && old_supplies[1].u_volt)
++			restore_ret = rockchip_opp_set_voltages(dev, regulators,
++							 old_supplies, count, true);
++		else
++			restore_ret = rockchip_opp_set_volt(dev, regulators[0],
++						     &old_supplies[0], "vdd");
++		if (restore_ret)
++			dev_err(dev, "failed to restore voltage: %d\n", restore_ret);
++	}
++
+ 	clk_bulk_disable_unprepare(info->nclocks, info->clocks);
+ 
+ 	return ret;

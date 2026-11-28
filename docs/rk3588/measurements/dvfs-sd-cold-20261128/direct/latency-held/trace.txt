@@ -1,0 +1,153 @@
+# tracer: nop
+#
+# entries-in-buffer/entries-written: 139/139   #P:8
+#
+#                                _-------=> irqs-off/BH-disabled
+#                               / _------=> need-resched
+#                              | / _-----=> need-resched-lazy
+#                              || / _----=> hardirq/softirq
+#                              ||| / _---=> preempt-depth
+#                              |||| / _--=> preempt-lazy-depth
+#                              ||||| / _-=> migrate-disable
+#                              |||||| /     delay
+#           TASK-PID     CPU#  |||||||  TIMESTAMP  FUNCTION
+#              | |         |   |||||||      |         |
+      transition-5499    [006] .......   510.877583: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   510.998839: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   511.019740: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   511.140976: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   511.161933: cpu_frequency: state=408000 cpu_id=0
+     kworker/5:2-4984    [005] .......   511.198100: cpu_frequency: state=1200000 cpu_id=0
+     kworker/5:2-4984    [005] .......   511.209414: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   511.283192: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   511.304159: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   511.425017: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   511.445492: cpu_frequency: state=1200000 cpu_id=0
+     kworker/5:2-4984    [005] .......   511.485244: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   511.566451: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   511.587276: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   511.708476: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   511.729443: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   511.850643: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   511.871610: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   511.992834: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   512.014506: cpu_frequency: state=408000 cpu_id=0
+     kworker/4:0-37      [004] .......   512.016682: cpu_frequency: state=1008000 cpu_id=0
+     kworker/6:1-4690    [006] .......   512.053479: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   512.135600: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   512.156579: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   512.277903: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   512.298895: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   512.420093: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   512.440866: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   512.561985: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   512.582747: cpu_frequency: state=408000 cpu_id=0
+     kworker/4:0-37      [004] .......   512.595562: cpu_frequency: state=1800000 cpu_id=0
+     kworker/5:2-4984    [005] .......   512.617448: cpu_frequency: state=1200000 cpu_id=0
+     kworker/4:0-37      [004] .......   512.628345: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   512.703602: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   512.724042: cpu_frequency: state=1008000 cpu_id=0
+     kworker/6:1-4690    [006] .......   512.736796: cpu_frequency: state=408000 cpu_id=0
+     kworker/6:1-4690    [006] .......   512.838867: cpu_frequency: state=1800000 cpu_id=0
+     kworker/6:1-4690    [006] .......   512.874300: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   512.985447: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   513.006385: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   513.127506: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   513.148465: cpu_frequency: state=408000 cpu_id=0
+     kworker/5:2-4984    [005] .......   513.200410: cpu_frequency: state=1008000 cpu_id=0
+     kworker/4:0-37      [004] .......   513.234489: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   513.269701: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   513.290315: cpu_frequency: state=408000 cpu_id=0
+     kworker/5:2-4984    [005] .......   513.335718: cpu_frequency: state=1008000 cpu_id=0
+      transition-5499    [006] .......   513.410872: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   513.431490: cpu_frequency: state=408000 cpu_id=0
+     kworker/6:1-4690    [006] .......   513.460052: cpu_frequency: state=1008000 cpu_id=0
+     kworker/7:2-142     [007] .......   513.470268: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   513.552766: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   513.573142: cpu_frequency: state=1008000 cpu_id=0
+     kworker/7:2-142     [007] .......   513.573426: cpu_frequency: state=408000 cpu_id=0
+     kworker/4:0-37      [004] .......   513.594799: cpu_frequency: state=1800000 cpu_id=0
+     kworker/5:2-4984    [005] .......   513.621508: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   513.694403: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   513.715375: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   513.836574: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   513.857582: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   513.978821: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   513.999818: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   514.120561: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   514.141549: cpu_frequency: state=408000 cpu_id=0
+     kworker/5:2-4984    [005] .......   514.209155: cpu_frequency: state=1008000 cpu_id=0
+     kworker/7:2-142     [007] .......   514.227918: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   514.262681: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   514.283438: cpu_frequency: state=408000 cpu_id=0
+     kworker/6:1-4690    [006] .......   514.378357: cpu_frequency: state=1008000 cpu_id=0
+     kworker/6:1-4690    [006] .......   514.378444: cpu_frequency: state=1200000 cpu_id=0
+      transition-5499    [006] .......   514.403918: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   514.424906: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   514.546134: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   514.567114: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   514.688324: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   514.709283: cpu_frequency: state=408000 cpu_id=0
+     kworker/5:2-4984    [005] .......   514.820243: cpu_frequency: state=1008000 cpu_id=0
+      transition-5499    [006] .......   514.830352: cpu_frequency: state=1800000 cpu_id=0
+     kworker/4:0-37      [004] .......   514.861421: cpu_frequency: state=408000 cpu_id=0
+     kworker/4:0-37      [004] .......   514.968777: cpu_frequency: state=1200000 cpu_id=0
+      transition-5499    [006] .......   514.971710: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   514.992310: cpu_frequency: state=1608000 cpu_id=0
+     kworker/6:1-4690    [006] .......   514.997747: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   515.113510: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   515.134502: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   515.255421: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   515.276437: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   515.397675: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   515.418663: cpu_frequency: state=408000 cpu_id=0
+     kworker/7:2-142     [007] .......   515.503398: cpu_frequency: state=1008000 cpu_id=0
+     kworker/7:2-142     [007] .......   515.516801: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   515.539534: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   515.560164: cpu_frequency: state=408000 cpu_id=0
+     kworker/6:1-4690    [006] .......   515.573668: cpu_frequency: state=1608000 cpu_id=0
+     kworker/6:1-4690    [006] .......   515.586163: cpu_frequency: state=1416000 cpu_id=0
+     kworker/4:4-146     [004] .......   515.605001: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   515.681217: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   515.702088: cpu_frequency: state=408000 cpu_id=0
+     kworker/4:0-37      [004] .......   515.782281: cpu_frequency: state=1008000 cpu_id=0
+     kworker/4:0-37      [004] .......   515.792940: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   515.823045: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   515.844070: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   515.965322: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   515.986320: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   516.107549: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   516.128530: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   516.249743: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   516.270741: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   516.391965: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   516.412434: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   516.533105: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   516.554077: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   516.674994: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   516.695977: cpu_frequency: state=408000 cpu_id=0
+     kworker/4:0-37      [004] .......   516.757861: cpu_frequency: state=1008000 cpu_id=0
+     kworker/5:2-4984    [005] .......   516.774940: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   516.817186: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   516.837817: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   516.959023: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   516.980015: cpu_frequency: state=408000 cpu_id=0
+     kworker/4:0-37      [004] .......   517.065578: cpu_frequency: state=1800000 cpu_id=0
+     kworker/4:0-37      [004] .......   517.087439: cpu_frequency: state=1200000 cpu_id=0
+      transition-5499    [006] .......   517.101992: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   517.122798: cpu_frequency: state=408000 cpu_id=0
+     kworker/4:0-37      [004] .......   517.138375: cpu_frequency: state=1800000 cpu_id=0
+     kworker/5:2-4984    [005] .......   517.154736: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   517.243963: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   517.264770: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   517.385985: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   517.407313: cpu_frequency: state=408000 cpu_id=0
+     kworker/5:2-4984    [005] .......   517.513606: cpu_frequency: state=1008000 cpu_id=0
+      transition-5499    [006] .......   517.527957: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   517.548647: cpu_frequency: state=1008000 cpu_id=0
+     kworker/4:0-37      [004] .......   517.555731: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   517.669976: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   517.690952: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   517.811768: cpu_frequency: state=1800000 cpu_id=0
+      transition-5499    [006] .......   517.832503: cpu_frequency: state=408000 cpu_id=0
+      transition-5499    [006] .......   517.953698: cpu_frequency: state=1800000 cpu_id=0

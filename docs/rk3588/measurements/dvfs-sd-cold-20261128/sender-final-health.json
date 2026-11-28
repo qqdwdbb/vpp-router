@@ -1,0 +1,14 @@
+{
+  "namespaces": "",
+  "capture": "inactive",
+  "external_ping": {
+    "returncode": 0,
+    "stdout": "PING 223.5.5.5 (223.5.5.5) 56(84) bytes of data.\n64 bytes from 223.5.5.5: icmp_seq=1 ttl=53 time=4.76 ms\n64 bytes from 223.5.5.5: icmp_seq=2 ttl=53 time=4.55 ms\n64 bytes from 223.5.5.5: icmp_seq=3 ttl=53 time=4.56 ms\n\n--- 223.5.5.5 ping statistics ---\n3 packets transmitted, 3 received, 0% packet loss, time 2003ms\nrtt min/avg/max/mdev = 4.547/4.620/4.756/0.095 ms",
+    "stderr": ""
+  },
+  "external_https4": {
+    "returncode": 0,
+    "stdout": "200",
+    "stderr": ""
+  }
+}

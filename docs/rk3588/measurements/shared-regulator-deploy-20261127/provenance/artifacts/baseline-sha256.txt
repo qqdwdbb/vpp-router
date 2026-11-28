@@ -1,0 +1,1 @@
+c13509c93a7c3f16743dd3c767d6beaa692aeaef91bed3b762e1f5ba5ca91c5a  /var/lib/vpp-kernel-test-20261127/baseline.Image

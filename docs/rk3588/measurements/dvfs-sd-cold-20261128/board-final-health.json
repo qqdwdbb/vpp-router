@@ -1,0 +1,37 @@
+{
+  "kernel": "6.1.57-rt16-dvfs-test",
+  "boot_id": "79c12ccd-d16b-44fc-a11f-582df3b74bab",
+  "policy0": {
+    "scaling_governor": "schedutil",
+    "scaling_min_freq": "1800000",
+    "scaling_max_freq": "1800000"
+  },
+  "dvfs": [
+    "policy disabled hold 100ms boosts 101 releases 101 failures 0 active 0",
+    "idle_khz 408000 boost_khz 1800000 original_khz 1800000",
+    "release_cancelled 0 release_reboosts 0"
+  ],
+  "services": {
+    "vpp-router": "active",
+    "vpp-system": "active",
+    "vpp-monitor": "active",
+    "vpp-egress-gate": "active",
+    "vpp-host-services": "active"
+  },
+  "rx_placement": "Thread 1 (vpp_wk_0):\n node tap-input:\n    tap0 queue 0 (interrupt)\n    tap2082 queue 0 (interrupt)\n    tap2010 queue 0 (interrupt)\n    tap3901 queue 0 (interrupt)\n    tap2480 queue 0 (interrupt)\n    tap2081 queue 0 (interrupt)\n node dpdk-input:\n    wan0 queue 0 (adaptive)\n    lan0 queue 0 (adaptive)",
+  "private_trace_instances": [],
+  "hold_module_present": false,
+  "test_route_absent": true,
+  "test_neighbor_absent": true,
+  "test_timers": [],
+  "external_ping": {
+    "returncode": 0,
+    "stdout": "PING 223.5.5.5 (223.5.5.5) from 192.168.1.2 vpp-host: 56(84) bytes of data.\n64 bytes from 223.5.5.5: icmp_seq=1 ttl=53 time=4.76 ms\n64 bytes from 223.5.5.5: icmp_seq=2 ttl=53 time=4.41 ms\n64 bytes from 223.5.5.5: icmp_seq=3 ttl=53 time=4.52 ms\n\n--- 223.5.5.5 ping statistics ---\n3 packets transmitted, 3 received, 0% packet loss, time 2003ms\nrtt min/avg/max/mdev = 4.414/4.562/4.759/0.144 ms",
+    "stderr": ""
+  },
+  "external_https4": {
+    "returncode": 0,
+    "stdout": "200",
+    "stderr": ""
+  }
+}

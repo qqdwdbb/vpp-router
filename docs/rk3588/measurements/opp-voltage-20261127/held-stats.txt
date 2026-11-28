@@ -1,0 +1,64 @@
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts: 13224432472.782915
+now ts: 390753.921262
+dropped events: 0
+read events: 0
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts: 18446743528.531890
+now ts: 390753.921437
+dropped events: 0
+read events: 0
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts: 7308613718.829788
+now ts: 390753.921535
+dropped events: 0
+read events: 0
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts:     0.000000
+now ts: 390753.921630
+dropped events: 0
+read events: 0
+entries: 28
+overrun: 0
+commit overrun: 0
+bytes: 680
+oldest event ts: 390740.385900
+now ts: 390753.921722
+dropped events: 0
+read events: 0
+entries: 14
+overrun: 0
+commit overrun: 0
+bytes: 352
+oldest event ts: 390741.944837
+now ts: 390753.921815
+dropped events: 0
+read events: 0
+entries: 218
+overrun: 0
+commit overrun: 0
+bytes: 4400
+oldest event ts: 390739.573916
+now ts: 390753.921905
+dropped events: 0
+read events: 0
+entries: 11
+overrun: 0
+commit overrun: 0
+bytes: 284
+oldest event ts: 390739.784387
+now ts: 390753.921995
+dropped events: 0
+read events: 0

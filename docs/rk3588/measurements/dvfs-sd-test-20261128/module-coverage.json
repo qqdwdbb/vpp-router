@@ -1,0 +1,485 @@
+{
+  "8021q": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/8021q/8021q.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 107,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/llc/llc.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/802/mrp.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/802/stp.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/802/garp.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/8021q/8021q.ko \n"
+  },
+  "at24": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/misc/eeprom/at24.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 42,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/misc/eeprom/at24.ko \n"
+  },
+  "binfmt_misc": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/fs/binfmt_misc.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 61,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/fs/binfmt_misc.ko \n"
+  },
+  "bridge": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/bridge/bridge.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 253,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/llc/llc.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/802/stp.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/bridge/bridge.ko \n"
+  },
+  "cfg80211": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/wireless/cfg80211.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 196,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/wireless/cfg80211.ko \n"
+  },
+  "cryptodev": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/crypto/rockchip/cryptodev_linux/cryptodev.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 91,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/crypto/rockchip/cryptodev_linux/cryptodev.ko \n"
+  },
+  "garp": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/802/garp.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 39,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/llc/llc.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/802/stp.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/802/garp.ko \n"
+  },
+  "gre": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/gre.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 11,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/gre.ko \n"
+  },
+  "inet_diag": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/inet_diag.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 48,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/inet_diag.ko \n"
+  },
+  "ip6_udp_tunnel": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/ip6_udp_tunnel.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 13,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/ip6_udp_tunnel.ko \n"
+  },
+  "ip_gre": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/ip_gre.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 66,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/gre.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/ip_tunnel.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/ip_gre.ko \n"
+  },
+  "ip_tables": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/ip_tables.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 87,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/ip_tables.ko \n"
+  },
+  "ip_tunnel": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/ip_tunnel.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 63,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/ip_tunnel.ko \n"
+  },
+  "joydev": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/input/joydev.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 59,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/input/joydev.ko \n"
+  },
+  "ledtrig-netdev": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/leds/trigger/ledtrig-netdev.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 30,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/leds/trigger/ledtrig-netdev.ko \n"
+  },
+  "ledtrig_netdev": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/leds/trigger/ledtrig-netdev.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 30,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/leds/trigger/ledtrig-netdev.ko \n"
+  },
+  "libchacha20poly1305": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/lib/crypto/libchacha20poly1305.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 19,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/arch/arm64/crypto/poly1305-neon.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/lib/crypto/libchacha20poly1305.ko \n"
+  },
+  "libcurve25519_generic": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/lib/crypto/libcurve25519-generic.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 3,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/lib/crypto/libcurve25519-generic.ko \n"
+  },
+  "llc": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/llc/llc.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 23,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/llc/llc.ko \n"
+  },
+  "mrp": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/802/mrp.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 39,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/802/mrp.ko \n"
+  },
+  "nf_conntrack": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_conntrack.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 122,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_defrag_ipv4.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_defrag_ipv6.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_conntrack.ko \n"
+  },
+  "nf_conntrack_netlink": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_conntrack_netlink.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 98,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_defrag_ipv4.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_defrag_ipv6.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_conntrack.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_conntrack_netlink.ko \n"
+  },
+  "nf_defrag_ipv4": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_defrag_ipv4.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 9,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_defrag_ipv4.ko \n"
+  },
+  "nf_defrag_ipv6": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_defrag_ipv6.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 47,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_defrag_ipv6.ko \n"
+  },
+  "nf_nat": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_nat.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 86,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_defrag_ipv4.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_defrag_ipv6.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_conntrack.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_nat.ko \n"
+  },
+  "nf_reject_ipv4": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_reject_ipv4.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 20,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_reject_ipv4.ko \n"
+  },
+  "nf_reject_ipv6": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_reject_ipv6.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 27,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_reject_ipv6.ko \n"
+  },
+  "nf_socket_ipv4": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_socket_ipv4.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 8,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_socket_ipv4.ko \n"
+  },
+  "nf_socket_ipv6": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_socket_ipv6.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 8,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_socket_ipv6.ko \n"
+  },
+  "nf_tables": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_tables.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 168,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_tables.ko \n"
+  },
+  "nf_tproxy_ipv4": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_tproxy_ipv4.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 13,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_tproxy_ipv4.ko \n"
+  },
+  "nf_tproxy_ipv6": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_tproxy_ipv6.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 15,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_tproxy_ipv6.ko \n"
+  },
+  "nfnetlink": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 35,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko \n"
+  },
+  "nft_chain_nat": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_chain_nat.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 12,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_defrag_ipv4.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_defrag_ipv6.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_conntrack.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_nat.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_tables.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_chain_nat.ko \n"
+  },
+  "nft_ct": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_ct.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 44,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_defrag_ipv4.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_defrag_ipv6.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_conntrack.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_tables.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_ct.ko \n"
+  },
+  "nft_fib": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_fib.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 8,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_tables.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_fib.ko \n"
+  },
+  "nft_fib_inet": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_fib_inet.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 12,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_tables.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_fib.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nft_fib_ipv6.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nft_fib_ipv4.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_fib_inet.ko \n"
+  },
+  "nft_fib_ipv4": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nft_fib_ipv4.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 18,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_tables.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_fib.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nft_fib_ipv4.ko \n"
+  },
+  "nft_fib_ipv6": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nft_fib_ipv6.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 19,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_tables.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_fib.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nft_fib_ipv6.ko \n"
+  },
+  "nft_masq": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_masq.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 15,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_defrag_ipv4.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_defrag_ipv6.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_conntrack.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_nat.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_tables.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_masq.ko \n"
+  },
+  "nft_nat": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_nat.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 13,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_defrag_ipv4.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_defrag_ipv6.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_conntrack.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_nat.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_tables.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_nat.ko \n"
+  },
+  "nft_redir": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_redir.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 14,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_defrag_ipv4.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_defrag_ipv6.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_conntrack.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_nat.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_tables.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_redir.ko \n"
+  },
+  "nft_reject": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_reject.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 4,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_tables.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_reject.ko \n"
+  },
+  "nft_reject_inet": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_reject_inet.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 13,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_tables.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_reject.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_reject_ipv6.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_reject_ipv4.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_reject_inet.ko \n"
+  },
+  "nft_socket": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_socket.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 13,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_tables.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_socket_ipv6.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_socket_ipv4.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_socket.ko \n"
+  },
+  "nft_tproxy": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_tproxy.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 21,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_defrag_ipv4.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_defrag_ipv6.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nfnetlink.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_tables.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_tproxy_ipv4.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_tproxy_ipv6.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nft_tproxy.ko \n"
+  },
+  "poly1305_neon": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/arch/arm64/crypto/poly1305-neon.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 10,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/arch/arm64/crypto/poly1305-neon.ko \n"
+  },
+  "r8125": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/updates/dvfs-sd/r8125.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 164,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/updates/dvfs-sd/r8125.ko \n"
+  },
+  "r8169": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/net/ethernet/realtek/r8169.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 171,
+    "all_import_crcs_match": true,
+    "dependency_plan": "builtin realtek\ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/net/ethernet/realtek/r8169.ko \n"
+  },
+  "rk_crypto": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/crypto/rockchip/rk_crypto.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 119,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/crypto/rockchip/cryptodev_linux/cryptodev.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/crypto/rockchip/rk_crypto.ko \n"
+  },
+  "rknpu": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/rknpu/rknpu.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 197,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/rknpu/rknpu.ko \n"
+  },
+  "sch_cake": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/sched/sch_cake.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 41,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/sched/sch_cake.ko \n"
+  },
+  "sctp": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/sctp/sctp.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 283,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/udp_tunnel.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/ip6_udp_tunnel.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/sctp/sctp.ko \n"
+  },
+  "sg": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/scsi/sg.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 113,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/scsi/sg.ko \n"
+  },
+  "stp": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/802/stp.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 9,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/llc/llc.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/802/stp.ko \n"
+  },
+  "tap": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/net/tap.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 73,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/net/tap.ko \n"
+  },
+  "tcp_bbr": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/tcp_bbr.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 11,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/tcp_bbr.ko \n"
+  },
+  "tcp_diag": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/tcp_diag.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 12,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/inet_diag.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/tcp_diag.ko \n"
+  },
+  "tun": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/net/tun.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 201,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/net/tun.ko \n"
+  },
+  "udp_diag": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/udp_diag.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 20,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/inet_diag.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/udp_diag.ko \n"
+  },
+  "udp_tunnel": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/udp_tunnel.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 36,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/udp_tunnel.ko \n"
+  },
+  "uio": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/uio/uio.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 61,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/uio/uio.ko \n"
+  },
+  "uio_pci_generic": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/updates/dvfs-sd/uio_pci_generic.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 10,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/uio/uio.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/updates/dvfs-sd/uio_pci_generic.ko \n"
+  },
+  "uio_pdrv_genirq": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/uio/uio_pdrv_genirq.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 28,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/uio/uio.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/uio/uio_pdrv_genirq.ko \n"
+  },
+  "vhost": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/vhost/vhost.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 67,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/vhost/vhost_iotlb.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/vhost/vhost.ko \n"
+  },
+  "vhost_iotlb": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/vhost/vhost_iotlb.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 9,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/vhost/vhost_iotlb.ko \n"
+  },
+  "vhost_net": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/updates/dvfs-sd/vhost_net.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 88,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/net/tap.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/vhost/vhost_iotlb.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/vhost/vhost.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/net/tun.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/updates/dvfs-sd/vhost_net.ko \n"
+  },
+  "wireguard": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/net/wireguard/wireguard.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 179,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/lib/crypto/libcurve25519-generic.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/udp_tunnel.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/ip6_udp_tunnel.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/arch/arm64/crypto/poly1305-neon.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/lib/crypto/libchacha20poly1305.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/drivers/net/wireguard/wireguard.ko \n"
+  },
+  "xt_FULLCONENAT": {
+    "filename": "/lib/modules/6.1.57-rt16-dvfs-test/updates/dvfs-sd/xt_FULLCONENAT.ko",
+    "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+    "imports_checked": 37,
+    "all_import_crcs_match": true,
+    "dependency_plan": "insmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv4/netfilter/nf_defrag_ipv4.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/ipv6/netfilter/nf_defrag_ipv6.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_conntrack.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/kernel/net/netfilter/nf_nat.ko \ninsmod /lib/modules/6.1.57-rt16-dvfs-test/updates/dvfs-sd/xt_FULLCONENAT.ko \n"
+  }
+}

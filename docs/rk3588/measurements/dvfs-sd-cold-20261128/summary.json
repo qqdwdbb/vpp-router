@@ -1,0 +1,231 @@
+{
+  "fixed-1800-smoke": {
+    "path": "untagged logical LAN/BVI -> NAT44-ED -> WAN VLAN100 -> Linux sequence receiver",
+    "worker": "A55 cpu2",
+    "governor": "schedutil",
+    "trace_mode": "CPUFreq events only",
+    "minimum_khz": 1800000,
+    "maximum_khz": 1800000,
+    "rounds": 10,
+    "burst_ms": 20,
+    "idle_gap_ms": 600,
+    "sent": 60000,
+    "received_unique": 60000,
+    "lost": 0,
+    "duplicates": 0,
+    "capture_dropped": 0,
+    "capture_freezes": 0,
+    "sender_tx_dropped": 0,
+    "actual_pps_min": 296049,
+    "actual_pps_max": 299185
+  },
+  "low-408-smoke": {
+    "path": "untagged logical LAN/BVI -> NAT44-ED -> WAN VLAN100 -> Linux sequence receiver",
+    "worker": "A55 cpu2",
+    "governor": "schedutil",
+    "trace_mode": "CPUFreq events only",
+    "minimum_khz": 408000,
+    "maximum_khz": 1800000,
+    "rounds": 10,
+    "burst_ms": 20,
+    "idle_gap_ms": 600,
+    "sent": 60000,
+    "received_unique": 60000,
+    "lost": 0,
+    "duplicates": 0,
+    "capture_dropped": 0,
+    "capture_freezes": 0,
+    "sender_tx_dropped": 0,
+    "actual_pps_min": 296781,
+    "actual_pps_max": 299036
+  },
+  "low-408-200": {
+    "path": "untagged logical LAN/BVI -> NAT44-ED -> WAN VLAN100 -> Linux sequence receiver",
+    "worker": "A55 cpu2",
+    "governor": "schedutil",
+    "trace_mode": "CPUFreq events only",
+    "minimum_khz": 408000,
+    "maximum_khz": 1800000,
+    "rounds": 200,
+    "burst_ms": 20,
+    "idle_gap_ms": 600,
+    "sent": 1200000,
+    "received_unique": 1200000,
+    "lost": 0,
+    "duplicates": 0,
+    "capture_dropped": 0,
+    "capture_freezes": 0,
+    "sender_tx_dropped": 0,
+    "actual_pps_min": 296391,
+    "actual_pps_max": 299023
+  },
+  "detail-408-100": {
+    "path": "untagged logical LAN/BVI -> NAT44-ED -> WAN VLAN100 -> Linux sequence receiver",
+    "worker": "A55 cpu2",
+    "governor": "schedutil",
+    "trace_mode": "filtered work/sched/CPUFreq plus blocked stacks",
+    "minimum_khz": 408000,
+    "maximum_khz": 1800000,
+    "rounds": 100,
+    "burst_ms": 20,
+    "idle_gap_ms": 600,
+    "sent": 600000,
+    "received_unique": 597514,
+    "lost": 2486,
+    "duplicates": 0,
+    "capture_dropped": 0,
+    "capture_freezes": 0,
+    "sender_tx_dropped": 0,
+    "actual_pps_min": 296514,
+    "actual_pps_max": 299047
+  },
+  "untraced-408-100": {
+    "path": "untagged logical LAN/BVI -> NAT44-ED -> WAN VLAN100 -> Linux sequence receiver",
+    "worker": "A55 cpu2",
+    "governor": "schedutil",
+    "trace_mode": "none; sequence bitmaps saved after capture",
+    "minimum_khz": 408000,
+    "maximum_khz": 1800000,
+    "rounds": 100,
+    "burst_ms": 20,
+    "idle_gap_ms": 600,
+    "sent": 600000,
+    "received_unique": 600000,
+    "lost": 0,
+    "duplicates": 0,
+    "capture_dropped": 0,
+    "capture_freezes": 0,
+    "sender_tx_dropped": 0,
+    "actual_pps_min": 296647,
+    "actual_pps_max": 299100
+  },
+  "detail_analysis": {
+    "requests": 102,
+    "statuses": {
+      "already_high": 26,
+      "after_write": 53,
+      "during_write": 23
+    },
+    "before_khz": {
+      "1800000": 26,
+      "408000": 67,
+      "1008000": 4,
+      "1200000": 3,
+      "1608000": 1,
+      "1416000": 1
+    },
+    "matched": 76,
+    "matched_trigger_to_frequency_us": {
+      "n": 76,
+      "median": 395.445,
+      "p95": 1449.603,
+      "max": 1543.722
+    },
+    "qos_unique": 102,
+    "frequency_emitted_by_matched_qos": 29,
+    "longest": {
+      "id": "96",
+      "trigger_ns": "15718265513278",
+      "before_khz": "408000",
+      "frequency_ns": "15718267057000",
+      "frequency_us": "1543.722",
+      "wake_us": "328.427",
+      "write_begin_us": "328.719",
+      "write_end_us": "530.266",
+      "hold_us": "100145.565",
+      "trigger_to_wake_us": "328.427",
+      "wake_to_write_us": "0.292",
+      "write_duration_us": "201.547",
+      "write_end_to_frequency_us": "1013.456",
+      "trigger_to_frequency_us": "1543.722",
+      "status": "after_write",
+      "error": "0",
+      "qos_match": "unique",
+      "qos_id": "3443",
+      "qos_queue_ns": "15718265880000",
+      "qos_start_ns": "15718265929000",
+      "qos_end_ns": "15718267060000",
+      "qos_executor_pid": "62675",
+      "qos_queue_to_start_us": "49.0",
+      "qos_execution_us": "1131.0",
+      "qos_blocked_us": "723.0",
+      "qos_runnable_us": "75.0",
+      "qos_on_cpu_or_irq_us": "333.0",
+      "controller_write_blocked_us": "0.0",
+      "controller_write_runnable_us": "106.0",
+      "controller_write_on_cpu_or_irq_us": "95.547",
+      "frequency_emitter": "kworker/1:1",
+      "frequency_emitter_pid": "62675",
+      "controller_write_stack_reasons": "",
+      "qos_stack_reasons": "pmic_spi_completion:3,regulator_delay:1",
+      "qos_contains_frequency": "True",
+      "qos_emitted_frequency": "True",
+      "sugov_work_ids": ""
+    },
+    "trace_loss": false
+  },
+  "large_trace_artifact": "/Users/lei/Downloads/r6s-dvfs-sd-results-20261128/detail-trace.txt.gz",
+  "receiver_bitmap_per_burst_verified": true,
+  "direct": {
+    "normal": {
+      "attempts": 50,
+      "statuses": {
+        "valid": 44,
+        "not_low_at_request": 4,
+        "precheck_not_low": 2
+      },
+      "write_to_frequency_us": {
+        "n": 44,
+        "min": 553.442,
+        "median": 1144.0465,
+        "p95": 1171.811,
+        "p99": 1185.439,
+        "max": 1185.439
+      },
+      "pwrite_us": {
+        "n": 44,
+        "min": 564.975,
+        "median": 1157.806,
+        "p95": 1185.953,
+        "p99": 1200.078,
+        "max": 1200.078
+      },
+      "voltages": [
+        [
+          "675000",
+          "925000"
+        ]
+      ]
+    },
+    "held": {
+      "attempts": 50,
+      "statuses": {
+        "valid": 43,
+        "not_low_at_request": 7
+      },
+      "write_to_frequency_us": {
+        "n": 43,
+        "min": 261.517,
+        "median": 698.554,
+        "p95": 730.075,
+        "p99": 737.247,
+        "max": 737.247
+      },
+      "pwrite_us": {
+        "n": 43,
+        "min": 270.509,
+        "median": 712.855,
+        "p95": 744.356,
+        "p99": 751.772,
+        "max": 751.772
+      },
+      "voltages": [
+        [
+          "925000",
+          "925000"
+        ]
+      ]
+    }
+  },
+  "scope": "Controlled 20 ms UDP bursts, 600 ms idle gaps, 4 flows, target 300 kpps. Background traffic not isolated. No cold unpatched-kernel A/B; tracing causality not established."
+}

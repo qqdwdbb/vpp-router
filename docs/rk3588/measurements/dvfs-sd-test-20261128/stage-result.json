@@ -1,0 +1,9 @@
+{
+  "default": "emmc-dvfs-test",
+  "expected_release": "6.1.57-rt16-dvfs-test",
+  "image_sha256": "059c766a5b584e8841259f3799e7f217e71add9fe07c264889affee38fe5b27b",
+  "validated_modules": 69,
+  "original_entry_preserved": true,
+  "cold_boot_pending": true,
+  "used_kexec": false
+}

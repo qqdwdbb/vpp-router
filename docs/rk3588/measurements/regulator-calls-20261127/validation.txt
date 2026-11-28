@@ -1,0 +1,26 @@
+2026-11-27. Candidate only: no kernel object loaded or kernel replaced.
+Base: friendlyarm/kernel-rockchip 8009295ddb023a48e19dcacd0058760bf03497e7
+patch --fuzz=0 -p1 passed; resulting sources compared byte-for-byte.
+15 actual-helper semantic scenarios passed -O2 -Wall -Wextra -Werror with ASan/UBSan on ARM64 and x86 Linux, and macOS.
+Full modified core.o and rockchip_opp_select.o compiled; no full kernel link.
+Restored schedutil min=max1800000, DVFS disabled, hold module unloaded, private trace instances removed.
+
+make: Entering directory '/usr/src/linux-headers-6.1.57'
+warning: the compiler differs from the one used to build the kernel
+  The kernel was built by: aarch64-linux-gcc (ctng-1.25.0-119g-FA) 11.3.0
+  You are using:           gcc (Debian 12.2.0-14+deb12u1) 12.2.0
+  CC      /var/lib/vpp-router/backups/pre-regulator-review-20261127/kernel-build/drivers/regulator/core.o
+  CC      /var/lib/vpp-router/backups/pre-regulator-review-20261127/kernel-build/drivers/soc/rockchip/rockchip_opp_select.o
+make: Leaving directory '/usr/src/linux-headers-6.1.57'
+Thread 1 (vpp_wk_0):
+ node tap-input:
+    tap0 queue 0 (interrupt)
+    tap2082 queue 0 (interrupt)
+    tap2010 queue 0 (interrupt)
+    tap3901 queue 0 (interrupt)
+    tap2480 queue 0 (interrupt)
+    tap2081 queue 0 (interrupt)
+ node dpdk-input:
+    wan0 queue 0 (adaptive)
+    lan0 queue 0 (adaptive)
+active

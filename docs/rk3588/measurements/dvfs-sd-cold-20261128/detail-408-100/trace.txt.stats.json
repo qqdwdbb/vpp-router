@@ -1,0 +1,10 @@
+{
+  "cpu0": "entries: 74526\noverrun: 0\ncommit overrun: 0\nbytes: 7183444\noldest event ts: 15657.605166\nnow ts: 15727.571126\ndropped events: 0\nread events: 0\n",
+  "cpu1": "entries: 10267\noverrun: 0\ncommit overrun: 0\nbytes: 691520\noldest event ts: 15657.633957\nnow ts: 15727.571163\ndropped events: 0\nread events: 0\n",
+  "cpu2": "entries: 3559\noverrun: 0\ncommit overrun: 0\nbytes: 221564\noldest event ts: 15657.642482\nnow ts: 15727.571186\ndropped events: 0\nread events: 0\n",
+  "cpu3": "entries: 2362\noverrun: 0\ncommit overrun: 0\nbytes: 151944\noldest event ts: 15657.644133\nnow ts: 15727.571208\ndropped events: 0\nread events: 0\n",
+  "cpu4": "entries: 9877\noverrun: 0\ncommit overrun: 0\nbytes: 644984\noldest event ts: 15657.605608\nnow ts: 15727.571232\ndropped events: 0\nread events: 0\n",
+  "cpu5": "entries: 10267\noverrun: 0\ncommit overrun: 0\nbytes: 673920\noldest event ts: 15657.631894\nnow ts: 15727.571255\ndropped events: 0\nread events: 0\n",
+  "cpu6": "entries: 9733\noverrun: 0\ncommit overrun: 0\nbytes: 638488\noldest event ts: 15657.610152\nnow ts: 15727.571279\ndropped events: 0\nread events: 0\n",
+  "cpu7": "entries: 7505\noverrun: 0\ncommit overrun: 0\nbytes: 492132\noldest event ts: 15657.628441\nnow ts: 15727.571303\ndropped events: 0\nread events: 0\n"
+}

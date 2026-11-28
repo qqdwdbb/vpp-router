@@ -1,0 +1,72 @@
+/sys/kernel/tracing/instances/vpp-direct-transition/per_cpu/cpu0/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts:     0.000000
+now ts:   133.370175
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-direct-transition/per_cpu/cpu1/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts: 8531335223.229834
+now ts:   133.373451
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-direct-transition/per_cpu/cpu2/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts:     0.000006
+now ts:   133.376627
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-direct-transition/per_cpu/cpu3/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts: 8531335223.229834
+now ts:   133.379764
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-direct-transition/per_cpu/cpu4/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts:     0.000000
+now ts:   133.382821
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-direct-transition/per_cpu/cpu5/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts:     0.000000
+now ts:   133.385947
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-direct-transition/per_cpu/cpu6/stats
+entries: 200
+overrun: 0
+commit overrun: 0
+bytes: 4824
+oldest event ts:   118.894412
+now ts:   133.388975
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-direct-transition/per_cpu/cpu7/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts:     0.000000
+now ts:   133.391988
+dropped events: 0
+read events: 0

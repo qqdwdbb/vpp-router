@@ -1,0 +1,410 @@
+{
+  "nft_redir": {
+    "filename": "/lib/modules/6.1.57/kernel/net/netfilter/nft_redir.ko",
+    "depends": "nf_tables,nf_conntrack,nf_nat",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "sctp": {
+    "filename": "/lib/modules/6.1.57/kernel/net/sctp/sctp.ko",
+    "depends": "udp_tunnel,ip6_udp_tunnel",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nft_tproxy": {
+    "filename": "/lib/modules/6.1.57/kernel/net/netfilter/nft_tproxy.ko",
+    "depends": "nf_tables,nf_defrag_ipv4,nf_defrag_ipv6,nf_tproxy_ipv4,nf_tproxy_ipv6",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nf_tproxy_ipv6": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv6/netfilter/nf_tproxy_ipv6.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nf_tproxy_ipv4": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv4/netfilter/nf_tproxy_ipv4.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nft_reject_inet": {
+    "filename": "/lib/modules/6.1.57/kernel/net/netfilter/nft_reject_inet.ko",
+    "depends": "nf_tables,nf_reject_ipv4,nf_reject_ipv6,nft_reject",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nf_reject_ipv4": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv4/netfilter/nf_reject_ipv4.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nf_reject_ipv6": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv6/netfilter/nf_reject_ipv6.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nft_reject": {
+    "filename": "/lib/modules/6.1.57/kernel/net/netfilter/nft_reject.ko",
+    "depends": "nf_tables",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nft_fib_inet": {
+    "filename": "/lib/modules/6.1.57/kernel/net/netfilter/nft_fib_inet.ko",
+    "depends": "nf_tables,nft_fib_ipv6,nft_fib_ipv4,nft_fib",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nft_fib_ipv4": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv4/netfilter/nft_fib_ipv4.ko",
+    "depends": "nf_tables,nft_fib",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nft_fib_ipv6": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv6/netfilter/nft_fib_ipv6.ko",
+    "depends": "nf_tables,nft_fib",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nft_fib": {
+    "filename": "/lib/modules/6.1.57/kernel/net/netfilter/nft_fib.ko",
+    "depends": "nf_tables",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nft_socket": {
+    "filename": "/lib/modules/6.1.57/kernel/net/netfilter/nft_socket.ko",
+    "depends": "nf_tables,nf_socket_ipv4,nf_socket_ipv6",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nf_socket_ipv4": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv4/netfilter/nf_socket_ipv4.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nf_socket_ipv6": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv6/netfilter/nf_socket_ipv6.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nf_conntrack_netlink": {
+    "filename": "/lib/modules/6.1.57/kernel/net/netfilter/nf_conntrack_netlink.ko",
+    "depends": "nfnetlink,nf_conntrack",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nft_masq": {
+    "filename": "/lib/modules/6.1.57/kernel/net/netfilter/nft_masq.ko",
+    "depends": "nf_tables,nf_nat,nf_conntrack",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nft_nat": {
+    "filename": "/lib/modules/6.1.57/kernel/net/netfilter/nft_nat.ko",
+    "depends": "nf_tables,nf_conntrack,nf_nat",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nft_ct": {
+    "filename": "/lib/modules/6.1.57/kernel/net/netfilter/nft_ct.ko",
+    "depends": "nf_tables,nf_conntrack",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nft_chain_nat": {
+    "filename": "/lib/modules/6.1.57/kernel/net/netfilter/nft_chain_nat.ko",
+    "depends": "nf_tables,nf_nat",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "tcp_diag": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv4/tcp_diag.ko",
+    "depends": "inet_diag",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "udp_diag": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv4/udp_diag.ko",
+    "depends": "inet_diag",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "inet_diag": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv4/inet_diag.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "wireguard": {
+    "filename": "/lib/modules/6.1.57/kernel/drivers/net/wireguard/wireguard.ko",
+    "depends": "libcurve25519-generic,udp_tunnel,ip6_udp_tunnel,libchacha20poly1305",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": "1.0.0"
+  },
+  "libchacha20poly1305": {
+    "filename": "/lib/modules/6.1.57/kernel/lib/crypto/libchacha20poly1305.ko",
+    "depends": "poly1305-neon",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "poly1305_neon": {
+    "filename": "/lib/modules/6.1.57/kernel/arch/arm64/crypto/poly1305-neon.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "ip6_udp_tunnel": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv6/ip6_udp_tunnel.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "udp_tunnel": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv4/udp_tunnel.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "libcurve25519_generic": {
+    "filename": "/lib/modules/6.1.57/kernel/lib/crypto/libcurve25519-generic.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "sg": {
+    "filename": "/lib/modules/6.1.57/kernel/drivers/scsi/sg.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": "3.5.36"
+  },
+  "bridge": {
+    "filename": "/lib/modules/6.1.57/kernel/net/bridge/bridge.ko",
+    "depends": "llc,stp",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": "2.3"
+  },
+  "ip_gre": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv4/ip_gre.ko",
+    "depends": "ip_tunnel,gre",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "ip_tunnel": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv4/ip_tunnel.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "gre": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv4/gre.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "uio_pci_generic": {
+    "filename": "/lib/modules/6.1.57/updates/vpp/uio_pci_generic.ko",
+    "depends": "uio",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": "0.01.0"
+  },
+  "nf_tables": {
+    "filename": "/lib/modules/6.1.57/kernel/net/netfilter/nf_tables.ko",
+    "depends": "nfnetlink",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nfnetlink": {
+    "filename": "/lib/modules/6.1.57/kernel/net/netfilter/nfnetlink.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "vhost_net": {
+    "filename": "/lib/modules/6.1.57/kernel/drivers/vhost/vhost_net.ko",
+    "depends": "vhost,tap,tun",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": "0.0.1"
+  },
+  "vhost": {
+    "filename": "/lib/modules/6.1.57/kernel/drivers/vhost/vhost.ko",
+    "depends": "vhost_iotlb",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": "0.0.1"
+  },
+  "vhost_iotlb": {
+    "filename": "/lib/modules/6.1.57/kernel/drivers/vhost/vhost_iotlb.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": "0.1"
+  },
+  "tap": {
+    "filename": "/lib/modules/6.1.57/kernel/drivers/net/tap.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "tun": {
+    "filename": "/lib/modules/6.1.57/kernel/drivers/net/tun.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "cfg80211": {
+    "filename": "/lib/modules/6.1.57/kernel/net/wireless/cfg80211.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "8021q": {
+    "filename": "/lib/modules/6.1.57/kernel/net/8021q/8021q.ko",
+    "depends": "mrp,garp",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": "1.8"
+  },
+  "garp": {
+    "filename": "/lib/modules/6.1.57/kernel/net/802/garp.ko",
+    "depends": "stp,llc",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "stp": {
+    "filename": "/lib/modules/6.1.57/kernel/net/802/stp.ko",
+    "depends": "llc",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "mrp": {
+    "filename": "/lib/modules/6.1.57/kernel/net/802/mrp.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "llc": {
+    "filename": "/lib/modules/6.1.57/kernel/net/llc/llc.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "at24": {
+    "filename": "/lib/modules/6.1.57/kernel/drivers/misc/eeprom/at24.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "rk_crypto": {
+    "filename": "/lib/modules/6.1.57/kernel/drivers/crypto/rockchip/rk_crypto.ko",
+    "depends": "cryptodev",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "cryptodev": {
+    "filename": "/lib/modules/6.1.57/kernel/drivers/crypto/rockchip/cryptodev_linux/cryptodev.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "rknpu": {
+    "filename": "/lib/modules/6.1.57/kernel/drivers/rknpu/rknpu.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": "0.9.3"
+  },
+  "joydev": {
+    "filename": "/lib/modules/6.1.57/kernel/drivers/input/joydev.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "r8169": {
+    "filename": "/lib/modules/6.1.57/kernel/drivers/net/ethernet/realtek/r8169.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "uio_pdrv_genirq": {
+    "filename": "/lib/modules/6.1.57/kernel/drivers/uio/uio_pdrv_genirq.ko",
+    "depends": "uio",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "uio": {
+    "filename": "/lib/modules/6.1.57/kernel/drivers/uio/uio.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "binfmt_misc": {
+    "filename": "/lib/modules/6.1.57/kernel/fs/binfmt_misc.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "tcp_bbr": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv4/tcp_bbr.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "sch_cake": {
+    "filename": "/lib/modules/6.1.57/kernel/net/sched/sch_cake.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "r8125": {
+    "filename": "/lib/modules/6.1.57/extra/r8125.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": "9.016.01-NAPI-RSS"
+  },
+  "xt_FULLCONENAT": {
+    "filename": "/lib/modules/6.1.57/xt_FULLCONENAT.ko",
+    "depends": "nf_nat,nf_conntrack",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nf_nat": {
+    "filename": "/lib/modules/6.1.57/kernel/net/netfilter/nf_nat.ko",
+    "depends": "nf_conntrack",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nf_conntrack": {
+    "filename": "/lib/modules/6.1.57/kernel/net/netfilter/nf_conntrack.ko",
+    "depends": "nf_defrag_ipv4,nf_defrag_ipv6",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nf_defrag_ipv6": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv6/netfilter/nf_defrag_ipv6.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "nf_defrag_ipv4": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv4/netfilter/nf_defrag_ipv4.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "ledtrig_netdev": {
+    "filename": "/lib/modules/6.1.57/kernel/drivers/leds/trigger/ledtrig-netdev.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  },
+  "ip_tables": {
+    "filename": "/lib/modules/6.1.57/kernel/net/ipv4/netfilter/ip_tables.ko",
+    "depends": "",
+    "vermagic": "6.1.57 SMP mod_unload modversions aarch64",
+    "version": ""
+  }
+}

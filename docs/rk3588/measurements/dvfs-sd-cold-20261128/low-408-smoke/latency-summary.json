@@ -1,0 +1,60 @@
+{
+  "statuses": {
+    "already_high": 5,
+    "during_write": 3,
+    "after_write": 2
+  },
+  "baseline_khz": {
+    "1800000": 5,
+    "408000": 5
+  },
+  "all_requests": 10,
+  "matched": 5,
+  "cold_408_matched": 5,
+  "all_request_stages_us": {
+    "trigger_to_wake_us": {
+      "n": 10,
+      "median": 95.6695,
+      "p95": 253.465,
+      "max": 253.465
+    },
+    "wake_to_write_us": {
+      "n": 10,
+      "median": 0.2915,
+      "p95": 0.292,
+      "max": 0.292
+    },
+    "write_duration_us": {
+      "n": 10,
+      "median": 75.106,
+      "p95": 138.254,
+      "max": 138.254
+    },
+    "hold_us": {
+      "n": 10,
+      "median": 100093.6415,
+      "p95": 100133.309,
+      "max": 100133.309
+    }
+  },
+  "matched_stages_us": {
+    "write_end_to_frequency_us": {
+      "n": 5,
+      "median": -7.183,
+      "p95": 171.051,
+      "max": 171.051
+    },
+    "trigger_to_frequency_us": {
+      "n": 5,
+      "median": 350.83,
+      "p95": 384.238,
+      "max": 384.238
+    }
+  },
+  "cold_408_trigger_to_frequency_us": {
+    "n": 5,
+    "median": 350.83,
+    "p95": 384.238,
+    "max": 384.238
+  }
+}

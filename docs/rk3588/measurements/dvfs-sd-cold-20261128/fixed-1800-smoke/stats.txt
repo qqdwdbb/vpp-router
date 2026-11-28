@@ -1,0 +1,72 @@
+/sys/kernel/tracing/instances/vpp-sd-nat-power/per_cpu/cpu0/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts:     0.000000
+now ts:   763.007269
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-sd-nat-power/per_cpu/cpu1/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts:     0.000000
+now ts:   763.010806
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-sd-nat-power/per_cpu/cpu2/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts:     0.000000
+now ts:   763.014508
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-sd-nat-power/per_cpu/cpu3/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts:     0.000000
+now ts:   763.016334
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-sd-nat-power/per_cpu/cpu4/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts: 18446602099.270615
+now ts:   763.018431
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-sd-nat-power/per_cpu/cpu5/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts: 10472507886.789849
+now ts:   763.021899
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-sd-nat-power/per_cpu/cpu6/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts: 6548092073.061547
+now ts:   763.024409
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-sd-nat-power/per_cpu/cpu7/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts: 13835058037.028552
+now ts:   763.026927
+dropped events: 0
+read events: 0
