@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
-from install import (BINARY, DEVICE_CLI, DOMAIN_DIR, EXEC_LINE, GATE_UNIT, GENERATED_CONFIG, LINKS_UNIT, MARKER, install_files,
+from install import (BINARY, DEVICE_CLI, DOMAIN_DIR, EXEC_LINE, GATE_UNIT, GENERATED_CONFIG, LINKS_UNIT, MARKER, DNSMASQ_CONF, dnsmasq_link, install_files,
                      load_document, parse_startup, run, service_active, vpp_service_of, vpp_startup_file)
 
 STATE_DIR = DEVICE_CLI.parent
@@ -274,13 +274,14 @@ def installed():
     return STATE_DIR.exists() or BINARY.exists() or any(path.exists() for path in install_files('vpp.service'))
 
 
-def plan(cli_file, devices, socket):
+def plan(cli_file, devices, socket, upstream=None):
     settings = load_document(HOST_SETTINGS).get('settings', []) if HOST_SETTINGS.is_file() else []
     return {'vpp_cli_file': str(cli_file) if cli_file else None, 'remove_line': EXEC_LINE,
             'stop_units': [GATE_UNIT, LINKS_UNIT], 'flush_routes': vpp_running(socket),
             'devices': [device['host'] for device in devices], 'nft_tables': list(NFT_TABLES),
             'restore_sysctls': [{'name': s['name'], 'to': s['was']} for s in settings],
             'remove_files': [str(path) for path in install_files('vpp.service')] + [str(STATE_DIR), str(BINARY)],
+            'restore_dnsmasq': [str(path) for path in dnsmasq_link().unlink_plan(conf=DNSMASQ_CONF, upstream=upstream)],
             'keep': [str(USER_CONFIG), str(DOMAIN_DIR)]}
 
 
@@ -297,14 +298,16 @@ def main():
     cli_file = find_cli_file(args, runtime)
     check_cli_file(cli_file)
     if args.dry_run:
-        print(json.dumps(plan(cli_file, devices, socket), indent=2))
+        print(json.dumps(plan(cli_file, devices, socket, runtime.get('upstream')), indent=2))
         return
     if not installed():
         print('Nothing is installed.')
         return
     notes = []
+    dnsmasq_link().unlink_plan(conf=DNSMASQ_CONF, upstream=runtime.get('upstream'))
     # First, so that a run that stops here leaves a VPP that still starts.
     remove_exec_line(cli_file)
+    dnsmasq_link().unlink(run, service_active, conf=DNSMASQ_CONF, upstream=runtime.get('upstream'))
     stop_units()
     live = vpp_running(socket)
     if live and GENERATED_CONFIG.is_file() and BINARY.is_file():

@@ -49,6 +49,7 @@ class Uninstall(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
+        self.module.DNSMASQ_CONF = self.root / 'dnsmasq.conf'
 
     def fake(self, **kwargs):
         fake = FakeIP(**kwargs)

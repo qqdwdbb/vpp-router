@@ -3244,11 +3244,9 @@ install_gate() {
 	if [ -e "$UNIT_DIR/gate-admin.service" ]; then
 		systemctl enable --now gate-admin >/dev/null 2>&1 || warn "gate-admin 启动失败"
 	fi
-	if ask_yn "现在启动 Gate？（之后局域网的 DNS 由它处理）" y; then
-		systemctl enable --now "$GATE_UNIT" || warn "Gate 启动失败，查看 journalctl -u $GATE_UNIT"
-	else
-		note "以后用 systemctl enable --now $GATE_UNIT 启动。"
-	fi
+	# install.py validates and activates dnsmasq -> Gate together. Leaving Gate
+	# stopped after switching the cache's upstream would break DNS on its next reload.
+	systemctl enable --now "$GATE_UNIT" || warn "Gate 启动失败，查看 journalctl -u $GATE_UNIT"
 }
 
 # LAN 的 dnsmasq：就地更新 $CONF/dnsmasq.conf 里管理的几行，第一次时导入系统 dnsmasq 的配置并停用它
