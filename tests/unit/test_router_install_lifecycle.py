@@ -299,6 +299,35 @@ IPV6_PD=1; gen_router_vpp
         self.assertEqual(disabled.returncode, 0, disabled.stderr)
         self.assertNotIn('dhcp6 pd client', disabled.stdout)
 
+    def test_ipv6_pd_over_pppoe_has_no_ethernet_only_nd_lines(self):
+        # VPP refuses "ip6 nd <PPPoX> ra-suppress" and stops the startup file at the first
+        # failing line; RAs are not handled on PPPoX, so the plugin installs ::/0 itself.
+        body = '''
+SEL=(0); LAN=(); N_KIND=(afp); N_IF=(eth0); V_NAME=(host-eth0)
+WAN_NIC=0; SINGLE=1; WAN_VLAN=100; LAN_VLAN=1
+LAN_CIDR=10.61.30.1/24; HOST_CIDR=; WAN_MODE=pppoe; IPSEC=0
+PPPOE_IF=pppoe0; PPPOE_USER=user; PPPOE_PASS=secret
+stable_mac(){ echo 02:00:00:00:00:01; }
+IPV6_PD=1; gen_router_vpp
+'''
+        result = self.run_shell(['gen_router_vpp', 'wan_l3'], body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        create = [line for line in result.stdout.splitlines() if line.startswith('create pppoe client ')]
+        self.assertEqual(len(create), 1, result.stdout)
+        self.assertTrue(create[0].endswith(' use-peer-dns add-default-route4 add-default-route6'), create[0])
+        self.assertNotIn('ip6 nd pppoe0', result.stdout)
+        self.assertNotIn('autoconfig pppoe0', result.stdout)
+        self.assertNotIn('autoconfig host-eth0.100', result.stdout)
+        self.assertIn('enable ip6 interface pppoe0', result.stdout)
+        self.assertIn('dhcp6 pd client pppoe0 prefix group wan-pd', result.stdout)
+        self.assertLess(result.stdout.index(create[0]), result.stdout.index('dhcp6 pd client pppoe0'))
+        self.assertIn('set ip6 address loop0 prefix group wan-pd ::1/64', result.stdout)
+        disabled = self.run_shell(['gen_router_vpp', 'wan_l3'], body.replace('IPV6_PD=1', 'IPV6_PD=0'))
+        self.assertEqual(disabled.returncode, 0, disabled.stderr)
+        self.assertIn(' use-peer-dns add-default-route4\n', disabled.stdout)
+        self.assertNotIn('add-default-route6', disabled.stdout)
+        self.assertNotIn('dhcp6 pd client', disabled.stdout)
+
     def test_wan_mac_is_pinned_before_dhcp6_and_kept_across_regeneration(self):
         body = '''
 SEL=(0); LAN=(); N_KIND=(dpdk); V_NAME=(port0); N_MAC=(@MAC@)

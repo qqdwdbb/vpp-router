@@ -308,9 +308,12 @@ sing-box 的 Fake-IP 同时分配 IPv6 地址池 `2001:2::/48`。
 
 PPPoE 拨号：WAN 方式选 3，输入账号和密码（不能含空格；重新运行时默认沿用 `router.vpp` 里的，密码直接回车表示不改）。
 WAN 口（单臂时是 `port0.100` 这样的子接口）只承载 PPPoE，`create pppoe client ... name pppoe0` 建的 `pppoe0`
-拨通后得到 IPv4 地址、默认路由和对端 DNS，MTU 1492，插件自己修正 TCP MSS。NAT、IPv6-PD（RA 和 DHCPv6-PD
-都在 `pppoe0` 上）、IPsec 服务器的 WAN、vpp-wireguard 开监听端口的接口都用 `pppoe0`。光猫要改成桥接，由路由器
-拨号。账号密码写在 `router.vpp` 里，所以这个文件（和 `/var/lib/vpp-router/router.vpp.bak`）只给 root 读。
+拨通后得到 IPv4 地址、默认路由和对端 DNS，MTU 1492，插件自己修正 TCP MSS。NAT、IPv6-PD、IPsec 服务器的 WAN、
+vpp-wireguard 开监听端口的接口都用 `pppoe0`。启用 IPv6-PD 时，VPP 的 RA 收发和 SLAAC 只支持以太网接口，
+`pppoe0` 收不到 RA，所以拨号行带 `add-default-route6`，由插件把 IPv6 默认路由装到 IPv6CP 对端的链路本地地址；
+LAN 前缀照样由 `dhcp6 pd client pppoe0` 取，`pppoe0` 自己没有全局 IPv6 地址，转发不需要。`pppoe0` 上不写
+`ip6 nd ... ra-suppress` 和 SLAAC：前者在 PPPoX 接口上报错，VPP 执行启动文件到报错的一行就停，后面的配置都不生效。
+光猫要改成桥接，由路由器拨号。账号密码写在 `router.vpp` 里，所以这个文件（和 `/var/lib/vpp-router/router.vpp.bak`）只给 root 读。
 `pppoeclient_plugin.so` 总是编译和加载，面板也能在别的接口上新建拨号；插件的来源、本仓库的修改和实测见
 [plugins/pppoeclient](../../plugins/pppoeclient/README.md)。
 
