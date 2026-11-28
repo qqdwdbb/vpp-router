@@ -7,7 +7,19 @@ import unittest
 
 
 HARNESS = r'''
+#define pwrite test_pwrite
 #include "dvfs_control.c"
+#undef pwrite
+extern ssize_t pwrite(int, const void *, size_t, off_t);
+static int inject_renewal, idle_writes;
+ssize_t test_pwrite(int fd, const void *buf, size_t n, off_t offset) {
+    ssize_t result = pwrite(fd, buf, n, offset);
+    if (inject_renewal && strtoul(buf, 0, 10) == idle) {
+        idle_writes++; inject_renewal = 0;
+        dpdk_dvfs_rx_burst(0, 16);
+    }
+    return result;
+}
 #include <assert.h>
 
 static void attribute(const char *dir, const char *name, unsigned value) {
@@ -90,9 +102,34 @@ static void lifecycle(const char *dir) {
     assert(dpdk_dvfs_stop() == 0);
 
 }
+static void release_race(const char *dir) {
+    attribute(dir, "scaling_min_freq", 1800000);
+    min_fd = open_attribute(dir, "scaling_min_freq", O_RDWR); assert(min_fd >= 0);
+    idle = 408000; boost = 1800000;
+    dpdk_dvfs_slot_t local[1] = {0}; local[0].enabled = 1;
+    slots = dpdk_dvfs_slots = local; n_slots = 1;
+    dpdk_dvfs_event_fd = eventfd(0, EFD_NONBLOCK); assert(dpdk_dvfs_event_fd >= 0);
+    dpdk_dvfs_sample_t sample = {0}; uint64_t last = 0;
+    dpdk_dvfs_rx_burst(0, 16); // renew after the outer loop's stale expiry decision
+    assert(!release_floor(&sample, &last) && last != 0);
+    assert(stats.release_cancelled == 1 && stats.release_reboosts == 0);
+    assert(floor_value(dir) == boost && !sample.released);
+    local[0].last = dpdk_dvfs_now() - DPDK_DVFS_HOLD_NS - 1;
+    inject_renewal = 1; // renew while the idle write is in flight
+    assert(!release_floor(&sample, &last) && last != 0);
+    assert(idle_writes == 1 && stats.release_reboosts == 1);
+    assert(floor_value(dir) == boost && !sample.released);
+    assert(sample.latest == local[0].last && sample.error == 0);
+    local[0].last = dpdk_dvfs_now() - DPDK_DVFS_HOLD_NS - 1;
+    assert(release_floor(&sample, &last) && last == 0);
+    assert(floor_value(dir) == idle && sample.released != 0);
+    close(min_fd); close(dpdk_dvfs_event_fd);
+    slots = dpdk_dvfs_slots = 0; dpdk_dvfs_event_fd = -1;
+}
 int main(int argc, char **argv) {
     assert(argc == 3);
     if (!strcmp(argv[1], "triggers")) triggers();
+    else if (!strcmp(argv[1], "race")) release_race(argv[2]);
     else lifecycle(argv[2]);
     return 0;
 }
@@ -106,7 +143,7 @@ class AsyncDVFSTests(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.temp.cleanup)
         cls.root = Path(cls.temp.name)
-        patch = Path(__file__).resolve().parents[2] / 'patches/vpp/0049-dpdk-rx-burst-async-dvfs.patch'
+        patch = Path(__file__).resolve().parents[2] / 'patches/experimental/vpp/0049-dpdk-rx-burst-async-dvfs.patch'
         selected = None
         files = {}
         for line in patch.read_text().splitlines(keepends=True):
@@ -130,6 +167,9 @@ class AsyncDVFSTests(unittest.TestCase):
 
     def test_burst_thresholds_and_wake_coalescing(self):
         self.run_harness('triggers')
+
+    def test_renewal_before_and_during_idle_write(self):
+        self.run_harness('race')
 
     def test_shared_hold_restore_and_errors(self):
         self.run_harness('lifecycle')

@@ -4,6 +4,23 @@
 `dpdk/series` 基于 DPDK 26.03，同样在源码根目录用 `patch -p1` 应用；使用
 `platforms/rtl8125-noncoherent/dpdk-patches` 时排在它之后。
 
+`linux/0001-rockchip-opp-coalesce-shared-regulator-votes.patch` 是独立的
+Linux 6.1.57 候选补丁，不属于上述 series，也不会自动安装。固定源码基线、
+实机重复调用证据和未部署的验证边界见
+[A55 同轨电压投票](../docs/rk3588/rk3588-shared-regulator-votes.md)。
+
+`experimental/vpp/0049-dpdk-rx-burst-async-dvfs.patch` 是实验记录，不在 `vpp/series` 里，
+安装器不会应用，也不部署到 RK3588 开发板。需要复现时在完整 series 之后单独 `patch -p1`（和 0050、0051
+改的文件不重叠）。它在每次 DPDK RX burst 后提交异步升频请求：一次 ≥16 包，或 1 ms 内连续两次 ≥8 包；
+独立 SCHED_OTHER 控制线程按 policy 合并请求，最后一次高负载后保持 100 ms，再恢复指定空闲下限。
+收包线程不操作 sysfs；默认关闭，显式配置一个 policy。记录请求和写入时间，通过内核 CPUFreq 事件
+测量实际生效延迟，不同步采样频率。实现、CLI、观测开销和 RK3588 开发板实测见
+[RX burst 异步升频](../docs/rk3588/rk3588-rx-burst-dvfs.md)。后续增加降频前后请求复核及补偿升频，
+五段统计、定向 work/sched tracing 和 regulator 等待证据见
+[长尾定位](../docs/rk3588/rk3588-dvfs-tail-tracing.md)。
+408 MHz 下限加异步升频没有稳定做到突发零丢包（部分长测缺 0.34–0.61%），长尾在内核 regulator/PMIC
+路径，也没有整机功耗数据证明省电，所以保留固定最低频率保护，不采用这个补丁。
+
 | 补丁 | 内容 | 硬件相关 |
 |---|---|---|
 | 0001 | dpdk 插件注册 r8169 驱动，并让它尝试收包中断 | 只有用 RTL8125 时需要 |
@@ -102,12 +119,6 @@ IPv6 包都显示成一次 WireGuard `congestion drop`。2026-11-26 在 RK3588 �
 那个节点一次都没运行过，同时段 `abf-input-ip6` 处理的包数与之相同）。补丁让 ip6 节点使用和 ip4 相同的错误
 字符串，只改 abf_plugin。在 ConnectX-3 主机上验证：从局域网 ping6 路由器 200 次，修补前计到
 `wg4-output-tun-handoff congestion drop`，修补后计到 `abf-input-ip6 missed`。
-
-VPP 0049 在每次 DPDK RX burst 后提交异步升频请求：一次 ≥16 包，或 1 ms 内连续两次 ≥8 包；
-独立 SCHED_OTHER 控制线程按 policy 合并请求，最后一次高负载后保持 100 ms，再恢复指定空闲下限。
-收包线程不操作 sysfs；默认关闭，显式配置一个 policy。记录请求和写入时间，通过内核 CPUFreq 事件
-测量实际生效延迟，不同步采样频率。实现、CLI、观测开销和 RK3588 开发板实测见
-[RX burst 异步升频](../docs/rk3588/rk3588-rx-burst-dvfs.md)。
 
 VPP 0050 让 dpdk 插件按 PMD 报告的 `max_mtu` 限制最大帧长。`dpdk_device_setup` 原来只看
 `max_rx_pktlen`；virtio 的 `max_rx_pktlen` 固定是 9728，真正的上限是宿主机给的 `host_mtu`（Proxmox VE

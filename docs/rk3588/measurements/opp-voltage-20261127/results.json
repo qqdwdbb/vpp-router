@@ -1,0 +1,74 @@
+{
+  "whole_system_idle_power_w": null,
+  "power_measurement_unavailable_reason": "No external meter and no onboard current/power sensor",
+  "original_runtime_policy": {
+    "scaling_governor": "schedutil",
+    "scaling_min_freq": "1800000",
+    "scaling_max_freq": "1800000"
+  },
+  "fixed_voltage_uv": 925000,
+  "frequency_request_governor": "userspace",
+  "frequency_trace_clock": "mono",
+  "transition_low_khz": 408000,
+  "transition_high_khz": 1800000,
+  "baseline": {
+    "attempts": 100,
+    "statuses": {
+      "precheck_not_low": 3,
+      "valid": 89,
+      "not_low_at_request": 8
+    },
+    "write_to_frequency_us": {
+      "n": 89,
+      "min": 547.536,
+      "median": 1727.058,
+      "p95": 1795.074,
+      "p99": 7672.095,
+      "max": 7672.095
+    },
+    "pwrite_us": {
+      "n": 89,
+      "min": 555.641,
+      "median": 1740.426,
+      "p95": 1807.803,
+      "p99": 7680.683,
+      "max": 7680.683
+    },
+    "voltages": [
+      [
+        "675000",
+        "925000"
+      ]
+    ]
+  },
+  "held": {
+    "attempts": 100,
+    "statuses": {
+      "valid": 89,
+      "precheck_not_low": 5,
+      "not_low_at_request": 6
+    },
+    "write_to_frequency_us": {
+      "n": 89,
+      "min": 524.672,
+      "median": 1286.701,
+      "p95": 1330.408,
+      "p99": 1355.312,
+      "max": 1355.312
+    },
+    "pwrite_us": {
+      "n": 89,
+      "min": 532.724,
+      "median": 1300.288,
+      "p95": 1344.331,
+      "p99": 1364.623,
+      "max": 1364.623
+    },
+    "voltages": [
+      [
+        "925000",
+        "925000"
+      ]
+    ]
+  }
+}

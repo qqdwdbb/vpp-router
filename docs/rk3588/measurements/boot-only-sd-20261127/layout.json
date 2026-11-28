@@ -1,0 +1,63 @@
+{
+  "total_bytes": 7988051968,
+  "disk_guid": "d03b531a-6f22-4dc6-bd7c-13047814e097",
+  "partitions": [
+    {
+      "name": "uboot",
+      "start": 16384,
+      "size": 8192,
+      "type": "FF7E0000-0000-4423-8000-56BF000038DC",
+      "uuid": "2156cd48-eb3c-4517-8ec9-15e03fd9373d",
+      "attributes": 0
+    },
+    {
+      "name": "misc",
+      "start": 24576,
+      "size": 8192,
+      "type": "AE570000-0000-4423-8000-169300004C0A",
+      "uuid": "a06b1b74-f846-42e8-b00b-d715c0b4ede5",
+      "attributes": 0
+    },
+    {
+      "name": "dtbo",
+      "start": 32768,
+      "size": 8192,
+      "type": "775E0000-0000-4238-8000-0EBB0000037F",
+      "uuid": "6774d2d1-5e16-4e8c-aa9b-7da9df2b9f22",
+      "attributes": 0
+    },
+    {
+      "name": "resource",
+      "start": 40960,
+      "size": 32768,
+      "type": "C13C0000-0000-4636-8000-029D00005F25",
+      "uuid": "75d96e21-f7c4-40fc-a6c1-215725e8320f",
+      "attributes": 0
+    },
+    {
+      "name": "VPPBOOT",
+      "start": 131072,
+      "size": 524288,
+      "type": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
+      "uuid": "25325d0f-8833-4327-bfae-4f53ac2645a7",
+      "attributes": 4
+    }
+  ],
+  "write_ranges": [
+    {
+      "offset": 0,
+      "size": 335544320,
+      "sha256": "d02a904caacb577ef2aab3629802c0f78e85271b7a84ec4e6457d242d00119d5"
+    },
+    {
+      "offset": 7988035072,
+      "size": 16896,
+      "sha256": "d90fd26afd7b07fc21369d7d0fa224363a94f4e418536a5fb48e959d23b9c306"
+    }
+  ],
+  "kernel": "6.1.57",
+  "root_partuuid": "66330000-0000-4675-8000-276e00002617",
+  "userdata_partuuid": "b8530000-0000-471e-8000-1ff800001c58",
+  "boot_marker": "vpp_boot_source=sd-emmc-baseline",
+  "note": "Unallocated card sectors are not securely erased. Cold boot unverified."
+}

@@ -46,6 +46,5 @@
 0046-interface-compare-adaptive-flag.patch
 0047-nat44-handoff-queue-512.patch
 0048-abf-ip6-error-counters.patch
-0049-dpdk-rx-burst-async-dvfs.patch
 0050-dpdk-clamp-frame-size-to-max-mtu.patch
 0051-interface-rename-no-output-class.patch

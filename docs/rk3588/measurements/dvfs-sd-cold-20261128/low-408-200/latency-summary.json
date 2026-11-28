@@ -1,0 +1,64 @@
+{
+  "statuses": {
+    "during_write": 57,
+    "after_write": 100,
+    "already_high": 43,
+    "before_write": 1
+  },
+  "baseline_khz": {
+    "408000": 146,
+    "1800000": 43,
+    "1200000": 4,
+    "1008000": 7,
+    "1416000": 1
+  },
+  "all_requests": 201,
+  "matched": 157,
+  "cold_408_matched": 145,
+  "all_request_stages_us": {
+    "trigger_to_wake_us": {
+      "n": 201,
+      "median": 145.546,
+      "p95": 292.55,
+      "max": 384.135
+    },
+    "wake_to_write_us": {
+      "n": 201,
+      "median": 0.292,
+      "p95": 0.584,
+      "max": 0.584
+    },
+    "write_duration_us": {
+      "n": 201,
+      "median": 107.92,
+      "p95": 173.547,
+      "max": 358.759
+    },
+    "hold_us": {
+      "n": 201,
+      "median": 100096.782,
+      "p95": 100142.917,
+      "max": 104058.063
+    }
+  },
+  "matched_stages_us": {
+    "write_end_to_frequency_us": {
+      "n": 157,
+      "median": 143.244,
+      "p95": 1034.655,
+      "max": 4241.667
+    },
+    "trigger_to_frequency_us": {
+      "n": 157,
+      "median": 357.775,
+      "p95": 1460.79,
+      "max": 4328.294
+    }
+  },
+  "cold_408_trigger_to_frequency_us": {
+    "n": 145,
+    "median": 357.159,
+    "p95": 1404.047,
+    "max": 3309.777
+  }
+}

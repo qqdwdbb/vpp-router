@@ -1,0 +1,2 @@
+059c766a5b584e8841259f3799e7f217e71add9fe07c264889affee38fe5b27b  /var/lib/vpp-kernel-test-20261127/test.Image
+192b2a595fe66cc278605c960f3c53d6c5e08480e78f7a61b6532e1f805cb780  /var/lib/vpp-kernel-test-20261127/test-modules.tar.gz

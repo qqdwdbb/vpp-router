@@ -1,0 +1,30 @@
+{
+  "attempts": 50,
+  "statuses": {
+    "valid": 44,
+    "not_low_at_request": 4,
+    "precheck_not_low": 2
+  },
+  "write_to_frequency_us": {
+    "n": 44,
+    "min": 553.442,
+    "median": 1144.0465,
+    "p95": 1171.811,
+    "p99": 1185.439,
+    "max": 1185.439
+  },
+  "pwrite_us": {
+    "n": 44,
+    "min": 564.975,
+    "median": 1157.806,
+    "p95": 1185.953,
+    "p99": 1200.078,
+    "max": 1200.078
+  },
+  "voltages": [
+    [
+      "675000",
+      "925000"
+    ]
+  ]
+}

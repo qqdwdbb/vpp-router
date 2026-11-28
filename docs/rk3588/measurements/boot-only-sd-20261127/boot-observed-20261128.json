@@ -1,0 +1,183 @@
+{
+  "kernel": "6.1.57",
+  "cmdline": "storagemedia=emmc androidboot.storagemedia=emmc androidboot.mode=normal androidboot.dtbo_idx=0 androidboot.verifiedbootstate=orange earlycon=uart8250,mmio32,0xfeb50000 console=ttyFIQ0 coherent_pool=1m irqchip.gicv3_pseudo_nmi=0 rw root=/dev/mmcblk2p8 rootfstype=ext4 rootflags=discard data=/dev/mmcblk2p9 consoleblank=0 cgroup_enable=cpuset cgroup_memory=1 cgroup_enable=memory swapaccount=1 androidboot.fwver=ddr-v1.17-3488111f83,spl-v1.13,bl31-v1.46,bl32-v1.16,uboot-9abd042ed7-08/16/2024 rootwait vpp_boot_source=sd-emmc-baseline",
+  "block_devices": {
+    "blockdevices": [
+      {
+        "name": "mmcblk2",
+        "size": "28.9G",
+        "type": "disk",
+        "fstype": null,
+        "partlabel": null,
+        "partuuid": null,
+        "children": [
+          {
+            "name": "mmcblk2p1",
+            "size": "4M",
+            "type": "part",
+            "fstype": null,
+            "partlabel": "uboot",
+            "partuuid": "12290000-0000-4d15-8000-40ee00001060"
+          },
+          {
+            "name": "mmcblk2p2",
+            "size": "4M",
+            "type": "part",
+            "fstype": null,
+            "partlabel": "misc",
+            "partuuid": "41530000-0000-4738-8000-2b3e00004175"
+          },
+          {
+            "name": "mmcblk2p3",
+            "size": "4M",
+            "type": "part",
+            "fstype": null,
+            "partlabel": "dtbo",
+            "partuuid": "3d3a0000-0000-430c-8000-191600007746"
+          },
+          {
+            "name": "mmcblk2p4",
+            "size": "16M",
+            "type": "part",
+            "fstype": null,
+            "partlabel": "resource",
+            "partuuid": "6e5e0000-0000-495e-8000-6bdd00006dbb"
+          },
+          {
+            "name": "mmcblk2p5",
+            "size": "40M",
+            "type": "part",
+            "fstype": null,
+            "partlabel": "kernel",
+            "partuuid": "3d780000-0000-4170-8000-33fa000051bc"
+          },
+          {
+            "name": "mmcblk2p6",
+            "size": "32M",
+            "type": "part",
+            "fstype": null,
+            "partlabel": "boot",
+            "partuuid": "10720000-0000-4475-8000-3bd700004431"
+          },
+          {
+            "name": "mmcblk2p7",
+            "size": "32M",
+            "type": "part",
+            "fstype": null,
+            "partlabel": "recovery",
+            "partuuid": "506a0000-0000-4818-8000-7cdb00005d02"
+          },
+          {
+            "name": "mmcblk2p8",
+            "size": "1.6G",
+            "type": "part",
+            "fstype": "ext4",
+            "partlabel": "rootfs",
+            "partuuid": "66330000-0000-4675-8000-276e00002617"
+          },
+          {
+            "name": "mmcblk2p9",
+            "size": "27.2G",
+            "type": "part",
+            "fstype": "ext4",
+            "partlabel": "userdata",
+            "partuuid": "b8530000-0000-471e-8000-1ff800001c58"
+          }
+        ]
+      },
+      {
+        "name": "mmcblk2boot0",
+        "size": "4M",
+        "type": "disk",
+        "fstype": null,
+        "partlabel": null,
+        "partuuid": null
+      },
+      {
+        "name": "mmcblk2boot1",
+        "size": "4M",
+        "type": "disk",
+        "fstype": null,
+        "partlabel": null,
+        "partuuid": null
+      },
+      {
+        "name": "mmcblk0",
+        "size": "7.4G",
+        "type": "disk",
+        "fstype": null,
+        "partlabel": null,
+        "partuuid": null,
+        "children": [
+          {
+            "name": "mmcblk0p1",
+            "size": "4M",
+            "type": "part",
+            "fstype": null,
+            "partlabel": "uboot",
+            "partuuid": "2156cd48-eb3c-4517-8ec9-15e03fd9373d"
+          },
+          {
+            "name": "mmcblk0p2",
+            "size": "4M",
+            "type": "part",
+            "fstype": null,
+            "partlabel": "misc",
+            "partuuid": "a06b1b74-f846-42e8-b00b-d715c0b4ede5"
+          },
+          {
+            "name": "mmcblk0p3",
+            "size": "4M",
+            "type": "part",
+            "fstype": null,
+            "partlabel": "dtbo",
+            "partuuid": "6774d2d1-5e16-4e8c-aa9b-7da9df2b9f22"
+          },
+          {
+            "name": "mmcblk0p4",
+            "size": "16M",
+            "type": "part",
+            "fstype": null,
+            "partlabel": "resource",
+            "partuuid": "75d96e21-f7c4-40fc-a6c1-215725e8320f"
+          },
+          {
+            "name": "mmcblk0p5",
+            "size": "256M",
+            "type": "part",
+            "fstype": "vfat",
+            "partlabel": "VPPBOOT",
+            "partuuid": "25325d0f-8833-4327-bfae-4f53ac2645a7"
+          }
+        ]
+      }
+    ]
+  },
+  "ext4_superblocks": [
+    "mmcblk2p8",
+    "mmcblk2p9"
+  ],
+  "root_mount": "overlay overlay rw,relatime,lowerdir=/root,upperdir=/data/root,workdir=/data/work",
+  "services": {
+    "vpp-router": "active",
+    "vpp-system": "active",
+    "vpp-monitor": "active",
+    "vpp-egress-gate": "active",
+    "vpp-host-services": "active"
+  },
+  "rx_placement": "Thread 1 (vpp_wk_0):\n node tap-input:\n    tap0 queue 0 (interrupt)\n    tap2082 queue 0 (interrupt)\n    tap2010 queue 0 (interrupt)\n    tap3901 queue 0 (interrupt)\n    tap2480 queue 0 (interrupt)\n    tap2081 queue 0 (interrupt)\n node dpdk-input:\n    wan0 queue 0 (adaptive)\n    lan0 queue 0 (adaptive)\n",
+  "policy0": {
+    "scaling_governor": "schedutil",
+    "scaling_min_freq": "1200000",
+    "scaling_max_freq": "1800000"
+  },
+  "assessment": {
+    "boot_configuration_verified": true,
+    "earliest_bootloader_origin_verified": false,
+    "user_reported_success": true,
+    "emmc_system_observed": true,
+    "wan_end_to_end_tested": false,
+    "card_removal_fallback_tested": false,
+    "inspection_read_only": true
+  }
+}

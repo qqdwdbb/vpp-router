@@ -1,0 +1,166 @@
+# tracer: function
+#
+# entries-in-buffer/entries-written: 152/152   #P:8
+#
+#                                _-------=> irqs-off/BH-disabled
+#                               / _------=> need-resched
+#                              | / _-----=> need-resched-lazy
+#                              || / _----=> hardirq/softirq
+#                              ||| / _---=> preempt-depth
+#                              |||| / _--=> preempt-lazy-depth
+#                              ||||| / _-=> migrate-disable
+#                              |||||| /     delay
+#           TASK-PID     CPU#  |||||||  TIMESTAMP  FUNCTION
+#              | |         |   |||||||      |         |
+      transition-1036    [006] .......   136.496374: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   136.496394: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   136.496396: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   136.496403: regulator_set_voltage_unlocked <-regulator_set_voltage_pair
+      transition-1036    [006] .......   136.496405: regulator_balance_voltage <-regulator_set_voltage_unlocked
+      transition-1036    [006] .......   136.496408: _regulator_do_set_voltage <-regulator_set_voltage_rdev
+      transition-1036    [006] .......   136.496409: regulator_get_voltage_rdev <-_regulator_do_set_voltage
+      transition-1036    [006] .......   136.496411: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   136.496419: rk806_regulator_is_enabled_regmap <-_regulator_do_set_voltage
+      transition-1036    [006] .......   136.496425: rk806_spi_bus_read <-_regmap_raw_read
+      transition-1036    [006] .N.....   136.497026: rk806_get_voltage_sel_regmap <-_regulator_do_set_voltage
+      transition-1036    [006] .......   136.497063: regulator_get_voltage_rdev <-_regulator_do_set_voltage
+      transition-1036    [006] .......   136.497064: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   136.497067: rk806_set_voltage <-_regulator_do_set_voltage
+      transition-1036    [006] .......   136.497074: rk806_spi_bus_write <-_regmap_raw_write_impl
+      transition-1036    [006] .......   136.497573: cpu_frequency: state=408000 cpu_id=0
+      transition-1036    [006] .......   136.597940: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   136.597943: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   136.597946: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   136.618271: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   136.618275: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   136.618277: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   136.618319: cpu_frequency: state=600000 cpu_id=0
+      transition-1036    [006] .......   136.638612: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   136.638615: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   136.638617: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   136.638807: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   136.638811: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   136.638812: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   136.638821: cpu_frequency: state=408000 cpu_id=0
+      transition-1036    [006] .......   136.739129: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   136.739132: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   136.739134: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   136.759435: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   136.759438: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   136.759439: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   136.759477: cpu_frequency: state=600000 cpu_id=0
+      transition-1036    [006] .......   136.779766: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   136.779769: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   136.779772: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   136.779879: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   136.779882: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   136.779884: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   136.779893: cpu_frequency: state=408000 cpu_id=0
+      transition-1036    [006] .......   136.880196: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   136.880200: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   136.880202: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   136.900502: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   136.900505: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   136.900507: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   136.900544: cpu_frequency: state=600000 cpu_id=0
+      transition-1036    [006] .......   136.920835: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   136.920838: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   136.920840: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   136.920943: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   136.920947: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   136.920947: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   136.920956: cpu_frequency: state=408000 cpu_id=0
+      transition-1036    [006] .......   137.021260: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.021264: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.021266: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   137.041567: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   137.041571: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   137.041573: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   137.041609: cpu_frequency: state=600000 cpu_id=0
+      transition-1036    [006] .......   137.061908: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.061911: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.061913: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   137.062016: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   137.062018: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   137.062020: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   137.062028: cpu_frequency: state=408000 cpu_id=0
+      transition-1036    [006] .......   137.162331: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.162334: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.162336: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   137.182636: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   137.182639: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   137.182640: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   137.182678: cpu_frequency: state=600000 cpu_id=0
+      transition-1036    [006] .......   137.202967: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.202970: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.202972: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   137.203071: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   137.203075: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   137.203076: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   137.203085: cpu_frequency: state=408000 cpu_id=0
+      transition-1036    [006] .......   137.303413: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.303417: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.303419: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   137.323718: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   137.323721: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   137.323723: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   137.323760: cpu_frequency: state=600000 cpu_id=0
+      transition-1036    [006] .......   137.344055: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.344058: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.344060: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   137.344159: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   137.344162: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   137.344164: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   137.344172: cpu_frequency: state=408000 cpu_id=0
+      transition-1036    [006] .......   137.444477: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.444481: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.444483: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   137.464755: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   137.464758: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   137.464760: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   137.464796: cpu_frequency: state=600000 cpu_id=0
+      transition-1036    [006] .......   137.485085: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.485089: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.485091: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   137.485187: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   137.485190: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   137.485191: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   137.485200: cpu_frequency: state=408000 cpu_id=0
+      transition-1036    [006] .......   137.585500: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.585504: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.585506: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   137.605803: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   137.605810: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   137.605812: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   137.605849: cpu_frequency: state=600000 cpu_id=0
+      transition-1036    [006] .......   137.626135: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.626139: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.626141: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   137.626236: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   137.626240: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   137.626240: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   137.626249: cpu_frequency: state=408000 cpu_id=0
+      transition-1036    [006] .......   137.726553: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.726557: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.726559: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   137.746859: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   137.746863: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   137.746865: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   137.746901: cpu_frequency: state=600000 cpu_id=0
+      transition-1036    [006] .......   137.767189: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.767193: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.767194: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   137.767291: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   137.767294: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   137.767296: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   137.767304: cpu_frequency: state=408000 cpu_id=0
+      transition-1036    [006] .......   137.867585: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.867589: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.867591: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev
+      transition-1036    [006] .......   137.887895: rockchip_opp_config_regulators <-cpu_opp_config_regulators
+      transition-1036    [006] .......   137.887898: regulator_set_voltage_pair <-rockchip_opp_set_voltages
+      transition-1036    [006] .......   137.887899: regulator_lock_dependent <-regulator_set_voltage_pair
+      transition-1036    [006] .......   137.887938: cpu_frequency: state=600000 cpu_id=0
+      transition-1036    [006] .......   137.908228: regulator_lock_dependent <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.908231: regulator_get_voltage_rdev <-reg_debug_voltage_read
+      transition-1036    [006] .......   137.908233: rk806_get_voltage_sel_regmap <-regulator_get_voltage_rdev

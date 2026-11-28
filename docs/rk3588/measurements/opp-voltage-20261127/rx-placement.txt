@@ -1,0 +1,11 @@
+Thread 1 (vpp_wk_0):
+ node tap-input:
+    tap0 queue 0 (interrupt)
+    tap2082 queue 0 (interrupt)
+    tap2010 queue 0 (interrupt)
+    tap3901 queue 0 (interrupt)
+    tap2480 queue 0 (interrupt)
+    tap2081 queue 0 (interrupt)
+ node dpdk-input:
+    wan0 queue 0 (adaptive)
+    lan0 queue 0 (adaptive)

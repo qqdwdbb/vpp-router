@@ -1,0 +1,72 @@
+/sys/kernel/tracing/instances/vpp-sd-direct/per_cpu/cpu0/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts: 7882834762.089574
+now ts:   505.394043
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-sd-direct/per_cpu/cpu1/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts: 14558902510.716244
+now ts:   505.396113
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-sd-direct/per_cpu/cpu2/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts: 18446744073.709421
+now ts:   505.397969
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-sd-direct/per_cpu/cpu3/stats
+entries: 0
+overrun: 0
+commit overrun: 0
+bytes: 0
+oldest event ts: 18446744039.349805
+now ts:   505.400069
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-sd-direct/per_cpu/cpu4/stats
+entries: 7
+overrun: 0
+commit overrun: 0
+bytes: 216
+oldest event ts:   499.744929
+now ts:   505.401559
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-sd-direct/per_cpu/cpu5/stats
+entries: 13
+overrun: 0
+commit overrun: 0
+bytes: 368
+oldest event ts:   498.742283
+now ts:   505.403338
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-sd-direct/per_cpu/cpu6/stats
+entries: 105
+overrun: 0
+commit overrun: 0
+bytes: 2536
+oldest event ts:   498.225530
+now ts:   505.404562
+dropped events: 0
+read events: 0
+/sys/kernel/tracing/instances/vpp-sd-direct/per_cpu/cpu7/stats
+entries: 12
+overrun: 0
+commit overrun: 0
+bytes: 344
+oldest event ts:   499.284784
+now ts:   505.405982
+dropped events: 0
+read events: 0

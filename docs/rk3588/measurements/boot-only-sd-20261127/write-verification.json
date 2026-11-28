@@ -1,0 +1,19 @@
+{
+  "target": "/dev/disk4",
+  "size": 7988051968,
+  "ranges": [
+    {
+      "offset": 0,
+      "size": 335544320,
+      "sha256": "d02a904caacb577ef2aab3629802c0f78e85271b7a84ec4e6457d242d00119d5"
+    },
+    {
+      "offset": 7988035072,
+      "size": 16896,
+      "sha256": "d90fd26afd7b07fc21369d7d0fa224363a94f4e418536a5fb48e959d23b9c306"
+    }
+  ],
+  "readback_verified": true,
+  "ejected": true,
+  "cold_boot_verified": false
+}

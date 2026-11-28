@@ -1,0 +1,20 @@
+{
+  "kernel": "6.1.57",
+  "installed_uboot": "2017.09-g9abd042ed72-231221 #fa (Aug 16 2024)",
+  "artifact_directory": "/Users/lei/Downloads/r6s-emmc-boot-20261127",
+  "cold_boot_verified": false,
+  "checks": [
+    "Two image-builder unit tests passed",
+    "FAT32 fsck -n passed",
+    "macOS read-only image attach and all boot-file hashes passed",
+    "Actual installed U-Boot extlinux environment inspected",
+    "Physical card written ranges read back and SHA256 verified",
+    "Card safely ejected"
+  ],
+  "source_sha256": {
+    "boot-prefix.bin": "1694c1aeedebbe338175cc7fe932afacb8064438ae5ceb5b915f6e03e4c282df",
+    "original.Image": "f0ac93bfb3d6ed656e672220375448d138756591c8290c240cffc15663543010",
+    "original.initrd": "848b1d2cd935b29cdaab31c6315eae485f06b8c7e63e2e859a8190bb41836bd4",
+    "original-live.dtb": "01393f68e643c0a6b1cd8131b9b23645d6f5ed8a831649770c0dc22ca057338b"
+  }
+}

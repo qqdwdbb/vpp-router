@@ -1,0 +1,20 @@
+{
+  "path": "untagged logical LAN/BVI -> NAT44-ED -> WAN VLAN100 -> Linux sequence receiver",
+  "worker": "A55 cpu2",
+  "governor": "schedutil",
+  "trace_mode": "filtered work/sched/CPUFreq plus blocked stacks",
+  "minimum_khz": 408000,
+  "maximum_khz": 1800000,
+  "rounds": 100,
+  "burst_ms": 20,
+  "idle_gap_ms": 600,
+  "sent": 600000,
+  "received_unique": 597514,
+  "lost": 2486,
+  "duplicates": 0,
+  "capture_dropped": 0,
+  "capture_freezes": 0,
+  "sender_tx_dropped": 0,
+  "actual_pps_min": 296514,
+  "actual_pps_max": 299047
+}

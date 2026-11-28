@@ -1,0 +1,37 @@
+{
+  "release": "6.1.57-rt16-dvfs-test",
+  "modules": {
+    "uio_pci_generic": {
+      "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+      "imports_checked": 10,
+      "all_import_crcs_match": true,
+      "sha256": "0d940c55fa754aa5160938a2e4cf173bc6ad8251d0ef8e9579059e234db8300b",
+      "version": "0.01.0"
+    },
+    "vhost_net": {
+      "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+      "imports_checked": 88,
+      "all_import_crcs_match": true,
+      "sha256": "d4a1c472b0e530af452ae6dc9e9e85d8ee40eacc58b37bd2689cb4d5e2442b08",
+      "version": "0.0.1"
+    },
+    "r8125": {
+      "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+      "imports_checked": 164,
+      "all_import_crcs_match": true,
+      "sha256": "217e803e6f8441f6f4f29b4619944bd9d6a48ac25fc697ba14af02ec267b29fa",
+      "version": "9.016.01-NAPI-RSS"
+    },
+    "xt_FULLCONENAT": {
+      "vermagic": "6.1.57-rt16-dvfs-test SMP mod_unload modversions aarch64",
+      "imports_checked": 37,
+      "all_import_crcs_match": true,
+      "sha256": "10959176fe474362ceb23aee43c78e3521aa537af017687643c0c5d4de64a7a6",
+      "version": ""
+    }
+  },
+  "sources": {
+    "r8125": "60c86586fbe22cea7ed660a629e2d1374cc26196",
+    "fullcone": "llccd/netfilter-full-cone-nat PR8 head 0f213788aff74b0ae55a8689ea3ee18be64e798e"
+  }
+}

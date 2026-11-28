@@ -1,0 +1,27 @@
+{
+  "method": "AF_PACKET_TPACKET_V3",
+  "capture_received": 60100,
+  "capture_dropped": 0,
+  "capture_freezes": 0,
+  "invalid": 0,
+  "batches": [
+    {
+      "run": 1795804985,
+      "expected": 100,
+      "unique": 100,
+      "missing": 0,
+      "duplicates": 0,
+      "reordered": 74,
+      "span_s": 0.019208908
+    },
+    {
+      "run": 1795804986,
+      "expected": 60000,
+      "unique": 60000,
+      "missing": 0,
+      "duplicates": 0,
+      "reordered": 44908,
+      "span_s": 5.605526686
+    }
+  ]
+}

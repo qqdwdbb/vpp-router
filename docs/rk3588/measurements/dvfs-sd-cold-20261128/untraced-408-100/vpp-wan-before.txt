@@ -1,0 +1,46 @@
+Name                Idx   Link  Hardware
+wan0                               1     up   wan0
+  Link speed: 2.500000 Gbps
+  RX Queues:
+    queue thread         mode      
+    0     vpp_wk_0 (1)   adaptive  
+  TX Queues:
+    TX Hash: [name: hash-eth-l34 priority: 50 description: Hash ethernet L34 headers]
+    queue shared thread(s)      
+    0     no     0
+    1     no     1
+  Ethernet address 02:00:00:00:00:01
+  Realtek RTL8125 Family
+    carrier up full duplex max-frame-size 2048  promisc
+    flags: admin-up promisc subif tx-offload rx-ip4-cksum int-supported
+    Devargs: 
+    rx: queues 1 (max 4), desc 1024 (min 64 max 4096 align 64)
+    tx: queues 2 (max 2), desc 1024 (min 64 max 4096 align 64)
+    pci: device 10ec:8125 subsystem 10ec:8125 address 0003:31:00.00 numa 0
+    max rx packet len: 16362
+    promiscuous: unicast on all-multicast on
+    vlan offload: strip off filter off qinq off
+    rx offload avail:  vlan-strip ipv4-cksum udp-cksum tcp-cksum scatter 
+                       rss-hash 
+    rx offload active: ipv4-cksum 
+    tx offload avail:  vlan-insert ipv4-cksum udp-cksum tcp-cksum tcp-tso 
+                       multi-segs 
+    tx offload active: ipv4-cksum udp-cksum tcp-cksum 
+    rss avail:         ipv4-tcp ipv4-udp ipv4 ipv6-tcp-ex ipv6-udp-ex ipv6-tcp 
+                       ipv6-udp ipv6-ex ipv6 l3-src-only 
+    rss active:        ipv4-tcp ipv4-udp ipv4 ipv6-tcp-ex ipv6-udp-ex ipv6-tcp 
+                       ipv6-udp ipv6-ex ipv6 
+    tx burst function: rtl_xmit_pkts
+    rx burst function: rtl_recv_pkts
+
+    tx frames ok                                     3230206
+    tx bytes ok                                    740615044
+    rx frames ok                                     3324438
+    rx bytes ok                                    744839488
+    rx missed                                           2486
+    extended stats:
+      rx_good_packets                                3324438
+      tx_good_packets                                3230206
+      rx_good_bytes                                744839488
+      tx_good_bytes                                740615044
+      rx_missed_errors                                  2486

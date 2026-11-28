@@ -1,0 +1,9 @@
+{
+  "kernel": "6.1.57-rt16-dvfs-test",
+  "boot_id": "79c12ccd-d16b-44fc-a11f-582df3b74bab",
+  "policy": {
+    "scaling_min_freq": "1800000",
+    "scaling_max_freq": "1800000",
+    "scaling_governor": "schedutil"
+  }
+}

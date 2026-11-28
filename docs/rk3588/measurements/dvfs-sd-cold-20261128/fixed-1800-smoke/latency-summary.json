@@ -1,0 +1,42 @@
+{
+  "statuses": {
+    "not_observed": 11
+  },
+  "baseline_khz": {
+    "unknown": 11
+  },
+  "all_requests": 11,
+  "matched": 0,
+  "cold_408_matched": 0,
+  "all_request_stages_us": {
+    "trigger_to_wake_us": {
+      "n": 11,
+      "median": 97.711,
+      "p95": 104.128,
+      "max": 104.128
+    },
+    "wake_to_write_us": {
+      "n": 11,
+      "median": 0.0,
+      "p95": 0.292,
+      "max": 0.292
+    },
+    "write_duration_us": {
+      "n": 11,
+      "median": 12.25,
+      "p95": 45.21,
+      "max": 45.21
+    },
+    "hold_us": {
+      "n": 11,
+      "median": 100093.43,
+      "p95": 100122.597,
+      "max": 100122.597
+    }
+  },
+  "matched_stages_us": {
+    "write_end_to_frequency_us": null,
+    "trigger_to_frequency_us": null
+  },
+  "cold_408_trigger_to_frequency_us": null
+}

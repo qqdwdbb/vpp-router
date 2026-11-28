@@ -1,0 +1,55 @@
+{
+  "attempts": 10,
+  "valid": 10,
+  "target_khz": 1800000,
+  "calls_per_valid_request": {
+    "rockchip_opp_config_regulators": [
+      1
+    ],
+    "rockchip_opp_set_volt": [
+      2
+    ],
+    "regulator_set_voltage": [
+      2
+    ],
+    "regulator_set_voltage_unlocked": [
+      2
+    ],
+    "regulator_lock_dependent": [
+      2
+    ],
+    "regulator_balance_voltage": [
+      2
+    ],
+    "_regulator_do_set_voltage": [
+      2
+    ],
+    "regulator_get_voltage_rdev": [
+      4
+    ],
+    "regulator_get_voltage_sel_regmap": [
+      0
+    ],
+    "rk806_regulator_is_enabled_regmap": [
+      2
+    ],
+    "_regulator_call_set_voltage_sel": [
+      0
+    ],
+    "regulator_set_voltage_sel_regmap": [
+      0
+    ],
+    "rk806_get_voltage_sel_regmap": [
+      6
+    ],
+    "rk806_set_voltage": [
+      2
+    ],
+    "rk806_spi_bus_read": [
+      2
+    ],
+    "rk806_spi_bus_write": [
+      0
+    ]
+  }
+}

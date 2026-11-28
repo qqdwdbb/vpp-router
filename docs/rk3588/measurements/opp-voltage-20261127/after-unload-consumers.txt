@@ -1,0 +1,4 @@
+Device-Supply                      Min_uV   Max_uV  load_uA
+cpu0-mem                           925000   950000        0
+cpu0-cpu                           925000   950000        0
+vdd_cpu_lit_s0                          0        0        0
