@@ -30,6 +30,9 @@ type DeviceRequest struct {
 	Parent   string `json:"parent"`
 	Username string `json:"username"`
 	Password string `json:"password"`
+	// pppoe: IPv6 from the session too, moving the IPv6 prefix delegation of Parent (and
+	// pd-sync) to the new interface
+	IPv6 bool `json:"ipv6"`
 }
 
 var deviceKinds = map[string]string{"loopback": "loopback", "tap": "TAP", "vxlan": "VXLAN", "gre": "GRE", "ipip": "IPIP", "af_packet": "AF_PACKET", "pppoe": "PPPoE 拨号"}
@@ -216,6 +219,11 @@ func (s *Service) CreateDevice(q DeviceRequest, user string) (*State, error) {
 			c.description = fmt.Sprintf("在 %s 上新建 PPPoE 拨号接口 %s，账号 %s", base, name, strings.TrimSpace(q.Username))
 			c.steps = []step{{command, undo}}
 			file.insert(file.insertionPoint(base), command)
+			if q.IPv6 {
+				if err := ipv6ToPPPoE(file, c, base, name); err != nil {
+					return nil, err
+				}
+			}
 			// A new uplink on an exit takes over its role: what leaves by it is translated too.
 			if natEnabled(file, base) {
 				mode, err := natModeOf(file, s.opts.CLIFile, live)
@@ -258,8 +266,12 @@ func deviceDeleteReason(file *cliFile, iface *liveInterface) string {
 	case hairpinEnabled(file, name):
 		return "开着 NAT 回流，先关闭"
 	}
-	if refs := file.references(name); len(refs) > 0 {
-		return "配置文件里还有引用它的命令：" + refs[0].shownText()
+	for _, ref := range file.references(name) {
+		// A client's prefix delegation moves back to the interface it dials on with it.
+		if line := createdBy(file, name); line.kind == linePPPoE && isPDLineOf(ref, name) {
+			continue
+		}
+		return "配置文件里还有引用它的命令：" + ref.shownText()
 	}
 	return ""
 }
@@ -290,7 +302,14 @@ func (s *Service) DeleteDevice(name string, user string) (*State, error) {
 		for _, i := range file.own(name, lineCreate, lineLoopback, linePPPoE, lineState, lineMTU) {
 			recreate = append(recreate, strings.TrimSpace(file.lines[i].text))
 		}
+		var after []step
+		if line.kind == linePPPoE {
+			var before []step
+			before, after = ipv6FromPPPoE(file, c, name, line.base)
+			c.steps = append(before, c.steps...)
+		}
 		c.steps = append(c.steps, step{deleteCommand(line, iface), strings.Join(recreate, "\n")})
+		c.steps = append(c.steps, after...)
 		file.remove(file.own(name)...)
 		return c, nil
 	})

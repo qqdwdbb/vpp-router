@@ -37,6 +37,11 @@ type Options struct {
 	RouterEnv string
 	// Meter counts each device's traffic on the LAN gateway, when switched on; needs DHCP.
 	Meter MeterOptions
+	// PDSync is pd-sync's configuration, whose wan_interface follows the IPv6 prefix delegation
+	// when it moves to a PPPoE client and back; PDSyncUnit is restarted after. Empty or a missing
+	// file leaves pd-sync alone.
+	PDSync     string
+	PDSyncUnit string
 }
 
 // Pending is an applied change waiting for confirmation.
@@ -49,6 +54,8 @@ type Pending struct {
 	Undo        []string  `json:"undo"`
 	Stamp       fileStamp `json:"stamp"`
 	Follow      *Follow   `json:"follow,omitempty"` // what followed a gateway move
+	// PDSync is what was done to pd-sync when the IPv6 prefix delegation moved.
+	PDSync *PDSyncFollow `json:"pd_sync,omitempty"`
 }
 
 // Result is how the last change ended.
@@ -70,6 +77,7 @@ type change struct {
 	steps       []step
 	restart     bool
 	move        *gatewayChange // the LAN gateway moves, and DHCP and Linux follow
+	pdSync      *pdSyncMove    // the IPv6 prefix delegation moves, and pd-sync follows
 }
 
 // Service applies changes one at a time.
@@ -276,6 +284,11 @@ func (s *Service) rollbackLocked(reason string) {
 			err = errors.Join(err, followErr)
 		}
 	}
+	if f := s.pending.PDSync; f != nil {
+		if followErr := s.unfollowPDSync(f); followErr != nil {
+			err = errors.Join(err, followErr)
+		}
+	}
 	if err != nil {
 		s.finish(description, "rollback-failed", reason+"："+err.Error())
 	} else {
@@ -360,6 +373,12 @@ func (s *Service) apply(user string, build func(*cliFile, *liveState) (*change, 
 			return nil, fmt.Errorf("DHCP 和 Linux 的网关没有跟着改好，已恢复旧配置：%w", err)
 		}
 	}
+	if c.pdSync != nil {
+		if err := s.followPDSync(*c.pdSync); err != nil {
+			s.rollbackLocked("pd-sync 没有跟着改好：" + err.Error())
+			return nil, fmt.Errorf("pd-sync 没有跟着改好，已恢复旧配置：%w", err)
+		}
+	}
 	if stamp, err := s.sys.stamp(); err == nil {
 		s.pending.Stamp = stamp
 	}
@@ -433,6 +452,10 @@ type InterfaceView struct {
 	HairpinLive   bool     `json:"hairpin_live"`
 	HairpinReason string   `json:"hairpin_reason"`
 	References    []string `json:"references"`
+	// PD is the prefix group the interface takes an IPv6 prefix delegation for, if any.
+	PD string `json:"pd,omitempty"`
+	// PDSync is whether pd-sync publishes the LAN prefix by the default route through it.
+	PDSync bool `json:"pd_sync,omitempty"`
 	// PPPoE is the client of a PPPoX interface; PPPoEReason why one cannot dial on this one.
 	PPPoE       *PPPoEView `json:"pppoe,omitempty"`
 	PPPoEReason string     `json:"pppoe_reason"`
@@ -573,8 +596,12 @@ func (s *Service) view(file *cliFile, live *liveState, iface *liveInterface) Int
 	if iface.IPv6Router.IsValid() {
 		v.IPv6Gateway = iface.IPv6Router.String()
 	}
+	_, v.PD = pdLine(file, iface.Name)
+	v.PDSync = pdSyncNames(s.opts.PDSync, iface.Name)
 	if line := pppoeLine(file, iface.Name); line != nil {
 		v.PPPoE = pppoeView(line.pppoe, iface.PPPoE)
+		// RAs are not handled on PPPoX interfaces: IPv6 is the session's or nothing.
+		v.IPv6 = Family{Mode: modePPPoE, Addresses: []string{}}
 	}
 	v.Reason = managed(file, iface)
 	if v.Reason != "" {
