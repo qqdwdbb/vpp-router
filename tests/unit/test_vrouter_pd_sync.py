@@ -95,7 +95,8 @@ m.main()
             pool.write_text('conn %default\n rightsourceip=10.62.50.0/24,fd00::/64\nconn eap-mschapv2\n rightsourceip=10.62.20.0/24,fd01::/64\n rightauth=eap-mschapv2\n')
             config = dict(vpp_socket=str(sock), state_file='/run/pd-test/state.json',
                           lan_interface='loop200', wan_interface='wan100', prefix_group='wan-pd',
-                          withdraw_seconds=5, ipsec_config=str(pool), dhcp_lease_file=str(root/'leases'),
+                          withdraw_seconds=5, deprecate_seconds=6, deprecate_max_seconds=6,
+                          ipsec_config=str(pool), dhcp_lease_file=str(root/'leases'),
                           ipsec_pool_routes=True, host_interface='vpp-host',
                           ipsec_host_gateway='fd42::1')
             snapshot = {'network': '2001:db8:1::', 'default': True, 'fail': False, 'gateway': 'fe80::1'}
@@ -154,7 +155,7 @@ m.main()
                               [c.args[0] for c in execute.call_args_list])
                 self.assertNotIn('2001:db8', pool.read_text())
                 self.assertIn('ip route del 2001:db8:1::100/120 via fe80::2 wan100', commands)
-                self.assertIn('ip6 nd loop200 prefix 2001:db8:1::/64 10 0', commands)
+                self.assertIn('ip6 nd loop200 prefix 2001:db8:1::/64 16 0', commands)
                 self.assertNotIn('ip6 nd loop200 prefix 2001:db8:1::/64 0 0', commands)
                 restarted.sync(16)
                 self.assertIn('ip6 nd loop200 no prefix 2001:db8:1::/64', commands)
@@ -170,6 +171,132 @@ m.main()
                 replacement.replace(sock)
                 self.assertIsNone(restarted.sync(24)['pool_prefix'])
                 self.assertEqual(restarted.sync(30)['pool_prefix'], '2001:db8:2::/64')
+
+
+class WithdrawalTests(unittest.TestCase):
+    """A withdrawn prefix is announced deprecated for as long as clients may prefer it."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.socket = self.root / 'cli.sock'
+        self.socket.touch()
+        self.config = dict(vpp_socket=str(self.socket), state_file='/run/pd-test/state.json',
+                           lan_interface='loop0', wan_interface='pppoe0', prefix_group='wan-pd',
+                           withdraw_seconds=5, deprecate_seconds=100, deprecate_refresh_seconds=30)
+        self.network = '2001:db8:1::'
+        self.commands = []
+        path = patch.object(m, 'Path', side_effect=lambda value: self.root/'state.json'
+                            if str(value) == self.config['state_file'] else Path(value))
+        path.start()
+        self.addCleanup(path.stop)
+
+    def cli(self, command):
+        network = self.network
+        if command == 'show ip6 prefixes':
+            return '' if network is None else (f'prefix: {network}/64, prefix group: wan-pd, '
+                                               'preferred lifetime: 120, valid lifetime: 180 (179.0 remaining)')
+        if command == 'show interface address':
+            return '' if network is None else f'loop0 (up):\n L3 {network}1/64\n'
+        if command == 'show ip6 fib ::/0':
+            return 'ipv6 via :: pppoe0: mtu:1492'
+        self.commands.append(command)
+        return ''
+
+    def old(self):
+        return [c for c in self.commands if '2001:db8:1::/64' in c]
+
+    def published(self):
+        publisher = m.Publisher(self.config, self.cli)
+        publisher.sync(0)
+        publisher.sync(6)  # cleared, then published with preferred lifetime 119
+        self.assertIn('ip6 nd loop0 prefix 2001:db8:1::/64 179 119 off-link', self.commands)
+        self.commands.clear()
+        return publisher
+
+    def test_announced_until_the_preferred_lifetime_and_refreshed(self):
+        publisher = self.published()
+        self.network = '2001:db8:2::'
+        publisher.sync(10)
+        # Preferred until 125, beyond deprecate_seconds' 110: valid 115 left plus a margin.
+        self.assertEqual(self.old(), ['ip6 nd loop0 prefix 2001:db8:1::/64 125 0'])
+        self.assertEqual(publisher.managed['2001:db8:1::/64']['until'], 125)
+        publisher.sync(20)
+        self.assertEqual(len(self.old()), 1)
+        publisher.sync(40)
+        self.assertEqual(self.old()[-1], 'ip6 nd loop0 prefix 2001:db8:1::/64 95 0')
+        publisher.sync(124)
+        self.assertNotIn('ip6 nd loop0 no prefix 2001:db8:1::/64', self.commands)
+        publisher.sync(125)
+        self.assertEqual(self.old()[-1], 'ip6 nd loop0 no prefix 2001:db8:1::/64')
+        self.assertNotIn('2001:db8:1::/64', publisher.managed)
+
+    def test_at_least_deprecate_seconds_and_never_valid_zero(self):
+        self.config.update(deprecate_seconds=1000, deprecate_refresh_seconds=300)
+        publisher = self.published()
+        self.network = None
+        publisher.sync(10)
+        self.assertEqual(publisher.managed['2001:db8:1::/64']['until'], 1010)
+        for now in range(10, 1010, 7):
+            publisher.sync(now)
+        lifetimes = [int(c.split()[-2]) for c in self.old() if c.endswith(' 0') and 'no prefix' not in c]
+        self.assertGreaterEqual(len(lifetimes), 4)
+        # Each command outlives the refresh after it: VPP never counts down to 0.
+        self.assertTrue(all(valid > 300 for valid in lifetimes[:-1]), lifetimes)
+        self.assertGreater(lifetimes[-1], 10)
+
+    def test_capped_by_deprecate_max_seconds(self):
+        self.config.update(deprecate_seconds=10, deprecate_max_seconds=20)
+        publisher = self.published()
+        self.network = None
+        publisher.sync(10)
+        self.assertEqual(publisher.managed['2001:db8:1::/64']['until'], 30)
+
+    def test_vpp_restart_announces_it_again_and_keeps_the_end(self):
+        publisher = self.published()
+        self.network = '2001:db8:2::'
+        publisher.sync(10)
+        replacement = self.root / 'replacement.sock'
+        replacement.touch()
+        replacement.replace(self.socket)
+        publisher.sync(12)
+        self.assertEqual(self.old()[-1], 'ip6 nd loop0 prefix 2001:db8:1::/64 123 0')
+        self.assertEqual(publisher.managed['2001:db8:1::/64']['until'], 125)
+        self.assertEqual(publisher.managed['2001:db8:1::/64']['phase'], 'withdrawing')
+
+    def test_pd_sync_restart_continues(self):
+        publisher = self.published()
+        self.network = None
+        publisher.sync(10)
+        restarted = m.Publisher(self.config, self.cli)
+        restarted.sync(20)
+        self.assertEqual(len(self.old()), 1)  # same VPP: still configured, not yet due
+        restarted.sync(41)
+        self.assertEqual(self.old()[-1], 'ip6 nd loop0 prefix 2001:db8:1::/64 94 0')
+        restarted.sync(125)
+        self.assertEqual(self.old()[-1], 'ip6 nd loop0 no prefix 2001:db8:1::/64')
+
+    def test_prefix_gone_across_a_vpp_restart(self):
+        # The delegation changed while VPP restarted: the old prefix, published before, is withdrawn
+        # for its whole hold although this process never saw it go.
+        self.published()
+        self.network = '2001:db8:2::'
+        replacement = self.root / 'replacement.sock'
+        replacement.touch()
+        replacement.replace(self.socket)
+        restarted = m.Publisher(self.config, self.cli)
+        restarted.sync(10)
+        self.assertEqual(self.old(), ['ip6 nd loop0 prefix 2001:db8:1::/64 125 0'])
+        self.assertEqual(restarted.managed['2001:db8:1::/64']['until'], 125)
+
+    def test_withdrawal_from_an_older_version_gets_an_end(self):
+        (self.root/'state.json').write_text(json.dumps({'managed': {'2001:db8:9::/64': {'phase': 'withdrawing', 'since': 3}},
+                                                          'vpp_generation': self.socket.stat().st_ino}))
+        publisher = m.Publisher(self.config, self.cli)
+        publisher.sync(10)
+        self.assertIn('ip6 nd loop0 prefix 2001:db8:9::/64 110 0', self.commands)
+        self.assertEqual(publisher.managed['2001:db8:9::/64']['until'], 110)
 
 
 if __name__ == '__main__':
