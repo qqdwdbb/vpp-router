@@ -2347,7 +2347,8 @@ gen_router_vpp() {
 	if [ "$WAN_MODE" = pppoe ]; then
 		l3=$PPPOE_IF
 		echo "# PPPoE 拨号：$wan 承载 PPPoE，拨通后 $l3 得到 IPv4 地址和默认路由（MTU 1492，插件自己修正 TCP MSS）"
-		echo "create pppoe client $wan host-uniq 1 name $l3 username $PPPOE_USER password $PPPOE_PASS use-peer-dns add-default-route4"
+		# IPv6 的默认路由也由插件装，经 IPv6CP 对端的链路本地地址：PPPoX 接口收不到 RA（见下面 IPv6 一段）
+		echo "create pppoe client $wan host-uniq 1 name $l3 username $PPPOE_USER password $PPPOE_PASS use-peer-dns add-default-route4$([ "${IPV6_PD:-0}" = 1 ] && echo " add-default-route6")"
 	elif [ "$WAN_MODE" = dhcp ]; then
 		echo "set dhcp client intfc $wan hostname $(hostname -s)"
 	else
@@ -2358,8 +2359,13 @@ gen_router_vpp() {
 		echo
 		echo "# IPv6：WAN 自动获取地址、默认路由及委派前缀；LAN 使用前缀的 /64"
 		echo "enable ip6 interface $l3"
-		echo "ip6 nd $l3 ra-suppress"
-		echo "ip6 nd address autoconfig $l3 default-route"
+		if [ "$WAN_MODE" != pppoe ]; then
+			echo "ip6 nd $l3 ra-suppress"
+			echo "ip6 nd address autoconfig $l3 default-route"
+		fi
+		# PPPoE 时没有这两行：VPP 的 RA 收发和 SLAAC 只支持以太网接口，PPPoX 接口上
+		# ra-suppress 报错，启动文件执行到报错的一行就停，后面的配置都不生效；SLAAC 也收不到 RA。
+		# 默认路由由拨号行的 add-default-route6 装，LAN 前缀照样用 DHCPv6-PD 从 PPPoX 接口取
 		echo "dhcp6 pd client $l3 prefix group wan-pd"
 		echo "enable ip6 interface loop0"
 		echo "set ip6 address loop0 prefix group wan-pd ::1/64"
