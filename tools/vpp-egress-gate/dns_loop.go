@@ -7,7 +7,7 @@ import (
 )
 
 // ValidateDNSConfig refuses upstreams that send a query straight back to a Gate
-// listener. A different resolver on the same host and a different port is valid.
+// listener, or to the caching frontend that forwards back to Gate.
 func ValidateDNSConfig(entry, routes map[string]any) error {
 	var listeners []Upstream
 	if raw, present := entry["listen"]; present {
@@ -25,6 +25,7 @@ func ValidateDNSConfig(entry, routes map[string]any) error {
 	} else {
 		listeners = []Upstream{{Host: "127.0.0.1", Port: 1053}}
 	}
+	cachingFrontend, _ := entry["hijack_dns"].(bool)
 	check := func(label string, raw any) error {
 		upstream, err := parseHostPort(raw)
 		if err != nil {
@@ -35,8 +36,11 @@ func ValidateDNSConfig(entry, routes map[string]any) error {
 			return fmt.Errorf("%s: DNS host must be an IP address", label)
 		}
 		address = address.Unmap()
+		if cachingFrontend && upstream.Port == 53 && address.IsLoopback() {
+			return fmt.Errorf("%s：DNS 指向本机缓存入口，会形成解析环路，请填写实际上游 DNS", label)
+		}
 		for _, listen := range listeners {
-			if upstream.Port != listen.Port {
+			if upstream.Port != listen.Port && !(cachingFrontend && upstream.Port == 53) {
 				continue
 			}
 			bound, err := netip.ParseAddr(listen.Host)
@@ -62,7 +66,7 @@ func ValidateDNSConfig(entry, routes map[string]any) error {
 				}
 			}
 			if self {
-				return fmt.Errorf("%s：DNS %s 指向 Gate 自身的监听地址，会形成解析环路，请填写其他 DNS 或端口", label, net.JoinHostPort(upstream.Host, fmt.Sprint(upstream.Port)))
+				return fmt.Errorf("%s：DNS %s 指向 Gate 自身或本机缓存入口，会形成解析环路，请填写实际上游 DNS", label, net.JoinHostPort(upstream.Host, fmt.Sprint(upstream.Port)))
 			}
 		}
 		return nil

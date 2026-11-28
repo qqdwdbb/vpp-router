@@ -12,13 +12,13 @@ import (
 	"strings"
 )
 
-// WireGuardDNS enables forwarding to the DNS Gate configured for this router.
+// WireGuardDNS enables forwarding to this router's caching DNS frontend.
 // The other fields are resolved from Gate and VPP at start time; they are never
 // accepted as panel input.
 //
 // A query to the tunnel's own address on port 53 is punted by VPP and redirected to
 // Linux through VPPInterface, the L3 interface on the Gate listeners' link: the TAP
-// itself, or the BVI of the bridge the TAP is in. Linux DNATs it to Gate and routes
+// itself, or the BVI of the bridge the TAP is in. Linux DNATs it to dnsmasq:53 and routes
 // the answer back to the tunnel through VPPIPv4/VPPIPv6, VPP's own address there.
 type WireGuardDNS struct {
 	IPv4          string `json:"ipv4,omitempty"`
@@ -114,7 +114,9 @@ func (a *Service) loadGateDNS() (*wgGateDNS, error) {
 		if err != nil || addr.IsUnspecified() || addr.IsLoopback() || addr.Zone() != "" {
 			continue
 		}
-		endpoint := net.JoinHostPort(addr.String(), fmt.Sprint(itemPort))
+		// Gate supplies the reachable addresses, but clients must enter the
+		// cache on port 53. Only cache misses go to Gate's listen port.
+		endpoint := net.JoinHostPort(addr.String(), "53")
 		if addr.Is4() && gate.IPv4 == "" {
 			gate.IPv4 = endpoint
 		} else if addr.Is6() && gate.IPv6 == "" {

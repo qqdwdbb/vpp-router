@@ -309,7 +309,7 @@ func TestLoadGateFileHijackDNS(t *testing.T) {
 	gate := filepath.Join(dir, "egress-gate.json")
 	writeJSON(t, gate, map[string]any{
 		"listen":            []any{[]any{"10.61.20.2", 1053}, []any{"fd42:1111:2222:10::2", 1053}},
-		"upstream":          []any{"10.61.20.2", 53},
+		"upstream":          []any{"1.1.1.1", 53},
 		"lease_file":        filepath.Join(dir, "leases.json"),
 		"hijack_dns":        true,
 		"hijack_interfaces": []any{"br-mgmt", "lan"},
@@ -324,7 +324,7 @@ func TestLoadGateFileHijackDNS(t *testing.T) {
 
 	writeJSON(t, gate, map[string]any{
 		"listen":     []any{[]any{"10.61.20.2", 1053}},
-		"upstream":   []any{"10.61.20.2", 53},
+		"upstream":   []any{"1.1.1.1", 53},
 		"lease_file": filepath.Join(dir, "leases.json"),
 		"hijack_dns": true,
 	})
@@ -334,7 +334,7 @@ func TestLoadGateFileHijackDNS(t *testing.T) {
 
 	writeJSON(t, gate, map[string]any{
 		"listen":            []any{[]any{"10.61.20.2", 1053}, []any{"fd42:1111:2222:10::2", 5353}},
-		"upstream":          []any{"10.61.20.2", 53},
+		"upstream":          []any{"1.1.1.1", 53},
 		"lease_file":        filepath.Join(dir, "leases.json"),
 		"hijack_dns":        true,
 		"hijack_interfaces": "br-mgmt",

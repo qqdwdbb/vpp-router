@@ -234,8 +234,11 @@ func dnsHijackIPv6Targets(g *GateFile) map[string][]netip.Addr {
 	return targets
 }
 
-func dnsHijackNftScript(ifaces []string, port int, ipv6Targets map[string][]netip.Addr) []string {
-	if len(ifaces) == 0 || port < 1 {
+// Client queries enter the caching resolver on port 53. That resolver forwards
+// cache misses to Gate's listen port; sending clients there bypasses its cache.
+func dnsHijackNftScript(ifaces []string, ipv6Targets map[string][]netip.Addr) []string {
+	const port = 53
+	if len(ifaces) == 0 {
 		return nil
 	}
 	quoted := make([]string, len(ifaces))
@@ -280,7 +283,7 @@ func syncDNSHijack(g *GateFile) error {
 	if g == nil || !g.HijackDNS {
 		return clearDNSHijack()
 	}
-	return applyNft(dnsHijackNftScript(g.HijackInterfaces, g.Listen[0].Port, dnsHijackIPv6Targets(g)), "DNS hijack")
+	return applyNft(dnsHijackNftScript(g.HijackInterfaces, dnsHijackIPv6Targets(g)), "DNS hijack")
 }
 
 func clearDNSHijack() error {

@@ -157,9 +157,9 @@ def nft(config, inventory, owners=None):
         # WAN traffic has a dedicated ingress. Never infer WAN from source IP:
         # VPN clients and routed LAN networks can also have public addresses.
         f'add rule ip vrouter_host_path frontend iifname "vpp-hostsvc" ip daddr {a["wan_backend"]} dnat to {a["host"]}',
-        # The first DNAT wins: gateway DNS must reach the route gate here,
+        # The first DNAT wins: gateway DNS must reach the caching resolver here,
         # before the later DNS NAT chain can be skipped by the generic DNAT.
-        f'add rule ip vrouter_host_path frontend iifname {lan_input} ip saddr {{ {trusted} }} ip daddr {a["gateway"]} meta l4proto {{ tcp, udp }} th dport 53 dnat to {a["host"]}:1053',
+        f'add rule ip vrouter_host_path frontend iifname {lan_input} ip saddr {{ {trusted} }} ip daddr {a["gateway"]} meta l4proto {{ tcp, udp }} th dport 53 dnat to {a["host"]}:53',
         # Keep gateway HTTP on the local nginx listener instead of sending it
         # through the host-service path.
         f'add rule ip vrouter_host_path frontend iifname {lan_input} ip saddr {{ {trusted} }} ip daddr {a["gateway"]} meta l4proto {{ tcp, udp }} th dport != 80 dnat to {a["host"]}',

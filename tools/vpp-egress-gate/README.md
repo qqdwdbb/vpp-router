@@ -82,7 +82,7 @@ sudo python3 install.py --binary dist/vpp-egress-gate-linux-arm64 --dry-run
 | `vpp_service` | 正在运行 `vpp` 的 systemd 服务 | 报错，须写 `--vpp-service` |
 | `vpp_socket`、`api_socket` | VPP 启动文件的 `cli-listen`、`socket-name` | 用默认值 |
 
-**DNS 默认经过 Gate。** 规则只在 Gate 里维护一份，LAN 的 DNS 服务只作为上游，不放规则。机器上有接口的地址落在 `lan_prefixes` 内时（比如接在 VPP 局域网网桥上的接口，下例中是 `lan0`），生成的配置写入：
+**DNS 先经过缓存，再经过 Gate。** LAN 的 dnsmasq 在 53 端口接收客户端查询，缓存未命中时统一转发给 Gate。域名分流规则只在 Gate 里维护。机器上有接口的地址落在 `lan_prefixes` 内时（比如接在 VPP 局域网网桥上的接口，下例中是 `lan0`），生成的配置写入：
 
 ```text
 "listen": [["127.0.0.1", 1053], ["10.61.30.2", 1053]],
@@ -90,10 +90,20 @@ sudo python3 install.py --binary dist/vpp-egress-gate-linux-arm64 --dry-run
 "hijack_interfaces": ["lan0"]
 ```
 
-发到这些接口的 53 端口查询（TCP 和 UDP）会被重定向到 Gate，客户端不用改设置。`listen` 列出接口的所有全局地址，因为重定向的目标是内核选的入接口地址。这些地址是生成时的快照，变化后要手动更新 `listen`。同时生成 `hijack_vpp`（比如 `[{"interface": "loop0", "via": ["10.61.30.2"], "sources": ["10.61.30.0/24"]}]`）：VPP 用 ACL 和 ABF 把这些客户端发往任意地址的 53 端口查询先送到 Linux，再由上面的规则交给 Gate，所以手动设置了公网 DNS 的客户端也会经过 Gate。这一项是可选的：脚本先说明作用和限制（客户端自选的 DNS 不再起作用、DoH/DoT 不受影响、LAN 客户端的每个包多一次 ACL 匹配），再询问，回车即开启；不开启时不写 `hijack_vpp`，发到本机的查询仍然经过 Gate。回包的来源地址由 conntrack 还原。这需要两个条件，不满足时 Gate 照常运行，`install.py` 和日志（`DNS sent elsewhere is not going through Gate`）会提示，这时只有发给 Linux 的查询经过 Gate：
+发到这些接口的 53 端口查询（TCP 和 UDP）会被重定向到本机缓存解析器的 53 端口，客户端不用改设置。`listen` 列出接口的所有全局地址，因为重定向的目标是内核选的入接口地址。这些地址是生成时的快照，变化后要手动更新 `listen`。同时生成 `hijack_vpp`（比如 `[{"interface": "loop0", "via": ["10.61.30.2"], "sources": ["10.61.30.0/24"]}]`）：VPP 用 ACL 和 ABF 把这些客户端发往任意地址的 53 端口查询先送到 Linux，再由上面的规则交给 dnsmasq，缓存未命中后才交给 Gate，所以手动设置了公网 DNS 的客户端也会经过 Gate。这一项是可选的：脚本先说明作用和限制（客户端自选的 DNS 不再起作用、DoH/DoT 不受影响、LAN 客户端的每个包多一次 ACL 匹配），再询问，回车即开启；不开启时不写 `hijack_vpp`，发到本机的查询仍然经过 Gate。回包的来源地址由 conntrack 还原。这需要两个条件，不满足时 Gate 照常运行，`install.py` 和日志（`DNS sent elsewhere is not going through Gate`）会提示，这时只有发给 Linux 的查询经过 Gate：
 
 - VPP 加载了 `acl`、`abf` 插件。
 - NAT44 在 WAN 上用 `output-feature`。写 `set interface nat44 ei in LAN out WAN`（NAT44-ED 为 `set interface nat44 in LAN out WAN`）时，NAT 排在 ABF 之前，源地址已被改写，ACL 匹配不到客户端，VPP 也不能调整这个顺序。要改的话，把启动 CLI 里这一行换成 `set interface nat44 ei out WAN output-feature`（NAT44-ED 为 `set interface nat44 out WAN output-feature`），重启 VPP。
+
+dnsmasq 必须监听每个被拦截接口的本机地址，并配置 `no-resolv`、
+`server=127.0.0.1#1053`（使用实际 Gate 监听端口）、`cache-size=1000`，
+可按需设置 `min-cache-ttl=300`。dnsmasq 2.90 默认只缓存 A、AAAA、CNAME、SRV，
+还须设置 `cache-rr=64,65`，才能缓存 SVCB/HTTPS 查询及其否定应答，避免浏览器
+持续对这两类记录访问上游。旧的按域名 `server=`、`address=` 和指向
+其他解析器的配置目录不应继续用于这条链路，以免绕过 Gate。安装已有配置时
+须同时迁移 dnsmasq 配置，不能只更新 Gate 二进制。
+Gate 的全局和规则上游必须指向实际解析器，不能再指回这个 dnsmasq，否则形成环路。
+缓存和最小 TTL 由 dnsmasq 管理，Gate 仍先确认路由安装成功再释放首次应答。
 
 DoH、DoT 不会被劫持。
 
@@ -313,14 +323,14 @@ JSON 使用标准语法，不支持注释或尾逗号。未知字段在同步时
 
 ## 4. 单文件配置示例
 
-以下示例假设 `10.61.20.2` 已配置在 Linux 上，dnsmasq 监听其 53 端口，
+以下示例假设 `10.61.20.2` 已配置在 Linux 上，dnsmasq 监听其 53 端口并把未命中查询转给 Gate，
 VPP 中存在 `wg1` 接口，下一跳为 `10.62.30.1`。
 保存为 `/etc/vpp/egress-gate.json`：
 
 ```json
 {
-  "listen": [["10.61.20.2", 1053]],
-  "upstream": ["10.61.20.2", 53],
+  "listen": [["127.0.0.1", 1053], ["10.61.20.2", 1053]],
+  "upstream": ["1.1.1.1", 53],
   "lease_file": "/var/lib/vpp-egress-gate/dns-leases.json",
   "state_file": "/var/lib/vpp-egress-gate/state.json",
   "vpp_socket": "/run/vpp/cli.sock",
@@ -356,8 +366,8 @@ example.net
 
 ```json
 {
-  "listen": [["10.61.20.2", 1053]],
-  "upstream": ["10.61.20.2", 53],
+  "listen": [["127.0.0.1", 1053], ["10.61.20.2", 1053]],
+  "upstream": ["1.1.1.1", 53],
   "lease_file": "/var/lib/vpp-egress-gate/dns-leases.json",
   "route_config": "/etc/vpp/gate-runtime.json",
   "domain_routes_file": "/etc/vpp/dns-route-domains.json"
@@ -528,7 +538,7 @@ VPP 与 Linux 之间固定用 TAP，规则里写 `device` 会报错。在一台 
 
 ```json
 {
-  "upstream": ["10.61.20.2", 53],
+  "upstream": ["1.1.1.1", 53],
   "lan_prefixes": ["10.64.30.0/24", "10.62.0.0/16"],
   "routes": [
     {

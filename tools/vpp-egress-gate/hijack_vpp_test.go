@@ -14,7 +14,7 @@ func TestHijackVPPConfiguration(t *testing.T) {
 	load := func(extra map[string]any) (*GateFile, error) {
 		path := filepath.Join(t.TempDir(), "gate.json")
 		doc := map[string]any{
-			"listen": []any{[]any{"10.61.30.2", 1053}}, "upstream": []any{"127.0.0.1", 53},
+			"listen": []any{[]any{"10.61.30.2", 1053}}, "upstream": []any{"1.1.1.1", 53},
 			"lease_file": "/x", "hijack_dns": true, "hijack_interfaces": "n1-lan",
 		}
 		for k, v := range extra {
