@@ -65,7 +65,7 @@ sudo python3 install.py --binary dist/vpp-egress-gate-linux-arm64 --dry-run
 | 询问的内容 | 对应参数（可重复的写多次） | 没有终端且没写参数时 |
 |---|---|---|
 | 客户端网段，比如 `10.61.30.0/24` | `--lan-prefix` | 报错 |
-| Gate 的上游 DNS，回车使用 `/etc/resolv.conf` 的第一个 nameserver | `--upstream` | 报错 |
+| Gate 的实际上游 DNS，回车使用 `/etc/resolv.conf` 中首个非回环、非本机的有效 nameserver；没有时必须填写 | `--upstream` | 报错 |
 | VPP 出口和下一跳，每个地址族一个 | `--vpp-exit wg1=10.62.30.1,fd00::1` | 不生成 |
 | Linux 出口和网关。直连对端的隧道不写网关；多个 IPv4 网关生成多条规则；直连隧道要带 IPv6 时写 `ipv6` | `--linux-exit wg0`、`--linux-exit eth1=192.0.2.1,fe80::1`、`--linux-exit wg0=ipv6` | 不生成 |
 | 是否劫持客户端自己设置的公网 DNS（比如 8.8.8.8，见下文），回车表示开启；只在能生成 `hijack_vpp` 时询问 | `--hijack-public-dns`、`--no-hijack-public-dns` | 开启 |
@@ -74,6 +74,11 @@ sudo python3 install.py --binary dist/vpp-egress-gate-linux-arm64 --dry-run
 | Gate 自己监听 DNS 的端口（客户端发往 53 的查询重定向到这里）；不询问 | `--listen-port 10053` | 1053 |
 
 写了参数的项不再询问。客户端所在的接口不能作为出口，列表里不编号。填错时只重问这一项。填写的网段不在任何 VPP 接口上时，脚本会提示检查。
+
+上游 DNS 的自动候选会跳过 `127.0.0.1`、`127.0.0.53`、`::1` 和本机接口地址，
+也拒绝通过交互输入或 `--upstream` 指定这些地址，避免与 dnsmasq 或本地 DNS stub
+形成环路。若 `/etc/resolv.conf` 只有这些地址，必须明确填写实际的上级路由器或远端
+DNS；脚本不会自行选择一个公网 DNS。已有 Gate 配置不会被重新生成。
 
 以下内容从系统读取，不询问：
 
@@ -95,13 +100,23 @@ sudo python3 install.py --binary dist/vpp-egress-gate-linux-arm64 --dry-run
 - VPP 加载了 `acl`、`abf` 插件。
 - NAT44 在 WAN 上用 `output-feature`。写 `set interface nat44 ei in LAN out WAN`（NAT44-ED 为 `set interface nat44 in LAN out WAN`）时，NAT 排在 ABF 之前，源地址已被改写，ACL 匹配不到客户端，VPP 也不能调整这个顺序。要改的话，把启动 CLI 里这一行换成 `set interface nat44 ei out WAN output-feature`（NAT44-ED 为 `set interface nat44 out WAN output-feature`），重启 VPP。
 
-dnsmasq 必须监听每个被拦截接口的本机地址，并配置 `no-resolv`、
-`server=127.0.0.1#1053`（使用实际 Gate 监听端口）、`cache-size=1000`，
-可按需设置 `min-cache-ttl=300`。dnsmasq 2.90 默认只缓存 A、AAAA、CNAME、SRV，
-还须设置 `cache-rr=64,65`，才能缓存 SVCB/HTTPS 查询及其否定应答，避免浏览器
-持续对这两类记录访问上游。旧的按域名 `server=`、`address=` 和指向
-其他解析器的配置目录不应继续用于这条链路，以免绕过 Gate。安装已有配置时
-须同时迁移 dnsmasq 配置，不能只更新 Gate 二进制。
+安装器会自动将 `/etc/vpp/dnsmasq.conf` 及其引用配置接到 Gate：生成
+`/etc/vpp/dnsmasq-gate.conf`，使用 Gate 实际监听的地址和端口作为唯一转发上游，
+补齐客户端接口的 DNS 监听，并启用 A/AAAA 和 SVCB/HTTPS 缓存。已有的正数
+`cache-size` 和 `min-cache-ttl` 保留；未设置时分别使用 1000 和 300 秒。
+旧的 `server=` 等转发设置加注释停用，DHCP、RA、本地域名和其他设置保留。
+公共域名的 `address=` / `cname=` 静态应答、共享配置目录或不兼容的自定义
+systemd drop-in 会在修改前报出位置，需要先明确其归属，避免静默绕过 Gate。
+
+启用 DNS 劫持时必须先安装路由器的 dnsmasq。安装器在写入前校验完整候选配置，
+写入后再次检查实际 include 链，再一起启动或重启 Gate 和 dnsmasq，并查询两端
+验证 DNS 应答。失败时恢复 DNS 文件和此前的服务运行状态；升级时也恢复原 Gate 程序及已有的安装配置。原 DNS 文件另存于
+`/var/lib/vpp-egress-gate/dnsmasq-backups/`。`--dry-run` 列出计划修改的 DNS 文件，
+不改文件、不启动服务。升级重跑不会重置已有的缓存参数。
+
+安装器同时管理 `vpp-router-dnsmasq.service.d/20-gate-cache.conf`，让 dnsmasq
+在 Gate 就绪后启动，并随 Gate 重启清空旧缓存。因此选择安装这条链路后会直接
+激活两项服务，不再另问是否留下一个停止的 Gate。
 Gate 的全局和规则上游必须指向实际解析器，不能再指回这个 dnsmasq，否则形成环路。
 缓存和最小 TTL 由 dnsmasq 管理，Gate 仍先确认路由安装成功再释放首次应答。
 
@@ -824,7 +839,7 @@ sudo python3 uninstall.py
 它不重启 VPP，依次完成：
 
 1. 从 VPP 启动 CLI 文件删除 `exec` 那一行。文件自动检测，安装时用过 `--vpp-cli-file` 的这里也要写上；找不到这一行时拒绝执行，因为 VPP 还会去读即将删除的文件。
-2. 停止并禁用两个单元。
+2. 解除 dnsmasq 联动并恢复其独立转发，再停止并禁用两个单元。
 3. VPP 运行时执行 `--flush` 撤销路由；VPP 未运行时路由本来就不在了。
 4. 删除设备的策略规则、路由表、主表路由和 `FORWARD` 放行规则。
 5. 让 VPP 放开 TAP，再删除 Linux 端的设备。
@@ -832,9 +847,19 @@ sudo python3 uninstall.py
 7. 把程序改过的 `sysctl` 恢复原值，记录在 `/var/lib/vpp-egress-gate/host-settings.json`。之后被别人改过的值不动，并给出提示。没有记录的（由未记录原值的旧版本改的）也不动，`net.ipv4.ip_forward` 和 `net.ipv4.conf.all.rp_filter` 请自行确认。
 8. 删除安装的单元和网络管理器配置（不是安装脚本写的文件不动）、状态目录和程序。
 
+卸载会移除缓存联动片段和服务依赖，恢复被安装器注释的 DNS 设置，并保留后来修改的 DHCP 等配置。若安装前 dnsmasq 就已经指向 Gate，则改用 Gate 的实际默认上游，避免留下失效的本地转发目标。
+
 `/etc/vpp/egress-gate.json` 和 `/etc/vpp/gate/` 是你的规则，不删除，不再需要时手动删除。`.gate-backup` 只在 CLI 文件除 `exec` 行外没有变化时才删除，否则保留并提示。
 
-可以重复运行，中途失败的再运行一次即可。VPP 不肯放开设备时报错退出，并保留继续所需的文件，重启 VPP 后再运行一次。`install.py` 必须和它放在一起。
+可以重复运行，中途失败的再运行一次即可。VPP 不肯放开设备时报错退出，并保留继续所需的文件，重启 VPP 后再运行一次。安装和卸载脚本须从完整仓库中运行，保留同目录的 `install.py`、`dnsmasq_link.py` 和仓库中的 `deploy/install/dnsmasq-lan.py`。
+
+缓存联动的隔离验证（需要 Linux、dnsmasq、iproute2）：
+
+```sh
+sudo unshare -n python3 tests/integration/integration_gate_dnsmasq_link.py
+```
+
+该测试拒绝在主机网络空间中运行，不操作生产 systemd 服务或 VPP。
 
 ### 出口接口缺失
 

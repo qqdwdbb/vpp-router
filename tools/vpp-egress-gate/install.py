@@ -5,6 +5,7 @@ Without a configuration file, one is generated from what the person installing s
 at the terminal or with flags: exits get empty rule files, and take effect once those files have content.
 """
 import argparse
+import importlib.util
 import ipaddress
 import json
 import os
@@ -20,6 +21,7 @@ BINARY = Path('/usr/local/bin/vpp-egress-gate')
 DEVICE_CLI = Path('/var/lib/vpp-egress-gate/vpp-devices.cli')
 DOMAIN_DIR = Path('/etc/vpp/gate')
 GENERATED_CONFIG = Path('/var/lib/vpp-egress-gate/gate.json')
+DNSMASQ_CONF = Path('/etc/vpp/dnsmasq.conf')
 LINKS_UNIT = 'vpp-egress-gate-links.service'
 GATE_UNIT = 'vpp-egress-gate.service'
 EXEC_LINE = f'exec {DEVICE_CLI}\n'
@@ -27,6 +29,13 @@ EXEC_LINE = f'exec {DEVICE_CLI}\n'
 
 def service_active(name):
     return subprocess.run(['systemctl', 'is-active', '--quiet', name]).returncode == 0
+
+
+def dnsmasq_link():
+    spec = importlib.util.spec_from_file_location('gate_dnsmasq_link', Path(__file__).with_name('dnsmasq_link.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def run(*args):
@@ -129,11 +138,14 @@ def parse_startup(text):
     return found
 
 
-def first_nameserver(text):
+def first_nameserver(text, local_addresses=()):
     for line in text.splitlines():
         words = line.split()
         if len(words) >= 2 and words[0] == 'nameserver':
-            return words[1]
+            try:
+                return parse_upstream(words[1], local_addresses=local_addresses)
+            except ValueError:
+                continue
     return None
 
 
@@ -212,10 +224,15 @@ def parse_lans(text):
     return lans
 
 
-def parse_upstream(text, default=None):
+def parse_upstream(text, default=None, local_addresses=()):
     if not text and not default:
         raise ValueError('要填一个 DNS 服务器地址')
-    return str(parse_address(text or default))
+    address = parse_address(text or default)
+    checked = getattr(address, 'ipv4_mapped', None) or address
+    local = {getattr(a, 'ipv4_mapped', None) or a for a in map(ipaddress.ip_address, local_addresses)}
+    if checked.is_loopback or checked.is_unspecified or checked.is_multicast or checked in local:
+        raise ValueError('请填写实际的上游 DNS，不能使用回环地址或本机地址，否则可能形成解析环路')
+    return str(address)
 
 
 def parse_yes(text):
@@ -483,15 +500,18 @@ def generate_config(args):
         say('== 客户端网段 ==\n接在 VPP 后面、要由 Gate 分流的局域网设备所在的网段。多个用逗号分开。')
         lans = ask('网段，比如 10.61.30.0/24：', parse_lans, '--lan-prefix')
     use_ipv6 = any(ipaddress.ip_network(n).version == 6 for n in lans)
+    links = json.loads(run('ip', '-j', 'addr', 'show'))
+    local_addresses = [addr['local'] for link in links for addr in link.get('addr_info', []) if 'local' in addr]
     if args.upstream:
-        upstream = parse_upstream(args.upstream)
+        upstream = parse_upstream(args.upstream, local_addresses=local_addresses)
     else:
         resolv = Path('/etc/resolv.conf')
-        default = first_nameserver(resolv.read_text()) if resolv.is_file() else None
-        say('\n== 上游 DNS ==\nGate 自己解析域名时询问的 DNS 服务器，比如路由器或公网 DNS。')
+        default = first_nameserver(resolv.read_text(), local_addresses) if resolv.is_file() else None
+        say('\n== 上游 DNS ==\nGate 查询的实际上游 DNS，比如上级路由器或公网 DNS；不能填写本机 dnsmasq 或本地 DNS stub 的地址。')
+        if not default:
+            say('/etc/resolv.conf 中没有可用的远端 DNS，请明确填写实际上游地址。')
         hint = f'，直接回车使用 /etc/resolv.conf 里的 {default}' if default else ''
-        upstream = ask(f'地址{hint}：', lambda text: parse_upstream(text, default), '--upstream')
-    links = json.loads(run('ip', '-j', 'addr', 'show'))
+        upstream = ask(f'地址{hint}：', lambda text: parse_upstream(text, default, local_addresses), '--upstream')
     address_output = vpp_read('show', 'interface', 'addr')
     # Rules live in Gate alone only if clients' queries reach it, wherever they point.
     hijack, addresses = lan_interfaces(links, lans)
@@ -724,8 +744,11 @@ def main():
     if not cli_file.is_file():
         raise ValueError(f'VPP startup CLI file does not exist: {cli_file}')
     files = install_files(vpp_service, config)
+    document = json.loads(generated[config]) if generated else load_document(config)
+    dns_link = dnsmasq_link()
+    dns_plan = dns_link.plan(document, conf=DNSMASQ_CONF)
     if args.dry_run:
-        rendered = {str(path): text for path, text in {**files, **generated}.items()}
+        rendered = {str(path): text for path, text in {**files, **generated, **(dns_plan['files'] if dns_plan else {})}.items()}
         print(json.dumps({'files': rendered, 'vpp_cli_file': str(cli_file), 'vpp_append': EXEC_LINE}, indent=2))
         return
     if os.geteuid() != 0:
@@ -740,11 +763,19 @@ def main():
     try:
         write_new_files(generated, created)
         run(str(binary), '--config', str(config), '--sync-devices', '--dry-run')
+        dns_link.validate(dns_plan, run)
     except (RuntimeError, OSError):
         # A binary that cannot run at all raises OSError. A kept file would be taken for
         # the user's on the next run, which then refuses --lan-prefix and the like.
         remove_created(created)
         raise
+    previous_gate = {}
+    gate_was_active = service_active(GATE_UNIT) if dns_plan else False
+    dns_was_active = service_active(dns_link.DNS_UNIT) if dns_plan else False
+    if dns_plan and BINARY.is_file():
+        for path in [BINARY, GENERATED_CONFIG, DEVICE_CLI, cli_file, *files]:
+            if path.is_file():
+                previous_gate[path] = (path.read_bytes(), path.stat().st_mode & 0o7777)
     temporary = BINARY.with_name(BINARY.name + '.new')
     shutil.copyfile(binary, temporary)
     temporary.chmod(0o755)
@@ -774,10 +805,28 @@ def main():
     if service_active('nftables'):
         print('gate installation: nftables.service is active; if its file flushes the ruleset, include '
               '/var/lib/vpp-egress-gate/fixed.nft there, or each reload removes the forwarding guard.', file=sys.stderr)
+    if dns_plan:
+        try:
+            backup = dns_link.apply(dns_plan, run, service_active)
+        except (OSError, RuntimeError):
+            # Restoring DNS alone is insufficient during an upgrade: the new
+            # binary may intercept clients differently from the old one.
+            for path, (data, mode) in previous_gate.items():
+                restore = path.with_name(path.name + '.gate-restore')
+                restore.write_bytes(data)
+                restore.chmod(mode)
+                restore.replace(path)
+            if previous_gate:
+                run('systemctl', 'daemon-reload')
+                if gate_was_active:
+                    run('systemctl', 'restart', GATE_UNIT)
+                run('systemctl', 'restart' if dns_was_active else 'stop', dns_link.DNS_UNIT)
+            raise
+        print(f'gate installation: dnsmasq 缓存已连接到 Gate；DNS 配置备份在 {backup}', file=sys.stderr)
     note = listen_note(json.loads(config.read_text()), config)
     if note:
         print(f'gate installation: {note}', file=sys.stderr)
-    print(f'Installed. Start Gate with systemctl enable --now {GATE_UNIT}. Rules live in {config} and the files beside it; '
+    print(f'Installed. {"DNS cache and Gate are running." if dns_plan else "Start Gate with systemctl enable --now " + GATE_UNIT + "."} Rules live in {config} and the files beside it; '
           f'after changing them restart Gate, which applies them first.')
 
 

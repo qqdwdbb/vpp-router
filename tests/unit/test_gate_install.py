@@ -58,8 +58,27 @@ class DetectionTests(unittest.TestCase):
 
     def test_nameserver(self):
         module = installer()
-        self.assertEqual(module.first_nameserver('# c\nsearch x\nnameserver 127.0.0.1\nnameserver 8.8.8.8\n'), '127.0.0.1')
+        self.assertEqual(module.first_nameserver('# c\nsearch x\nnameserver 127.0.0.1\nnameserver 8.8.8.8\n'), '8.8.8.8')
         self.assertIsNone(module.first_nameserver('search x\n'))
+
+    def test_nameserver_skips_local_stubs_and_interface_addresses(self):
+        module = installer()
+        text = ('nameserver 127.0.0.1\nnameserver 127.0.0.53\nnameserver ::1\n'
+                'nameserver ::ffff:127.0.0.1\nnameserver 192.168.2.2\n'
+                'nameserver fd00::2\nnameserver 0.0.0.0\nnameserver ::\n'
+                'nameserver invalid\n')
+        local = ['192.168.2.2', 'fd00::2']
+        self.assertIsNone(module.first_nameserver(text, local))
+        self.assertEqual(module.first_nameserver(text + 'nameserver 192.168.200.8\n', local), '192.168.200.8')
+        with self.assertRaises(ValueError):
+            module.parse_upstream('', module.first_nameserver(text, local), local)
+
+    def test_explicit_upstream_rejects_self_without_rejecting_private_dns(self):
+        module = installer()
+        for address in ['127.0.0.1', '127.0.0.53', '::1', '::ffff:127.0.0.1', '192.168.2.2', 'fd00::2']:
+            with self.subTest(address=address), self.assertRaisesRegex(ValueError, '环路'):
+                module.parse_upstream(address, local_addresses=['192.168.2.2', 'fd00::2'])
+        self.assertEqual(module.parse_upstream('192.168.200.8', local_addresses=['192.168.2.2']), '192.168.200.8')
 
     def test_existing_configuration_is_not_regenerated(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -112,6 +131,12 @@ class StatedConfigurationTests(unittest.TestCase):
         found = link(name, **options)
         found['addr_info'] = [{'scope': 'global', 'local': local} for local in addresses]
         return found
+
+    def test_generation_rejects_an_explicit_local_dns(self):
+        links = [self.address('n1-lan', '192.168.2.2', 'fd00::2')]
+        for upstream in ['127.0.0.1', '127.0.0.53', '::1', '192.168.2.2', 'fd00::2']:
+            with self.subTest(upstream=upstream), self.assertRaisesRegex(ValueError, '环路'):
+                self.generate(None, links, lan_prefix=['192.168.2.0/24'], upstream=upstream)
 
     def test_answers_become_the_configuration(self):
         links = [self.address('wg0', '10.9.0.2'), self.address('eth1', '192.0.2.5')]
