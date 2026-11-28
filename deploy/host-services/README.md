@@ -36,8 +36,9 @@ LAN 与 Linux 主机共用 WAN 动态 NAT 地址 `10.61.10.2`，与上级光猫�
 
 - LAN 网关的未知 TCP/UDP 经 VPP punt 到 `br-mgmt`，可信来源访问
   `10.61.20.1` 时 DNAT 到主机 `.2.2`。TCP/UDP53 必须在通用 DNAT 前直接
-  转到 `.2.2:1053` 的 DNS Route Gate，避免首次 NAT 后跳过后续 DNS NAT 链。
-  VPN 网关 `10.62.10.1:53` 同样转到 `.2.2:1053`。
+  转到 `.2.2:53` 的 dnsmasq 缓存解析器，避免首次 NAT 后跳过后续 DNS NAT 链。
+  dnsmasq 缓存未命中时统一转发到 Gate 的 `127.0.0.1:1053`，域名分流和路由安装由 Gate 负责。
+  VPN 网关 `10.62.10.1:53` 同样应转到 `.2.2:53`。
 - IPsec 解密后的入口为 `tap4061`，需要单独配置
   `ip punt redirect rx tap4061 via 10.61.20.2 loop200`，才能访问网关
   `10.61.20.1` 的主机服务。该规则由 `cutover/runtime.py` 安装，

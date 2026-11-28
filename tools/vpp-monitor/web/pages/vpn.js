@@ -85,10 +85,10 @@ function renderConfigs() {
 // What DNS forwarding would use, as the service will discover it when the tunnel starts.
 function gateNote(dns) {
   const gate = vpn.state?.dns_gate || {};
-  const endpoints = [dns?.ipv4 || gate.ipv4, dns?.ipv6 || gate.ipv6].filter(Boolean).join('、');
+  const endpoints = [gate.ipv4, gate.ipv6].filter(Boolean).join('、');
   return endpoints
-    ? `自动使用 DNS Gate：${endpoints}（Linux 接口 ${dns?.host_interface || gate.host_interface || '未发现'}）。客户端 DNS 填隧道接口自己的地址。`
-    : '未发现可用的 DNS Gate 监听地址，请先配置并启动 Gate。';
+    ? `自动使用 DNS 缓存：${endpoints}（Linux 接口 ${dns?.host_interface || gate.host_interface || '未发现'}）。缓存未命中时转给 Gate。客户端 DNS 填隧道接口自己的地址。`
+    : '未发现可用的 DNS 缓存目标地址，请先配置 Gate 和 dnsmasq。';
 }
 
 function editConfig(config) {

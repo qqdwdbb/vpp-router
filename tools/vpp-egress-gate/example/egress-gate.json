@@ -1,11 +1,12 @@
 {
   "listen": [
+    ["127.0.0.1", 1053],
     ["10.61.20.2", 1053],
     ["fd42:1111:2222:10::2", 1053]
   ],
   "hijack_dns": true,
   "hijack_interfaces": ["br-mgmt"],
-  "upstream": ["10.61.20.2", 53],
+  "upstream": ["1.1.1.1", 53],
   "lease_file": "/var/lib/vpp-egress-gate/dns-leases.json",
   "state_file": "/var/lib/vpp-egress-gate/state.json",
   "state_socket": "/run/vpp-egress-gate/state.sock",

@@ -105,7 +105,7 @@ class HostPathTests(unittest.TestCase):
         self.assertEqual(internal['port'], 2080)
         self.assertEqual(internal['listen_addresses'], ['127.0.0.1', '::1'])
 
-    def test_gateway_dns_reaches_gate_before_generic_dnat(self):
+    def test_gateway_dns_reaches_cache_before_generic_dnat(self):
         for gateway, address in (('10.61.20.1', '10.61.20.2'),
                                  ('192.168.3.1', '192.168.3.2')):
             with self.subTest(gateway=gateway, host=address):
@@ -114,7 +114,7 @@ class HostPathTests(unittest.TestCase):
                 lan = [line for line in rules.splitlines() if 'frontend iifname { "br-mgmt", "nic1", "vpp-lan", "lan" }' in line]
                 trusted = ', '.join(self.config['trusted_ipv4'])
                 self.assertEqual(lan[0],
-                                 f'add rule ip vrouter_host_path frontend iifname {{ "br-mgmt", "nic1", "vpp-lan", "lan" }} ip saddr {{ {trusted} }} ip daddr {gateway} meta l4proto {{ tcp, udp }} th dport 53 dnat to {address}:1053')
+                                 f'add rule ip vrouter_host_path frontend iifname {{ "br-mgmt", "nic1", "vpp-lan", "lan" }} ip saddr {{ {trusted} }} ip daddr {gateway} meta l4proto {{ tcp, udp }} th dport 53 dnat to {address}:53')
                 self.assertIn(f'dnat to {address}', lan[1])
 
     def test_nebula_listener_never_gets_a_static_mapping(self):

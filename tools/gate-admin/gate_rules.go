@@ -2732,6 +2732,12 @@ func (s *realAdminSystem) reload() (bool, error) {
 		}
 		return true, s.ready()
 	}
+	// A cached answer may have been resolved under the previous policy.
+	// SIGHUP via the service's ExecReload clears it after Gate has committed
+	// the new routes, including when this reload is restoring a rollback.
+	if err := s.run("systemctl", "reload", "vpp-router-dnsmasq.service"); err != nil {
+		return false, fmt.Errorf("clear DNS cache after Gate reload: %w", err)
+	}
 	return false, nil
 }
 

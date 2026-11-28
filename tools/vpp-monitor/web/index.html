@@ -515,7 +515,7 @@
       <section class="card route-card">
         <h2>DNS 劫持</h2>
         <label><input id="routes-dns-hijack" type="checkbox"> 启用 VPP 侧 DNS 劫持</label>
-        <p class="note section-help">将已配置接口和来源网段发往任意 DNS 服务器的 TCP/UDP 53 查询送到 Gate。关闭后客户端可使用自己设置的 DNS；DoH 和 DoT 不受此开关影响。重新开启时保留原有接口和网段配置。</p>
+        <p class="note section-help">将已配置接口和来源网段发往任意 DNS 服务器的 TCP/UDP 53 查询送到本机 dnsmasq 缓存，缓存未命中时由 Gate 分流并安装路由。关闭后停止拦截客户端指定的其他 DNS，本机 DNS 服务仍保留；DoH 和 DoT 不受此开关影响。重新开启时保留原有接口和网段配置。</p>
         <p class="note" id="routes-dns-hijack-status"></p>
       </section>
       <section class="card route-card">
@@ -782,7 +782,7 @@
     <label>源地址 <input id="vpn-source-address" required autocomplete="off" spellcheck="false"></label>
     <label><input id="vpn-source-dns-enabled" type="checkbox"> 启用接口地址的 UDP 53 DNS 转发</label>
     <p class="note" id="vpn-source-gate"></p>
-    <p class="note">源地址和 DNS 转发一起保存，保存后再启动配置。DNS 目标、Gate 入接口和 VPP 对端 TAP 由服务自动发现。</p>
+    <p class="note">源地址和 DNS 转发一起保存，保存后再启动配置。DNS 目标地址、Linux 入接口和 VPP 对端 TAP 由服务自动发现，查询先进入 dnsmasq 的 53 端口缓存，未命中时再交给 Gate。</p>
     <p class="note error" id="vpn-source-error" role="alert"></p>
     <button id="vpn-source-submit" class="close strong">保存</button>
   </form>

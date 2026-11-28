@@ -17,7 +17,7 @@ const testVPPAddrs = "loop0 (up):\r\n  L2 bridge bd-id 1 idx 1 shg 0 bvi\r\n  L3
 	"tap0 (up):\r\n  L2 bridge bd-id 1 idx 1 shg 0\r\nport0.100 (up):\r\n  L3 10.61.10.2/24\r\n"
 
 func testWGDNS() *WireGuardDNS {
-	return &WireGuardDNS{IPv4: "10.61.20.2:1053", IPv6: "[fd00::2]:1053", VPPInterface: "loop0", HostInterface: "vpp-host", VPPIPv4: "10.61.20.1", VPPIPv6: "fd00::1"}
+	return &WireGuardDNS{IPv4: "10.61.20.2:53", IPv6: "[fd00::2]:53", VPPInterface: "loop0", HostInterface: "vpp-host", VPPIPv4: "10.61.20.1", VPPIPv6: "fd00::1"}
 }
 
 func TestWGLinkAddress(t *testing.T) {
@@ -66,7 +66,7 @@ func TestWGDNSLifecycle(t *testing.T) {
 			t.Fatalf("no rule for %s: %s", own, batch)
 		}
 	}
-	for _, want := range []string{"priority -102", `iifname "vpp-host"`, "dnat ip to 10.61.20.2:1053", "dnat ip6 to [fd00::2]:1053", "udp dport 53"} {
+	for _, want := range []string{"priority -102", `iifname "vpp-host"`, "dnat ip to 10.61.20.2:53", "dnat ip6 to [fd00::2]:53", "udp dport 53"} {
 		if !strings.Contains(batch, want) {
 			t.Fatalf("missing %q: %s", want, batch)
 		}
@@ -169,6 +169,9 @@ func TestWGDNSRestoreExistingTunnelAndIsolation(t *testing.T) {
 	f := newFixture(t)
 	store := f.store(t)
 	store.Configs[0].DNS = testWGDNS()
+	// An existing persisted configuration may still name Gate's old port.
+	store.Configs[0].DNS.IPv4 = "10.61.20.2:1053"
+	store.Configs[0].DNS.IPv6 = "[fd00::2]:1053"
 	if err := f.admin.saveWGStore(store); err != nil {
 		t.Fatal(err)
 	}
@@ -181,6 +184,9 @@ func TestWGDNSRestoreExistingTunnelAndIsolation(t *testing.T) {
 		t.Fatal("existing tunnel DNS was not restored idempotently")
 	}
 	for _, batch := range f.sys.nftBatches {
+		if strings.Contains(batch, ":1053") || !strings.Contains(batch, "dnat ip to 10.61.20.2:53") || !strings.Contains(batch, "dnat ip6 to [fd00::2]:53") {
+			t.Fatalf("restored tunnel bypassed DNS cache: %s", batch)
+		}
 		if strings.Contains(batch, "flush table") || strings.Contains(batch, "wg100") {
 			t.Fatal("restoring one tunnel affected another")
 		}

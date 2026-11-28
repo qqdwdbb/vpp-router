@@ -490,7 +490,7 @@ def do_set(args):
     if conf.exists():
         text = update(conf.read_text(), managed, bool(args.script))
     else:
-        text = HEADER + '\n'.join(managed) + '\ncache-size=1000\n'
+        text = HEADER + '\n'.join(managed) + '\ncache-size=1000\ncache-rr=64,65\n'
     write_atomic(conf, text)
     hosts = Path(args.hostsfile)
     if not hosts.exists():

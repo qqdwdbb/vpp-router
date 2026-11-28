@@ -54,3 +54,24 @@ func TestLoadGateFileRejectsSplitDNSLoop(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+func TestCachingFrontendCannotBeAnUpstream(t *testing.T) {
+	for _, upstream := range []Upstream{{"127.0.0.1", 53}, {"::1", 53}, {"10.61.30.2", 53}, {"fd00::2", 53}} {
+		for _, field := range []string{"upstream", "dns", "dns_upstream", "fake_dns"} {
+			entry := map[string]any{
+				"hijack_dns": true,
+				"listen":     []any{[]any{"10.61.30.2", 1053}, []any{"fd00::2", 1053}},
+			}
+			routes := map[string]any{}
+			value := []any{upstream.Host, upstream.Port}
+			if field == "upstream" {
+				entry[field] = value
+			} else {
+				routes["routes"] = []any{map[string]any{field: value}}
+			}
+			if err := ValidateDNSConfig(entry, routes); err == nil || !strings.Contains(err.Error(), "环路") {
+				t.Fatalf("%s %v: %v", field, upstream, err)
+			}
+		}
+	}
+}
