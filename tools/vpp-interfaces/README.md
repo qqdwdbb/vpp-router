@@ -103,6 +103,8 @@ sudo systemctl enable --now vpp-interfaces
   生成的是 0600。
 - 拨号用的接口不能加入网桥，在它上面拨号时不能删除；删除 pppoeN 前要先取消出口和 IPv6，删除时插件给
   接入服务器发 PADT。
+- VPP 没有加载这个插件时（加入插件以前的安装，`show pppoe client` 是未知命令），页面里的 PPPoE 拨号
+  不可选，新建时直接报错，不发命令。用当前版本的安装器重新编译安装 VPP 后才有这个插件。
 
 ## 多个默认路由
 

@@ -58,6 +58,8 @@ type liveState struct {
 	// 0043/0044); Hairpin are the interfaces it is on for.
 	HairpinCLI bool
 	Hairpin    map[string]bool
+	// PPPoEPlugin is whether VPP has the PPPoE client plugin (plugins/pppoeclient) loaded.
+	PPPoEPlugin bool
 }
 
 func (s *liveState) find(name string) *liveInterface {
@@ -109,7 +111,12 @@ func (s *realSystem) cli(command string) (string, error) {
 	defer channel.Close()
 	reply := &vlib.CliInbandReply{}
 	if err := channel.SendRequest(&vlib.CliInband{Cmd: command}).ReceiveReply(reply); err != nil {
-		return "", fmt.Errorf("%s: %w", command, err)
+		// VPP fails a command it does not know with a bare -1; the reason is in the reply text.
+		// The command can hold a PPPoE password, so it is shown redacted.
+		if text := strings.TrimSpace(reply.Reply); text != "" {
+			return reply.Reply, fmt.Errorf("%s: %s", redact(command), redact(text))
+		}
+		return "", fmt.Errorf("%s: %w", redact(command), err)
 	}
 	if cliError.MatchString(reply.Reply) {
 		return reply.Reply, fmt.Errorf("%s: %s", redact(command), redact(strings.TrimSpace(reply.Reply)))
@@ -117,24 +124,31 @@ func (s *realSystem) cli(command string) (string, error) {
 	return reply.Reply, nil
 }
 
-// readPPPoE asks the PPPoE client plugin for its clients, by their PPPoX interfaces. VPP
-// without the plugin does not know the command, and has no PPPoX interface either.
-func readPPPoE(ch api.Channel, byIndex map[uint32]*liveInterface) {
-	ask := func(command string) string {
+// readPPPoE asks the PPPoE client plugin for its clients, by their PPPoX interfaces, and says
+// whether the plugin is loaded. VPP without the plugin does not know the command, and has no
+// PPPoX interface either.
+func readPPPoE(ch api.Channel, byIndex map[uint32]*liveInterface) bool {
+	ask := func(command string) (string, bool) {
 		reply := &vlib.CliInbandReply{}
 		if ch.SendRequest(&vlib.CliInband{Cmd: command}).ReceiveReply(reply) != nil || reply.Retval != 0 || cliError.MatchString(reply.Reply) {
-			return ""
+			return "", false
 		}
-		return reply.Reply
+		return reply.Reply, true
 	}
-	for index, client := range parsePPPoEClients(ask("show pppoe client")) {
+	clients, loaded := ask("show pppoe client")
+	if !loaded {
+		return false
+	}
+	for index, client := range parsePPPoEClients(clients) {
 		iface := byIndex[index]
 		if iface == nil {
 			continue
 		}
 		iface.PPPoE = client
-		parsePPPoEDebug(ask("show pppoe client debug "+iface.Name), client)
+		debug, _ := ask("show pppoe client debug " + iface.Name)
+		parsePPPoEDebug(debug, client)
 	}
+	return true
 }
 
 // readHairpin asks the NAT plugin which interfaces hairpin. A plugin without the patches does not
@@ -255,7 +269,7 @@ func (s *realSystem) read() (*liveState, error) {
 			}
 		}
 	}
-	readPPPoE(ch, byIndex)
+	state.PPPoEPlugin = readPPPoE(ch, byIndex)
 	// Only the loaded plugins' messages are in VPP's table.
 	switch {
 	case ch.CheckCompatiblity((*nat44_ed.Nat44ShowRunningConfig)(nil), (*nat44_ed.Nat44ShowRunningConfigReply)(nil)) == nil:

@@ -225,3 +225,18 @@ func TestParsePPPoEStatus(t *testing.T) {
 		t.Fatalf("debug %+v", c)
 	}
 }
+
+func TestCreatePPPoEWithoutThePlugin(t *testing.T) {
+	s, sys, path := setup(t, installerFile, "")
+	sys.live.PPPoEPlugin = false
+	if state := s.State(); state.PPPoEPlugin {
+		t.Fatal("the page is offered PPPoE without the plugin")
+	}
+	_, err := s.CreateDevice(DeviceRequest{Kind: "pppoe", Parent: "eth0.100", Username: "u@isp", Password: "s3cret"}, "admin")
+	if err == nil || !strings.Contains(err.Error(), "pppoeclient") || strings.Contains(err.Error(), "s3cret") {
+		t.Fatalf("error %v", err)
+	}
+	if len(sys.commands) != 0 || read(t, path) != installerFile {
+		t.Fatalf("commands %q, file\n%s", sys.commands, read(t, path))
+	}
+}

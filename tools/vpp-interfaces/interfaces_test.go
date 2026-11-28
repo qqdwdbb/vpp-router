@@ -50,7 +50,8 @@ func installerLive() *liveState {
 			{Index: 4, Name: "wg0", Hardware: true, Up: true, MTU: 1420, Addresses: []netip.Prefix{pfx("10.9.0.1/24")}},
 			{Index: 5, Name: "eth1", Hardware: true, MTU: 1500},
 		},
-		NAT: natEI,
+		NAT:         natEI,
+		PPPoEPlugin: true,
 	}
 }
 
