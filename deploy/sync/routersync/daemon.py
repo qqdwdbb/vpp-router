@@ -21,7 +21,6 @@ import time
 from . import config as configuration, migrate, snapshot as snap
 from .ipsec import IpsecEndpoint
 from .ipv6 import Prefixes
-from .natexits import NatExits
 from .snapshot import Snapshot
 from .vpnpool import VpnPool
 from .wan import Controller
@@ -53,8 +52,6 @@ class Daemon:
         enabled = bool(ipv6) and ipv6.get('enabled', True)
         self.prefixes = Prefixes(ipv6, cli, saved) if enabled else None
         self.pool = VpnPool(ipv6, cli, saved) if enabled else None
-        nat = config.get('nat_exits')
-        self.nat_exits = NatExits(nat, cli, saved.get('nat_exits')) if nat is not None and nat.get('enabled', True) else None
 
     def sync(self, now=None):
         now = time.monotonic() if now is None else now
@@ -91,10 +88,6 @@ class Daemon:
             wan['ipsec'] = attempt('IPsec', lambda: self.ipsec.sync(snapshot)) or {'status': 'retrying'}
         if wan:
             status['wan'] = wan
-        if self.nat_exits:
-            if attempt('NAT exits', lambda: self.nat_exits.sync(snapshot)) is None:
-                self.nat_exits.signature = None
-            status['nat_exits'] = dict(self.nat_exits.state, **self.nat_exits.saved())
         if self.prefixes:
             def ipv6():
                 ready, gateway = self.prefixes.sync(snapshot, now)

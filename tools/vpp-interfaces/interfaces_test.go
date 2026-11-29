@@ -733,7 +733,7 @@ func TestNATOffAndRefusals(t *testing.T) {
 	}
 }
 
-// With several NAT44-EI exits vpp-router-sync has replaced an exit's registration by a pool of
+// With several NAT44-EI exits vpp-firewall has replaced an exit's registration by a pool of
 // its own: turning the exit off deletes only the output feature, and undo registers it again.
 func TestNATOffAfterTheSyncTookTheRegistration(t *testing.T) {
 	s, sys, _ := setup(t, installerFile, "")

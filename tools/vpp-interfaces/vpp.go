@@ -61,8 +61,8 @@ type liveState struct {
 	// PPPoEPlugin is whether VPP has the PPPoE client plugin (plugins/pppoeclient) loaded.
 	PPPoEPlugin bool
 	// Registered are the interfaces whose address the NAT pool takes ("add interface address"),
-	// nil when VPP did not say. Under NAT44-EI with several exits vpp-router-sync takes the
-	// registrations over and gives each exit a pool of its own (deploy/sync, natexits.py).
+	// nil when VPP did not say. Under NAT44-EI with several exits vpp-firewall takes the
+	// registrations over and gives each exit a pool of its own (tools/vpp-firewall/exits.go).
 	Registered map[string]bool
 }
 

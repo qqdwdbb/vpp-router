@@ -73,7 +73,7 @@ sudo systemctl enable --now vpp-interfaces
 - 取消时只删这两行，插件保持启用。文件里还有引用这个接口的其他 NAT 命令（静态映射、identity mapping，比如 IPsec 的 500、4500 端口）时拒绝，要先手动删掉。
 - 是出口的接口不能加入网桥，子接口不能删除，要先取消。
 - 只管 IPv4。IPv6 的 NAT66 不在这里。
-- NAT44-EI 下有两个以上出口时，vpp-router-sync 在运行时把各出口的 `add interface address` 换成出口自己的地址池（见 `deploy/sync/README.md` 的 NAT44-EI 多出口），文件里的写法不变。这时取消出口只删 output feature 一行（登记已经被接管，读的是 `show nat44 [ei] interface address`），撤销时重新登记。
+- NAT44-EI 下有两个以上出口时，vpp-firewall 在运行时把各出口的 `add interface address` 换成出口自己的地址池（见 `tools/vpp-firewall/README.md` 的 NAT44-EI 多出口），文件里的写法不变。这时取消出口只删 output feature 一行（登记已经被接管，读的是 `show nat44 [ei] interface address`），撤销时重新登记。
 
 ## NAT 回流
 
