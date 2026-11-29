@@ -3391,13 +3391,14 @@ write_config() {
 		install -m 644 "$REPO/tools/ipsec/ipsec-prefix-sync.py" "$LIBEXEC/ipsec/ipsec-prefix-sync.py"
 		install -m 644 "$REPO/tools/vpp-egress-nat.py" "$LIBEXEC/vpp-egress-nat.py"
 		manifest_add "$LIBEXEC/ipsec/ipsec-prefix-sync.py" "$LIBEXEC/vpp-egress-nat.py"
-		python3 -I - "$CONF/router-pd-sync.json" "$(wan_l3)" "$IPSEC" "$CTL" <<'PY'
+		python3 -I - "$CONF/router-pd-sync.json" "$(wan_l3)" "$IPSEC" "$CTL" "$WAN_MODE" <<'PY'
 import json, sys
 from pathlib import Path
 path = Path(sys.argv[1])
 config = json.loads(path.read_text()) if path.exists() else {}
 config.update(vpp_socket='/run/vpp/cli.sock', lan_interface='loop0',
-              wan_interface=sys.argv[2], prefix_group='wan-pd', interval_seconds=2,
+              wan_interface=sys.argv[2], pppoe_pd=sys.argv[5] == 'pppoe',
+              prefix_group='wan-pd', interval_seconds=2,
               ra_max_interval_seconds=10, withdraw_seconds=12,
               state_file='/run/vpp-router-pd-sync/state.json',
               generated_by='vpp-router-install.sh')

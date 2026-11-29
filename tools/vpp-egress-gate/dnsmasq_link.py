@@ -37,10 +37,14 @@ def plan(document, conf=CONF, units=UNITS):
     managed = conf.with_name('dnsmasq-gate.conf')
     dropin = units / (DNS_UNIT + '.d') / '20-gate-cache.conf'
     dependency = ('[Unit]\nAfter=' + GATE_UNIT + '\nBindsTo=' + GATE_UNIT + '\nPartOf=' + GATE_UNIT + '\n')
+    recovery = units / (GATE_UNIT + '.d') / '20-dnsmasq-cache.conf'
+    recovery_text = MARKER + '[Unit]\nWants=' + DNS_UNIT + '\n'
     if managed.is_symlink() or (managed.exists() and not managed.read_text().startswith(MARKER)):
         raise ValueError(f'refusing to overwrite {managed}')
     if dropin.is_symlink() or (dropin.exists() and dropin.read_text() not in (dependency, MARKER + dependency)):
         raise ValueError(f'refusing to overwrite {dropin}')
+    if recovery.is_symlink() or (recovery.exists() and recovery.read_text() != recovery_text):
+        raise ValueError(f'refusing to overwrite {recovery}')
     listeners = document.get('listen', [['127.0.0.1', 1053]])
     endpoints = []
     addresses = []
@@ -120,6 +124,9 @@ def plan(document, conf=CONF, units=UNITS):
         contents[conf] = contents[conf].rstrip('\n') + '\n' + include + '\n'
     contents[managed] = snippet
     contents[dropin] = MARKER + dependency
+    # BindsTo stops the cache when Gate fails. Pull it back into Gate's
+    # automatic restart transaction as well, including after a boot-time bind failure.
+    contents[recovery] = recovery_text
     # Expand includes for syntax validation without editing the live files.
     validation = '\n'.join(e.text() for e in entries if (str(e.path), e.line) not in disabled) + '\n' + snippet
     return {'files': contents, 'validation': validation, 'endpoint': endpoint, 'conf': conf,
@@ -242,9 +249,10 @@ def unlink_plan(conf=CONF, units=UNITS, upstream=None):
             raise ValueError('卸载后的 DNS upstream 不能指回 Gate 或本机缓存入口')
         files[conf] = files[conf].rstrip('\n') + f'\nno-resolv\nserver={upstream[0]}#{upstream[1]}\n'
     files[managed] = None
-    dropin = units / (DNS_UNIT + '.d') / '20-gate-cache.conf'
-    if dropin.exists() and dropin.read_text().startswith(MARKER):
-        files[dropin] = None
+    for unit, name in ((DNS_UNIT, '20-gate-cache.conf'), (GATE_UNIT, '20-dnsmasq-cache.conf')):
+        dropin = units / (unit + '.d') / name
+        if dropin.exists() and dropin.read_text().startswith(MARKER):
+            files[dropin] = None
     return files
 
 

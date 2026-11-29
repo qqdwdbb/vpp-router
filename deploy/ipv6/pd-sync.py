@@ -72,6 +72,7 @@ class Publisher:
         self.host_pool_routes = saved.get('ipsec_host_routes', {})
         self.host_pool_installed = False
         self.ipsec_addresses = None
+        self.pppoe_pd_identity = None
         self.nat66 = None
         self.pools = runpy.run_path(_shared_tool('ipsec/ipsec-prefix-sync.py')) if config.get('ipsec_config') else None
         if config.get('nat66_policy_file'):
@@ -87,6 +88,36 @@ class Publisher:
 
     def command(self, prefix, value):
         self.cli(f"ip6 nd {self.config['lan_interface']} prefix {prefix} {value}")
+
+    def sync_pppoe_pd(self, prefixes):
+        if not self.config.get('pppoe_pd'):
+            return False
+        interface = self.config['wan_interface']
+        detail = self.cli('show pppoe client detail')
+        for block in re.split(r'(?m)(?=^\[\d+\] access-interface )', detail):
+            if not re.search(r'runtime pppox-interface ' + re.escape(interface) + r'\s', block):
+                continue
+            session = re.search(r'session-state PPPOE_CLIENT_SESSION session-id (\d+)', block)
+            local = re.search(r'ipv6cp-link-local local (fe80:\S+) peer (fe80:\S+)', block)
+            if session and local:
+                identity = self.generation, session[1], local[1]
+                break
+        else:
+            self.pppoe_pd_identity = None
+            return False
+        if identity == self.pppoe_pd_identity:
+            return False
+        has_lease = re.search(r'prefix group: ' + re.escape(self.config['prefix_group']) + r',', prefixes)
+        # DHCPv6 caches the source link-local address when it builds its
+        # retransmit buffer. Startup can precede IPv6CP replacing that address.
+        # Preserve a working lease on daemon restart; rebind after a new session.
+        rebind = not has_lease or self.pppoe_pd_identity is not None
+        if rebind:
+            self.cli(f'dhcp6 pd client {interface} disable')
+            self.cli(f"dhcp6 pd client {interface} prefix group {self.config['prefix_group']}")
+            LOG.info('Reinitialized DHCPv6-PD after IPv6CP on %s', interface)
+        self.pppoe_pd_identity = identity
+        return rebind
 
     def sync_host_pool_routes(self, prefixes):
         gateway = self.config.get('ipsec_host_gateway')
@@ -156,6 +187,8 @@ class Publisher:
             self.generation = generation
             self.pool_routes, self.pool_gateway, self.pool_interface = [], None, None
         prefixes = self.cli('show ip6 prefixes')
+        if self.sync_pppoe_pd(prefixes):
+            prefixes = self.cli('show ip6 prefixes')
         addresses = self.cli('show interface address')
         if self.config.get('ipsec_update_command'):
             block = re.search(r'(?ms)^' + re.escape(self.config['wan_interface']) +

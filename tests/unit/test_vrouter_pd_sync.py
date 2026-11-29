@@ -14,6 +14,58 @@ spec.loader.exec_module(m)
 
 
 class PrefixPublisherTests(unittest.TestCase):
+    def test_pppoe_pd_waits_for_ipv6cp_and_rebinds_once_per_session(self):
+        config = dict(state_file='/run/pd-test/state.json', pppoe_pd=True,
+                      wan_interface='uplink', prefix_group='wan-pd')
+        detail = ['[0] access-interface wan0\n runtime pppox-interface uplink sw-if-index 6\n']
+        commands = []
+        def cli(command):
+            if command == 'show pppoe client detail':
+                return detail[0]
+            commands.append(command)
+            return ''
+        publisher = m.Publisher(config, cli)
+        self.assertFalse(publisher.sync_pppoe_pd(''))
+        self.assertEqual(commands, [])
+        detail[0] += (' runtime session-state PPPOE_CLIENT_SESSION session-id 10\n'
+                      ' runtime ipv6cp-link-local local fe80::1 peer fe80::2\n')
+        self.assertTrue(publisher.sync_pppoe_pd(''))
+        self.assertEqual(commands, ['dhcp6 pd client uplink disable',
+                                    'dhcp6 pd client uplink prefix group wan-pd'])
+        self.assertFalse(publisher.sync_pppoe_pd(''))
+        self.assertEqual(len(commands), 2)
+        lease = 'prefix: 2001:db8::/60, prefix group: wan-pd, preferred lifetime: 120'
+        restarted = m.Publisher(config, cli)
+        self.assertFalse(restarted.sync_pppoe_pd(lease))
+        self.assertEqual(len(commands), 2)
+        detail[0] = detail[0].replace('session-id 10', 'session-id 11')
+        self.assertTrue(restarted.sync_pppoe_pd(lease))
+        self.assertEqual(len(commands), 4)
+        self.assertFalse(restarted.sync_pppoe_pd(lease))
+        restarted.generation = 123
+        self.assertTrue(restarted.sync_pppoe_pd(''))
+        self.assertEqual(len(commands), 6)
+
+    def test_pppoe_pd_failed_enable_is_retried(self):
+        config = dict(state_file='/run/pd-test/state.json', pppoe_pd=True,
+                      wan_interface='pppoe0', prefix_group='wan-pd')
+        detail = ('[0] access-interface wan0\n runtime pppox-interface pppoe0 sw-if-index 6\n'
+                  ' runtime session-state PPPOE_CLIENT_SESSION session-id 10\n'
+                  ' runtime ipv6cp-link-local local fe80::1 peer fe80::2\n')
+        failed = [True]
+        def cli(command):
+            if command == 'show pppoe client detail':
+                return detail
+            if 'prefix group' in command and failed[0]:
+                raise RuntimeError('VPP unavailable')
+            return ''
+        publisher = m.Publisher(config, cli)
+        with self.assertRaises(RuntimeError):
+            publisher.sync_pppoe_pd('')
+        self.assertIsNone(publisher.pppoe_pd_identity)
+        failed[0] = False
+        self.assertTrue(publisher.sync_pppoe_pd(''))
+
     def test_shutdown_interrupts_long_poll_interval(self):
         # Exercise real signals while main() waits between reconciliations.
         child = '''
