@@ -38,8 +38,10 @@ class VpnPool:
             if policy['interface'] != 'wg0' or not str(policy['state_file']).startswith('/run/'):
                 raise ValueError('Invalid wg0 NAT66 policy')
             policy['peers'] = [str(ip.IPv6Address(value)) for value in policy['peers']]
+            # The wg0 peers' prefix: the deployment's own, else the documented default.
+            peers = ip.ip_network(policy.get('peer_prefix', 'fd42:1111:2222:90::/64'))
             if len(policy['peers']) != len(set(policy['peers'])) or any(
-                    ip.IPv6Address(value) not in ip.ip_network('fd42:1111:2222:90::/64') for value in policy['peers']):
+                    ip.IPv6Address(value) not in peers for value in policy['peers']):
                 raise ValueError('Invalid wg0 NAT66 peer addresses')
             module = runpy.run_path(shared_tool('vpp-egress-nat.py'))
             self.nat66 = policy, module['reconcile_nat66_policy']

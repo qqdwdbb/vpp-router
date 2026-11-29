@@ -78,7 +78,7 @@ class WANSyncTests(unittest.TestCase):
         self.conf = conf = Path(directory.name)
         (conf / 'wireguard').mkdir()
         (conf / 'router.env').write_text('WAN_INTERFACE=wan0\nIPSEC=1\nIPSEC_WAN=wan0\n')
-        (conf / 'router.vpp').write_text('nat44 ei add interface address pppoe0\nnat44 ei add interface address wan0\nip punt redirect rx wan0 via 10.0.0.2 tap2082\nnat44 ei add identity mapping external wan0 udp 500\nnat44 ei add identity mapping external backup0 udp 22\n')
+        (conf / 'router.vpp').write_text('nat44 ei add interface address pppoe0\nnat44 ei add interface address wan0\nip punt redirect rx wan0 via 10.0.0.2 tap2082\nip6 punt redirect rx wan0 via fd00::2 tap2082\nnat44 ei add identity mapping external wan0 udp 500\nnat44 ei add identity mapping external backup0 udp 22\n')
         self.fw = conf / 'firewall.json'
         self.fw.write_text(json.dumps(dict(wan_interfaces=['wan0', 'backup0'])))
         self.wg = conf / 'wireguard/wireguard.json'
@@ -106,6 +106,7 @@ class WANSyncTests(unittest.TestCase):
         self.assertIn('WAN_INTERFACE=pppoe0', env)
         self.assertIn('IPSEC_WAN6=wan0', env)
         self.assertIn('ip punt redirect rx pppoe0 via 10.0.0.2 tap2082', cli)
+        self.assertIn('ip6 punt redirect rx pppoe0 via fd00::2 tap2082', cli)
         self.assertNotIn('nat44 ei add identity mapping external pppoe0 udp 22', cli)
         # Settled: unchanged input plans nothing and touches nothing.
         sync.sync(snapshot(live, route('pppoe0')), 'wan0')
@@ -128,6 +129,31 @@ class WANSyncTests(unittest.TestCase):
         sync.sync(snapshot('', route('wan0')), 'wan0')
         self.assertEqual(sync.state['status'], 'waiting-for-wan')
         self.assertEqual(sync.state['interface'], 'wan0')
+
+
+    def test_hook_on_switch_vpp_restart_and_start_retried_when_it_fails(self):
+        calls, failed = [], [True]
+        def run(command, **kwargs):
+            if command == ['site-hook']:
+                env = kwargs['env']
+                calls.append((env['WAN'], env['PREVIOUS_WAN'], env['REASON']))
+                if failed[0]:
+                    failed[0] = False
+                    raise subprocess.CalledProcessError(1, command)
+        sync = wan.Controller(dict(config_dir=str(self.conf), state_dir=str(self.conf / 'runtime'),
+                                   on_change=['site-hook']), lambda line: None, run=run)
+        live = 'wan0 (up):\n L3 192.0.2.10/24\npppoe0 (up):\n L3 198.51.100.2/32\n'
+        with self.assertRaises(subprocess.CalledProcessError):
+            sync.sync(snapshot(live, route('wan0')), 'wan0')
+        sync.sync(snapshot(live, route('wan0')), 'wan0')
+        self.assertEqual(calls, [('wan0', '', 'start')] * 2)
+        sync.sync(snapshot(live, route('wan0')), 'wan0')
+        self.assertEqual(len(calls), 2)
+        sync.sync(snapshot(live, route('pppoe0')), 'wan0')
+        self.assertEqual(calls[-1], ('pppoe0', 'wan0', 'switch'))
+        sync.sync(snapshot(live, route('pppoe0'), generation=2), 'wan0')
+        self.assertEqual(calls[-1], ('pppoe0', 'pppoe0', 'vpp-restart'))
+        self.assertEqual(len(calls), 4)
 
 
 class IpsecEndpointTests(unittest.TestCase):
