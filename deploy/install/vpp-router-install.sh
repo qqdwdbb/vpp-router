@@ -3427,7 +3427,7 @@ write_config() {
 		install -m 644 "$REPO/tools/ipsec/ipsec-prefix-sync.py" "$LIBEXEC/ipsec/ipsec-prefix-sync.py"
 		install -m 644 "$REPO/tools/vpp-egress-nat.py" "$LIBEXEC/vpp-egress-nat.py"
 		manifest_add "$LIBEXEC/ipsec/ipsec-prefix-sync.py" "$LIBEXEC/vpp-egress-nat.py"
-		python3 -I - "$REPO/deploy/sync" "$CONF" "$(wan_l3)" "$IPSEC" "$CTL" "$WAN_MODE" "${IPV6_PD:-0}" <<'PY'
+		python3 -I - "$REPO/deploy/sync" "$CONF" "$(wan_l3)" "$IPSEC" "$CTL" "$WAN_MODE" "${IPV6_PD:-0}" "$(panel_wanted && echo 1 || echo 0)" <<'PY'
 import json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
@@ -3447,6 +3447,11 @@ config['wan'] = dict(config.get('wan') or {}, config_dir=str(conf),
                      state_dir='/run/vpp-router-sync/wan',
                      wireguard_unit='vpp-wireguard.service')
 config['wan'].pop('firewall_unit', None)  # vpp-firewall follows the WAN itself
+# vpp-firewall (installed with the panel) reads the default routes from this file.
+if sys.argv[8] == '1':
+    config['routes_file'] = '/run/vpp-router-sync/routes.json'
+else:
+    config.pop('routes_file', None)
 if ipsec:
     config['ipsec'] = dict(config.get('ipsec') or {}, command=[sys.argv[5], 'ipsec'])
 else:

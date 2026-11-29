@@ -109,12 +109,15 @@ func run(args []string) error {
 	socket := fs.String("socket", "/run/vpp-firewall/firewall.sock", "socket for the management panel")
 	fs.StringVar(&opts.ConfigFile, "config", "/etc/vpp/firewall.json", "the firewall's rules")
 	fs.StringVar(&opts.APISocket, "api-socket", "/run/vpp/api.sock", "VPP API socket")
+	fs.StringVar(&opts.RoutesFile, "routes-file", "/run/vpp-router-sync/routes.json", "default-route interfaces vpp-router-sync already read; VPP is asked itself when it is missing or stale. Empty: always ask VPP")
 	fs.StringVar(&opts.VPPUnit, "vpp-unit", "", "systemd unit that configures VPP; rules are applied once it is active. Without it, 30 seconds after VPP's socket appears")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	log.SetFlags(0)
-	service, err := NewService(opts, func() (vppAPI, error) { return dialVPP(opts.APISocket) })
+	service, err := NewService(opts, func() (vppAPI, error) {
+		return dialVPP(opts.APISocket, func() ([]string, []string, bool) { return readRoutes(opts.RoutesFile) })
+	})
 	if err != nil {
 		return err
 	}

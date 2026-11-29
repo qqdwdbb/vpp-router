@@ -45,21 +45,27 @@ def usable_ipv4(addresses):
     return result
 
 
-def default4_interface(text, previous=None):
-    """Interface that table 0's IPv4 default currently forwards through.
+def default_interfaces(text, version=4):
+    """Interfaces table 0's default route forwards through, in path order.
 
     The CLI prints defaults for every table and inactive paths too; only table
-    zero's forwarding chain is authoritative. With several equal paths keep the
-    previous choice, otherwise refuse to guess.
+    zero's forwarding chain is authoritative.
     """
-    table = re.search(r'(?s)ipv4-VRF:0,.*?(?=ipv4-VRF:|\Z)', text)
+    family = 'ipv%d' % version
+    table = re.search(r'(?s)' + family + r'-VRF:0,.*?(?=' + family + r'-VRF:|\Z)', text)
     if not table or 'forwarding:' not in table[0]:
-        return None
+        return []
     active = table[0].split('forwarding:', 1)[1]
-    names = set(re.findall(r'ipv4 via \S+ (\S+?):(?:\s|$)', active))
+    return list(dict.fromkeys(re.findall(family + r' via \S+ (\S+?):(?:\s|$)', active)))
+
+
+def default4_interface(text, previous=None):
+    """The one interface the IPv4 default forwards through: with several equal
+    paths keep the previous choice, otherwise refuse to guess."""
+    names = default_interfaces(text, 4)
     if previous in names:
         return previous
-    return next(iter(names)) if len(names) == 1 else None
+    return names[0] if len(names) == 1 else None
 
 
 def default6_gateway(text, interface):

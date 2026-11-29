@@ -16,7 +16,7 @@ The old flat pd-sync format (router-pd-sync.json) is converted on load.
 import json
 import re
 
-TOP = ('vpp_socket', 'state_file', 'interval_seconds', 'generated_by')
+TOP = ('vpp_socket', 'state_file', 'interval_seconds', 'generated_by', 'routes_file')
 # Old flat keys that are not IPv6 settings.
 _NOT_IPV6 = TOP + ('wan_sync', 'ipsec_update_command', 'ipsec_wan_interface', 'ipv6_pd')
 NAME = re.compile(r'[A-Za-z0-9_.:/-]+')

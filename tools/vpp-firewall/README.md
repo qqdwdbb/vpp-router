@@ -24,6 +24,7 @@ sudo systemctl enable --now vpp-firewall
 | `--config` | `/etc/vpp/firewall.json` | 规则 |
 | `--api-socket` | `/run/vpp/api.sock` | VPP API socket |
 | `--vpp-unit` | 无 | 配置 VPP 的 systemd 单元，它变成 active 后立即装回规则。不设置时等 VPP socket 存在满 30 秒 |
+| `--routes-file` | `/run/vpp-router-sync/routes.json` | `vpp-router-sync` 写的默认路由接口；文件不在或过期时直接问 VPP。空字符串表示总是问 VPP |
 
 ## WAN 接口
 
@@ -43,7 +44,11 @@ sudo systemctl enable --now vpp-firewall
 
 ### 接口变化
 
-ACL 和 NAT 映射挂在 VPP 的接口编号上。接口删掉重建（比如删除再新建 PPPoE）后编号变了，VPP 也已经删掉了挂在旧接口上的映射。本服务每 2 秒读一次接口列表、NAT44 出口和两条默认路由（不读 NAT 映射，不会让 worker 停顿），有变化就把所有规则重新装一遍，包括端口转发的静态映射，不管有没有开过滤。
+ACL 和 NAT 映射挂在 VPP 的接口编号上。接口删掉重建（比如删除再新建 PPPoE）后编号变了，VPP 也已经删掉了挂在旧接口上的映射。本服务每 2 秒检查一次接口列表和两条默认路由，每 10 秒加上 NAT44 出口，有变化就把所有规则重新装一遍，包括端口转发的静态映射，不管有没有开过滤。检查不列 NAT 映射，尽量不让 worker 停下：
+
+- 接口列表的 API 是 mp-safe 的，不停 worker；
+- 默认路由取自 `vpp-router-sync` 写的 `/run/vpp-router-sync/routes.json`（`--routes-file`），它每轮本来就读这两条路由。文件的写入进程不在了，或者 VPP 在文件写好之后重启过（CLI socket 换了），就自己用 `ip_route_lookup` 查，这个 API 不是 mp-safe，每次让 worker 短暂停一下（barrier）；
+- NAT44 出口列表也不是 mp-safe，只在接口页“设为出口”时才变，所以每 10 秒才读一次，设出口后最多 10 秒生效。
 
 规则只挂在 WAN 接口上，局域网、隧道、TAP 不受影响，改错了也不会断开局域网上的面板，所以修改立即生效，没有 60 秒确认。
 
