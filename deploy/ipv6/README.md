@@ -35,6 +35,11 @@ dnsmasq 或 strongSwan。
   状态，不重新清除工作中的前缀。CLI socket 更换后重新建立发布状态。
 - VPP 读取失败时保留最近状态并重试，不把命令失败当成没有租约。
 
+PPPoE WAN 设置 `pppoe_pd: true`（安装器自动生成）。同步器等待 IPv6CP 的本地/对端
+链路本地地址就绪；没有租约时重新初始化 DHCPv6-PD，之后在 PPP 会话或本地地址变化时
+再次初始化。VPP 的 DHCPv6 重传缓冲区缓存源地址，若在 IPv6CP 完成前启动，可能一直
+使用协商前的地址而无法取得前缀。同步服务自身重启时保留已有租约，不重复初始化。
+
 可选 `ipsec_config` 使用现有 `tools/ipsec/ipsec-prefix-sync.py` 的池计算与
 原子写入函数，更新两个 `rightsourceip`，保留 IPv4、认证及其他配置。
 证书/`%default` 的 IPv6 范围仍是 `前缀::100–前缀::200`（包含两端），排除已有有效 DHCP 租约。

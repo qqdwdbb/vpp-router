@@ -59,6 +59,8 @@ class GateDNSLinkTests(unittest.TestCase):
         self.assertIn('enable-ra\n', included.read_text())
         self.assertIn('address=/nas.lan/192.0.2.20\n', included.read_text())
         self.assertIn('dhcp-range=192.0.2.10,192.0.2.20,12h\n', self.conf.read_text())
+        recovery = self.units / (self.link.GATE_UNIT + '.d') / '20-dnsmasq-cache.conf'
+        self.assertIn('Wants=' + self.link.DNS_UNIT + '\n', recovery.read_text())
         self.assertEqual((backup / str(included).lstrip('/')).read_text(), before)
         first = {p: p.read_text() for p in self.plan()['files']}
         self.apply()
@@ -80,6 +82,7 @@ class GateDNSLinkTests(unittest.TestCase):
                 self.assertEqual(self.conf.read_text(), original)
                 self.assertFalse(self.conf.with_name('dnsmasq-gate.conf').exists())
                 self.assertFalse((self.units / (self.link.DNS_UNIT + '.d') / '20-gate-cache.conf').exists())
+                self.assertFalse((self.units / (self.link.GATE_UNIT + '.d') / '20-dnsmasq-cache.conf').exists())
                 self.assertIn(('systemctl', 'restart', self.link.DNS_UNIT), self.calls)
 
     def test_validation_failure_changes_no_config_or_service(self):
@@ -172,6 +175,7 @@ class GateDNSLinkTests(unittest.TestCase):
         self.assertIn('192.0.2.30,24h', self.conf.read_text())
         self.assertNotIn('dnsmasq-gate.conf', self.conf.read_text())
         self.assertFalse(self.conf.with_name('dnsmasq-gate.conf').exists())
+        self.assertFalse((self.units / (self.link.GATE_UNIT + '.d') / '20-dnsmasq-cache.conf').exists())
         calls = list(self.calls)
         self.link.unlink(self.command, lambda unit: True, self.conf, self.units)
         self.assertEqual(self.calls, calls)
@@ -241,6 +245,14 @@ class GateDNSLinkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'refusing to overwrite'):
             self.plan()
         self.assertEqual(managed.read_text(), '# user config\n')
+
+    def test_foreign_recovery_dependency_is_not_overwritten(self):
+        recovery = self.units / (self.link.GATE_UNIT + '.d') / '20-dnsmasq-cache.conf'
+        recovery.parent.mkdir(parents=True)
+        recovery.write_text('[Unit]\nWants=custom.service\n')
+        with self.assertRaisesRegex(ValueError, 'refusing to overwrite'):
+            self.plan()
+        self.assertEqual(recovery.read_text(), '[Unit]\nWants=custom.service\n')
 
     def test_wildcard_gate_uses_a_reachable_loopback_endpoint(self):
         self.document['listen'] = [['::', 2053]]
