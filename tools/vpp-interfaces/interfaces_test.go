@@ -52,6 +52,7 @@ func installerLive() *liveState {
 		},
 		NAT:         natEI,
 		PPPoEPlugin: true,
+		EIContext:   true,
 	}
 }
 
@@ -663,16 +664,18 @@ func TestNATOnASecondUplink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(sys.commands, []string{"nat44 ei add interface address eth1", "set interface nat44 ei out eth1 output-feature"}) {
+	// Under EI eth1 on DHCP takes its address from the interface; eth0.100, static, moves to a
+	// pool of its own (nat_test.go).
+	if !slices.Equal(sys.commands, append(append([]string{"nat44 ei add interface address eth0.100 del"}, ownPool100...), "nat44 ei add interface address eth1", "set interface nat44 ei out eth1 output-feature")) {
 		t.Fatalf("commands %q", sys.commands)
 	}
 	got := read(t, path)
-	if !strings.HasSuffix(got, "set interface nat44 ei out eth0.100 output-feature\nset dhcp client intfc eth1\nnat44 ei add interface address eth1\nset interface nat44 ei out eth1 output-feature\n") {
+	if !strings.HasSuffix(got, "set interface nat44 ei out eth0.100 output-feature\n"+strings.Join(ownPool100, "\n")+"\nset dhcp client intfc eth1\nnat44 ei add interface address eth1\nset interface nat44 ei out eth1 output-feature\n") {
 		t.Fatalf("NAT lines go after the plugin is enabled:\n%s", got)
 	}
 	for _, v := range state.Interfaces {
-		if v.Name == "eth1" && !v.NAT {
-			t.Fatal("view does not show the exit")
+		if (v.Name == "eth1" || v.Name == "eth0.100") && !v.NAT {
+			t.Fatalf("view does not show the exit %s", v.Name)
 		}
 	}
 	if _, err := s.SetBridge("eth1", 1, false, "admin"); err == nil {
@@ -680,10 +683,14 @@ func TestNATOnASecondUplink(t *testing.T) {
 	}
 	sys.commands = nil
 	s.Rollback("admin")
-	if !slices.Equal(sys.commands, []string{"set interface nat44 ei out eth1 output-feature del", "nat44 ei add interface address eth1 del"}) {
+	want := []string{"set interface nat44 ei out eth1 output-feature del", "nat44 ei add interface address eth1 del",
+		"nat44 ei context eth0.100 loop100 del", "nat44 ei add address 10.61.10.2 tenant-vrf 100 del",
+		"ip route del 0.0.0.0/0 table 100 via ip4-lookup-in-table 0", "delete loopback interface intfc loop100", "ip table del 100",
+		"nat44 ei add interface address eth0.100"}
+	if !slices.Equal(sys.commands, want) {
 		t.Fatalf("undo %q", sys.commands)
 	}
-	if strings.Contains(read(t, path), "address eth1") {
+	if strings.Contains(read(t, path), "address eth1") || strings.Contains(read(t, path), "loop100") {
 		t.Fatal("rollback left the NAT lines")
 	}
 }

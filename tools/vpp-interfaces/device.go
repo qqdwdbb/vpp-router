@@ -230,8 +230,10 @@ func (s *Service) CreateDevice(q DeviceRequest, user string) (*State, error) {
 				if err != nil {
 					return nil, err
 				}
-				addExit(file, c, mode, name)
 				c.description += "，和 " + base + " 一样设为出口（NAT）"
+				if err := addExit(file, live, c, mode, name); err != nil {
+					return nil, err
+				}
 			}
 			return c, nil
 		}

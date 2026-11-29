@@ -64,7 +64,8 @@ func TestCreatePPPoEOnAnExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	create := "create pppoe client eth0.100 host-uniq 1 name pppoe0 username u@isp password s3cret use-peer-dns add-default-route4 add-default-route6"
-	want := []string{create, "nat44 ei add interface address pppoe0", "set interface nat44 ei out pppoe0 output-feature"}
+	// eth0.100 stays an exit for when the session is down, with a pool of its own under EI.
+	want := append(append([]string{create, "nat44 ei add interface address eth0.100 del"}, ownPool100...), "nat44 ei add interface address pppoe0", "set interface nat44 ei out pppoe0 output-feature")
 	if !slices.Equal(sys.commands, want) {
 		t.Fatalf("commands %q", sys.commands)
 	}
@@ -82,7 +83,10 @@ func TestCreatePPPoEOnAnExit(t *testing.T) {
 	}
 	sys.commands = nil
 	s.Rollback("admin")
-	if !slices.Equal(sys.commands, []string{"set interface nat44 ei out pppoe0 output-feature del", "nat44 ei add interface address pppoe0 del", "create pppoe client eth0.100 host-uniq 1 del"}) {
+	if !slices.Equal(sys.commands, []string{"set interface nat44 ei out pppoe0 output-feature del", "nat44 ei add interface address pppoe0 del",
+		"nat44 ei context eth0.100 loop100 del", "nat44 ei add address 10.61.10.2 tenant-vrf 100 del",
+		"ip route del 0.0.0.0/0 table 100 via ip4-lookup-in-table 0", "delete loopback interface intfc loop100", "ip table del 100",
+		"nat44 ei add interface address eth0.100", "create pppoe client eth0.100 host-uniq 1 del"}) {
 		t.Fatalf("undo %q", sys.commands)
 	}
 	if read(t, path) != installerFile {
@@ -301,7 +305,8 @@ func TestCreatePPPoEMovesIPv6(t *testing.T) {
 	want := []string{create,
 		"dhcp6 pd client eth0.100 disable", "dhcp6 pd client pppoe0 prefix group wan-pd",
 		"ip6 nd address autoconfig eth0.100 disable", "ip6 nd address autoconfig eth0.100",
-		"nat44 ei add interface address pppoe0", "set interface nat44 ei out pppoe0 output-feature"}
+		"nat44 ei add interface address eth0.100 del"}
+	want = append(append(want, ownPool100...), "nat44 ei add interface address pppoe0", "set interface nat44 ei out pppoe0 output-feature")
 	if !slices.Equal(sys.commands, want) {
 		t.Fatalf("commands %q", sys.commands)
 	}
@@ -320,6 +325,9 @@ func TestCreatePPPoEMovesIPv6(t *testing.T) {
 	sys.commands, *ran = nil, nil
 	s.Rollback("admin")
 	wantUndo := []string{"set interface nat44 ei out pppoe0 output-feature del", "nat44 ei add interface address pppoe0 del",
+		"nat44 ei context eth0.100 loop100 del", "nat44 ei add address 10.61.10.2 tenant-vrf 100 del",
+		"ip route del 0.0.0.0/0 table 100 via ip4-lookup-in-table 0", "delete loopback interface intfc loop100", "ip table del 100",
+		"nat44 ei add interface address eth0.100",
 		"ip6 nd address autoconfig eth0.100 disable", "ip6 nd address autoconfig eth0.100 default-route",
 		"dhcp6 pd client pppoe0 disable", "dhcp6 pd client eth0.100 prefix group wan-pd",
 		"create pppoe client eth0.100 host-uniq 1 del"}

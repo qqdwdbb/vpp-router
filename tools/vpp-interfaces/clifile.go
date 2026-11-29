@@ -32,6 +32,9 @@ const (
 	lineNATAddress          // nat44 [ei] add interface address IF
 	lineNATOutput           // set interface nat44 [ei] out IF output-feature
 	lineNATHairpin          // set interface nat44 [ei] hairpinning IF
+	lineNATPool             // nat44 [ei] add address A [tenant-vrf N]: a pool address of its own, see exitPool
+	lineNATContext          // nat44 ei context IF loopN (plugins/nat-ei-context)
+	lineNATReceive          // nat44 ei pool receive A IF (VPP patch 0008)
 	lineCreate              // create tap|vxlan tunnel|gre tunnel|ipip tunnel|host-interface, see device
 	linePPPoE               // create pppoe client BASE host-uniq N name IF ..., see pppoe.go
 )
@@ -53,7 +56,10 @@ type cliLine struct {
 	host   string       // lineDHCP4
 	via    netip.Addr   // lineGateway
 	device string       // lineCreate: tap, vxlan, gre, ipip or af_packet
-	nat    natMode      // lineNATEnable, lineNATAddress, lineNATOutput, lineNATHairpin: which NAT44 plugin's command
+	nat    natMode      // lineNATEnable, lineNATAddress, lineNATOutput, lineNATHairpin, lineNATPool: which NAT44 plugin's command
+	pool   netip.Addr   // lineNATPool, lineNATReceive
+	vrf    uint32       // lineNATPool: its tenant-vrf, 0 for none
+	ctx    string       // lineNATContext: the loopback whose table the exit's traffic counts as
 	pppoe  *pppoeConfig // linePPPoE; base is the interface it dials on
 	words  []string     // lineOther, to find the interfaces it refers to
 }
@@ -197,6 +203,34 @@ func parseLine(text string) *cliLine {
 		line.kind, line.iface, line.nat = lineNATHairpin, f[5], natEI
 	case len(f) == 5 && words(f, "set", "interface", "nat44", "hairpinning"):
 		line.kind, line.iface, line.nat = lineNATHairpin, f[4], natED
+	case f[0] == "nat44" && (len(f) == 5 || len(f) == 7) && f[1] == "ei" && f[2] == "add" && keyword(f[3], "address"),
+		f[0] == "nat44" && (len(f) == 4 || len(f) == 6) && f[1] == "add" && keyword(f[2], "address"):
+		mode, rest := natED, f[3:]
+		if f[1] == "ei" {
+			mode, rest = natEI, f[4:]
+		}
+		addr, err := netip.ParseAddr(rest[0])
+		if err != nil || !addr.Is4() {
+			return line
+		}
+		var vrf uint64
+		if len(rest) == 3 {
+			if rest[1] != "tenant-vrf" {
+				return line
+			}
+			if vrf, err = strconv.ParseUint(rest[2], 10, 32); err != nil || vrf == 0 {
+				return line
+			}
+		}
+		line.kind, line.nat, line.pool, line.vrf = lineNATPool, mode, addr, uint32(vrf)
+	case len(f) == 5 && f[0] == "nat44" && f[1] == "ei" && f[2] == "context":
+		line.kind, line.iface, line.ctx, line.nat = lineNATContext, f[3], f[4], natEI
+	case len(f) == 6 && f[0] == "nat44" && f[1] == "ei" && f[2] == "pool" && f[3] == "receive":
+		addr, err := netip.ParseAddr(f[4])
+		if err != nil || !addr.Is4() {
+			return line
+		}
+		line.kind, line.iface, line.pool, line.nat = lineNATReceive, f[5], addr, natEI
 	}
 	return line
 }
@@ -214,7 +248,7 @@ func option(f []string, key string) (string, bool) {
 // refersTo tells whether a line names an interface without being one of the lines that
 // configure it, such as a NAT, route or DHCP command.
 func (l *cliLine) refersTo(iface string) bool {
-	if (l.kind == lineSubif || l.kind == linePPPoE) && l.base == iface {
+	if (l.kind == lineSubif || l.kind == linePPPoE) && l.base == iface || l.kind == lineNATContext && l.ctx == iface {
 		return true
 	}
 	if l.kind != lineOther {
@@ -335,7 +369,7 @@ func (f *cliFile) insertionPoint(iface string, after ...int) int {
 	at := -1
 	for _, i := range f.own(iface) {
 		// NAT lines go after the plugin is enabled, often at the end; others keep their place.
-		if kind := f.lines[i].kind; kind != lineNATAddress && kind != lineNATOutput && kind != lineNATHairpin {
+		if kind := f.lines[i].kind; !slices.Contains([]lineKind{lineNATAddress, lineNATOutput, lineNATHairpin, lineNATContext, lineNATReceive}, kind) {
 			at = max(at, i)
 		}
 	}
