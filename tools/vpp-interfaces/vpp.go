@@ -60,10 +60,10 @@ type liveState struct {
 	Hairpin    map[string]bool
 	// PPPoEPlugin is whether VPP has the PPPoE client plugin (plugins/pppoeclient) loaded.
 	PPPoEPlugin bool
-	// EIContext is whether VPP has plugins/nat-ei-context loaded, which gives NAT44-EI exits
-	// pools of their own; Tables are the IPv4 table IDs VPP has.
-	EIContext bool
-	Tables    map[uint32]bool
+	// Registered are the interfaces whose address the NAT pool takes ("add interface address"),
+	// nil when VPP did not say. Under NAT44-EI with several exits vpp-router-sync takes the
+	// registrations over and gives each exit a pool of its own (deploy/sync, natexits.py).
+	Registered map[string]bool
 }
 
 func (s *liveState) find(name string) *liveInterface {
@@ -167,6 +167,21 @@ func readHairpin(ch api.Channel, mode natMode) (bool, map[string]bool) {
 		on[name] = true
 	}
 	return true, on
+}
+
+// readRegistered lists "show nat44 [ei] interface address", or nil when it fails.
+func readRegistered(ch api.Channel, mode natMode) map[string]bool {
+	reply := &vlib.CliInbandReply{}
+	if ch.SendRequest(&vlib.CliInband{Cmd: "show nat44 " + mode.word() + "interface address"}).ReceiveReply(reply) != nil || reply.Retval != 0 || cliError.MatchString(reply.Reply) {
+		return nil
+	}
+	found := map[string]bool{}
+	for _, line := range strings.Split(reply.Reply, "\n") {
+		if strings.HasPrefix(line, " ") && len(strings.Fields(line)) == 1 {
+			found[strings.TrimSpace(line)] = true
+		}
+	}
+	return found
 }
 
 func (s *realSystem) read() (*liveState, error) {
@@ -283,24 +298,7 @@ func (s *realSystem) read() (*liveState, error) {
 	}
 	if state.NAT != "" {
 		state.HairpinCLI, state.Hairpin = readHairpin(ch, state.NAT)
-	}
-	if state.NAT == natEI {
-		reply := &vlib.CliInbandReply{}
-		if ch.SendRequest(&vlib.CliInband{Cmd: "show plugins"}).ReceiveReply(reply) == nil && reply.Retval == 0 {
-			state.EIContext = strings.Contains(reply.Reply, "nat_ei_context_plugin.so")
-		}
-		state.Tables = map[uint32]bool{}
-		tables := ch.SendMultiRequest(&ip.IPTableDump{})
-		for {
-			var reply ip.IPTableDetails
-			stop, err := tables.ReceiveReply(&reply)
-			if err != nil || stop {
-				break
-			}
-			if !reply.Table.IsIP6 {
-				state.Tables[reply.Table.TableID] = true
-			}
-		}
+		state.Registered = readRegistered(ch, state.NAT)
 	}
 	// Leases only add a detail, so VPP without the DHCP plugin is no error.
 	if ch.CheckCompatiblity((*dhcp.DHCPClientDump)(nil), (*dhcp.DHCPClientDetails)(nil)) == nil {

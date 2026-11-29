@@ -3464,6 +3464,9 @@ config['wan'] = dict(config.get('wan') or {}, config_dir=str(conf),
                      state_dir='/run/vpp-router-sync/wan',
                      wireguard_unit='vpp-wireguard.service')
 config['wan'].pop('firewall_unit', None)  # vpp-firewall follows the WAN itself
+# Under NAT44-EI each of several exits gets a pool of its own at run time (natexits.py);
+# with one exit, or under ED, it does nothing. Kept as the user set it (exclude, table_base).
+config['nat_exits'] = dict(config.get('nat_exits') or {}, config_dir=str(conf))
 # vpp-firewall (installed with the panel) reads the default routes from this file.
 if sys.argv[8] == '1':
     config['routes_file'] = '/run/vpp-router-sync/routes.json'

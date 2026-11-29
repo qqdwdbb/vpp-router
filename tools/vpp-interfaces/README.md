@@ -73,30 +73,7 @@ sudo systemctl enable --now vpp-interfaces
 - 取消时只删这两行，插件保持启用。文件里还有引用这个接口的其他 NAT 命令（静态映射、identity mapping，比如 IPsec 的 500、4500 端口）时拒绝，要先手动删掉。
 - 是出口的接口不能加入网桥，子接口不能删除，要先取消。
 - 只管 IPv4。IPv6 的 NAT66 不在这里。
-
-### NAT44-EI 下的多个出口
-
-NAT44-EI 不按出口选外部地址：池里不绑路由表的地址有几个，它就从（内网地址 mod 池大小）开始找，用经过的最后一个。两个出口都把自己的地址加进池时，一部分内网地址（比如 10.x 的 VPN 客户端）会带着另一个出口的地址从这个口出去，上游不会把回包送回来。所以 EI 下只有一个出口从接口取地址，其他出口用自己的地址池（`plugins/nat-ei-context`，安装器总是加载）：
-
-```
-ip table add N
-create loopback interface instance N
-set interface ip table loopN N
-set interface state loopN up
-ip route add 0.0.0.0/0 table N via ip4-lookup-in-table 0
-nat44 ei add address A tenant-vrf N
-set interface nat44 ei out 接口 output-feature
-nat44 ei context 接口 loopN
-nat44 ei pool receive A 接口
-```
-
-从这个口出去的流量算作 loopN 所在的表 N 的，表 N 的池只有 A，就是接口自己的静态地址；反向转换后的回包回到表 0 路由。N 取 100 起文件和 VPP 里都没用过的最小值。
-
-- 设第二个出口时（包括在出口上新建 PPPoE 拨号，新接口跟着做出口）：新出口有静态地址，就用自己的池；新出口是 DHCP 或 PPPoE，已有的、从接口取地址的出口改用自己的池（它上面的 NAT 会话重建）。要转的出口没有静态地址（两个都是动态地址）时拒绝：EI 里没有从接口取地址又绑定路由表的写法，改用 NAT44-ED（它按出口选地址，补丁 0034）。VPP 没有加载 `nat_ei_context` 插件时也拒绝。
-- 只有一个出口时照旧从接口取地址；取消别的出口后，用自己池的出口保持原样（单独也能用）。
-- 用自己池的出口，池里写的是它的地址：改掉这个地址（或改成 DHCP）要先取消出口。
-- 取消时删掉上面这些行，loopN 和表 N 只被这个出口用时一起删。
-- 系统页切换到 NAT44-ED 时，`context`、`pool receive` 和带 `tenant-vrf` 的池地址行改成 `#ei-only:` 注释，池地址另起一行 `nat44 add address A`；ED 下这个口照样显示为出口，取消时那些注释一起删。
+- NAT44-EI 下有两个以上出口时，vpp-router-sync 在运行时把各出口的 `add interface address` 换成出口自己的地址池（见 `deploy/sync/README.md` 的 NAT44-EI 多出口），文件里的写法不变。这时取消出口只删 output feature 一行（登记已经被接管，读的是 `show nat44 [ei] interface address`），撤销时重新登记。
 
 ## NAT 回流
 
