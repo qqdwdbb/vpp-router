@@ -5,12 +5,16 @@ state from VPP's live routes/addresses plus the configuration files and only
 acts when that input changed (a signature of the observed values and the files'
 identities). A failed pass keeps the old signature and is retried.
 """
+import logging
+import os
 from pathlib import Path
 import re
 import subprocess
 import time
 
 from . import migrate, snapshot as snap
+
+LOG = logging.getLogger('vpp-router-sync')
 
 
 def file_identity(path):
@@ -78,8 +82,12 @@ class Controller:
             finally:
                 if units:
                     self.command('systemctl', 'restart', *units)
-        if self.generation != snapshot.generation or self.state.get('interface') != current:
+        before = self.state.get('interface')
+        if self.generation != snapshot.generation or before != current:
             self.ensure_listeners(current)
+            reason = ('switch' if before and before != current else
+                      'start' if self.generation is None else 'vpp-restart')
+            self.on_change(current, before or '', reason)
             self.generation = snapshot.generation
         self.state = dict(interface=current, addresses=usable, status='ready')
         # Our own writes changed the watched files; the next pass plans once
@@ -87,8 +95,24 @@ class Controller:
         self.applied = None if files else signature
         return self.state
 
+    def on_change(self, current, previous, reason):
+        """Run the site's hook (wan.on_change) after a switch, a VPP restart or our start.
+
+        Like VyOS's PPP ip-up.d and dhclient exit hooks: what only one deployment needs
+        stays in its own script. It gets WAN, PREVIOUS_WAN and REASON (switch,
+        vpp-restart, start) in its environment, runs again on the next pass when it
+        fails, and must be idempotent.
+        """
+        command = self.config.get('on_change')
+        if not command:
+            return
+        environment = dict(os.environ, WAN=current, PREVIOUS_WAN=previous, REASON=reason)
+        self.run(list(command), check=True, capture_output=True, timeout=120, env=environment)
+        LOG.info('WAN hook ran: %s (%s, before %s)', current, reason, previous or '-')
+
     def ensure_listeners(self, current):
-        """Re-point the primary WAN's IKE punt and NAT identities at `current` (live only)."""
+        """Re-point the primary WAN's IKE punts (IPv4 and IPv6) and NAT identities at
+        `current` (live only, as VPP's startup CLI must not name an interface that may go)."""
         root = self.conf / 'router.vpp'
         if not root.exists():
             return
@@ -96,11 +120,12 @@ class Controller:
         primary = re.search(r'^ip punt redirect rx (\S+) via \S+ tap\d+\s*$', text, re.M)
         primary = primary[1] if primary else None
         commands = []
-        for line in text.splitlines():
-            match = re.fullmatch(r'ip punt redirect rx (\S+) via (\S+) (tap\d+)', line.strip())
-            if match and match[1] == primary:
-                commands.append(f'ip punt redirect rx {current} via {match[2]} {match[3]}')
-                break
+        for family in ('ip', 'ip6'):
+            for line in text.splitlines():
+                match = re.fullmatch(family + r' punt redirect rx (\S+) via (\S+) (tap\d+)', line.strip())
+                if match and match[1] == primary:
+                    commands.append(f'{family} punt redirect rx {current} via {match[2]} {match[3]}')
+                    break
         for line in text.splitlines():
             match = re.fullmatch(r'(nat44 (?:ei )?add identity mapping external) (\S+) (.+)', line.strip())
             if match and match[2] == primary:

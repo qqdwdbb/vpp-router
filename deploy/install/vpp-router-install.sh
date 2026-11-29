@@ -3358,14 +3358,21 @@ rewrite_nat_mode_files() {
 # 撤销中的 IPv6 前缀记录在 /run 里，搬到新目录，切换后继续废弃旧前缀。
 retire_pd_sync_unit() {
 	[ -f "$UNIT_DIR/$OLD_PD_SERVICE.service" ] && [ ! -L "$UNIT_DIR/$OLD_PD_SERVICE.service" ] || return 0
+	# Older units had RuntimeDirectoryPreserve=restart, which deletes the state on stop.
+	local keep=$UNIT_DIR/$OLD_PD_SERVICE.service.d/99-keep-state.conf
+	mkdir -p "${keep%/*}"
+	printf '[Service]\nRuntimeDirectoryPreserve=yes\n' >"$keep"
+	systemctl daemon-reload 2>/dev/null || true
 	systemctl disable --now "$OLD_PD_SERVICE.service" 2>/dev/null || true
-	rm -f "$UNIT_DIR/$OLD_PD_SERVICE.service"
+	rm -f "$keep" "$UNIT_DIR/$OLD_PD_SERVICE.service"
+	rmdir "${keep%/*}" 2>/dev/null || true
 	local run=${RUN_DIR:-/run}
 	if [ -f "$run/vpp-router-pd-sync/state.json" ] && [ ! -e "$run/vpp-router-sync/state.json" ]; then
 		install -d -m 700 "$run/vpp-router-sync"
 		mv "$run/vpp-router-pd-sync/state.json" "$run/vpp-router-sync/state.json"
 	fi
-	rm -rf "$run/vpp-router-pd-sync"
+	# Other state may live there (a NAT66 policy's state_file): remove it only when empty.
+	rmdir "$run/vpp-router-pd-sync" 2>/dev/null || true
 }
 
 write_config() {

@@ -56,7 +56,7 @@ WireGuard 场景应移除该接口 `after_up` 中带固定 `external` 的 NAPT66
 策略放在 `/opt/vpp-vrouter-migration/private-wireguard/wg0-nat66.json`，权限 0600。
 已有私有 VPP WireGuard 配置没有覆盖；本次用临时预览文件提取策略后删除预览。
 
-`ipv6/pd-sync.json` 通过 `nat66_policy_file` 引用该文件。PD 同步程序启动时
+`ipv6/pd-sync.json` 通过 `nat66_policy_file` 引用该文件。PD 同步程序启动时策略文件可写 `"peer_prefix": "<前缀>/64"`，指定 wg0 对端所在的网段，不写时为 `fd42:1111:2222:90::/64`；对端地址必须都在这个网段里。
 读取一次静态 peer 列表，复用 `tools/vpp-egress-nat.py` 的映射核对实现：
 
 - 使用已消费且完成 RA 发布的 PD /64，与 IPsec 地址池选择相同前缀。

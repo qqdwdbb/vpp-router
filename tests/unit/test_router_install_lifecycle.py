@@ -42,6 +42,11 @@ retire_pd_sync_unit
 test ! -e "$UNIT_DIR/$OLD_PD_SERVICE.service"
 grep -q managed "$RUN_DIR/vpp-router-sync/state.json"
 test ! -e "$RUN_DIR/vpp-router-pd-sync"
+# Another file there keeps the directory.
+echo old >"$UNIT_DIR/$OLD_PD_SERVICE.service"; mkdir -p "$RUN_DIR/vpp-router-pd-sync"
+echo '{}' >"$RUN_DIR/vpp-router-pd-sync/wg0-nat66.json"
+retire_pd_sync_unit
+test -e "$RUN_DIR/vpp-router-pd-sync/wg0-nat66.json"
 grep -qx 'disable --now vpp-router-pd-sync.service' "$T/systemctl.log"
 # An alias symlink of the new unit is left alone.
 ln -s vpp-router-sync.service "$UNIT_DIR/$OLD_PD_SERVICE.service"

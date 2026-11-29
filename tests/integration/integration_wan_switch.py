@@ -241,7 +241,9 @@ plugins {{ path {plugins} plugin default {{ disable }}
         self.write_json(pd, dict(vpp_socket=str(self.root / 'cli.sock'),
             state_file=f'/run/wan-switch-pd-{os.getpid()}/state.json', interval_seconds=1,
             routes_file=str(self.root / 'routes.json'),
-            wan=dict(config_dir=str(self.conf), state_dir=f'/run/wan-switch-pd-{os.getpid()}/wan', **units),
+            wan=dict(config_dir=str(self.conf), state_dir=f'/run/wan-switch-pd-{os.getpid()}/wan',
+                     on_change=['sh', '-c', 'echo "$REASON $PREVIOUS_WAN $WAN" >>' + shlex.quote(str(self.root / 'hook.log'))],
+                     **units),
             ipsec=dict(command=['bash', str(self.alias_script)]),
             ipv6=dict(enabled=False, wan_interface=self.wan, lan_interface='loop0', prefix_group='wan-pd',
                       withdraw_seconds=12, ra_max_interval_seconds=10)))
@@ -312,6 +314,10 @@ plugins {{ path {plugins} plugin default {{ disable }}
             self.stop(ike)
         rules = json.loads((self.conf / 'firewall.json').read_text())
         assert rules['forwards'][0]['interface'] == '@wan', 'firewall.json was rewritten'
+        # The site hook saw this WAN, and both IKE punts point at it.
+        wait(lambda: (self.root / 'hook.log').read_text().split()[-1] == self.wan, 'WAN hook ' + label)
+        for family in ('ip', 'ip6'):
+            assert re.search(r'rx ' + re.escape(self.wan) + r' via', self.cli(f'show {family} punt redirect')), family
         assert self.firewall()['primary'] == self.wan
         routes = json.loads((self.root / 'routes.json').read_text())
         assert routes['default4'] == [self.wan], routes
