@@ -1030,3 +1030,34 @@ func TestNATModeCommand(t *testing.T) {
 		t.Fatal("mode x accepted")
 	}
 }
+
+// The panel's form of two exits under EI (vpp-interfaces nat.go): pppoe0 takes its address from
+// the interface, eth0.100 has a pool of its own in table 100.
+const panelExitsEI = `set interface ip address eth0.100 10.61.10.2/24
+nat44 ei plugin enable sessions 65536 users 4096 user-sessions 16384
+nat44 ei add interface address pppoe0
+set interface nat44 ei out pppoe0 output-feature
+set interface nat44 ei out eth0.100 output-feature
+ip table add 100
+create loopback interface instance 100
+set interface ip table loop100 100
+set interface state loop100 up
+ip route add 0.0.0.0/0 table 100 via ip4-lookup-in-table 0
+nat44 ei add address 10.61.10.2 tenant-vrf 100
+nat44 ei context eth0.100 loop100
+nat44 ei pool receive 10.61.10.2 eth0.100
+`
+
+func TestPanelExitsNATMode(t *testing.T) {
+	file := parseCLI(panelExitsEI)
+	m := newMultiExit()
+	m.scan(file.lines)
+	ed, problems := file.withNATMode(natED, m)
+	if len(problems) != 0 || !strings.Contains(ed.String(), "#ei-only: nat44 ei add address 10.61.10.2 tenant-vrf 100\nnat44 add address 10.61.10.2\n") {
+		t.Fatalf("%q\n%s", problems, ed.String())
+	}
+	ei, problems := ed.withNATMode(natEI, newMultiExit())
+	if len(problems) != 0 || ei.String() != panelExitsEI {
+		t.Fatalf("%q\n%s", problems, ei.String())
+	}
+}

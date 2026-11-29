@@ -250,7 +250,7 @@ sudo deploy/install/vpp-router-install.sh --uninstall    # 还原网卡，删除
 - 多网卡：选一个 WAN，其余 LAN 桥接到桥域 1，网关为 BVI `loop0`。
 - 多网卡也可显式选择 WAN trunk：WAN VLAN 与该口上的 LAN VLAN 分离，其他 LAN 口加入同一 LAN 桥。物理口仍按 `wan0`、`lan0` 等命名，子接口为 `wan0.<VLAN>`；默认仍是独立 WAN。
 - 自定义业务配置独立保存：`router.vpp` 中追加的 `exec` 行在重配时保留；`dnsmasq.conf` 里自己加的行也保留。安装器不默认安装任何站点的 VLAN、分流名单或 Linux 服务策略。
-- 可用 `VPP_EXTRA_PLUGINS=dslite,nat66,nat_ei_context,wg_nat_order,dns_intercept` 显式追加插件。项目插件从对应连字符目录复制并一起编译，附加插件同时写入启动配置；默认安装集合不变。VPP 26.06 的 NAT CMake 会在首个未选组件处返回，因此选择 nat66 时也须包含其前面的 dslite。
+- 可用 `VPP_EXTRA_PLUGINS=dslite,nat66,wg_nat_order,dns_intercept` 显式追加插件（`nat_ei_context` 现在总是安装，写在这里也只装一次）。项目插件从对应连字符目录复制并一起编译，附加插件同时写入启动配置；默认安装集合不变。VPP 26.06 的 NAT CMake 会在首个未选组件处返回，因此选择 nat66 时也须包含其前面的 dslite。
 - 单网卡：WAN 和 LAN 用 VLAN 区分，WAN 默认 100，LAN 默认 1（不打标签）。
 - WAN 用 DHCP、静态地址或 PPPoE 拨号，出口做 NAT44（output-feature），安装时选 EI（默认，全锥形）或 ED（端口复用、端口受限锥形，运营商限制可用端口数时用），重新运行时默认沿用启动文件加载的插件，以后可以在面板系统页切换。重新运行时换了模式，`router.vpp` 按新模式重新生成，它保留的 `exec` 行所执行的文件（比如多出口用的 `router-local.vpp`）由 `vpp-system nat-mode` 按系统页切换的同一套规则改写，改写前的文件存在 `/var/lib/vpp-router/nat-mode/`；改不了（规则见 `tools/vpp-system` 的 README），或者没有带这个子命令的 vpp-system（没装面板）而这些文件里有 NAT44 命令时，保持原来的模式并说明原因。TCP 会话空闲回收时间和 RK3588 开发板一样：已建立 1800 秒、握手和关闭中 120 秒（VPP 默认是 7440 秒和 240 秒），UDP 300 秒、ICMP 60 秒保持默认。可选 `vpp-host` TAP 给 Linux 管理用，并可在其上运行 dnsmasq 提供 LAN DHCP/DNS。
 - NAT 回流（hairpinning）可选，默认关：开启时 `router.vpp` 加 `set interface nat44 [ei] hairpinning loop0`，局域网里的设备用 WAN 地址访问本网的端口转发时转回局域网（服务端看到的来源是 WAN 地址）。只有能被 NAT 映射回内网的 TCP/UDP 包才进 NAT（补丁 0043/0044），但 loop0 收到的每个 IPv4 包都多一次重组查表和目的地址检查（约 75 时钟周期），满负荷时 NAT 吞吐约降低 8%，测量见 `docs/nat44-offload-hairpin.md`。重新运行时默认沿用 `router.vpp` 里的设置；`--config-only` 而已装的 NAT 插件没有这条命令时不提供。以后可以在面板接口页的网桥表开关。
@@ -304,7 +304,7 @@ LAN 默认还有一个固定的 IPv6 ULA 网段（安装时问，默认启用）
 `lan_interfaces`（Gate 跟随其上的委派前缀），已有的 Gate 配置会补上这两项并重启 Gate；
 sing-box 的 Fake-IP 同时分配 IPv6 地址池 `2001:2::/48`。
 
-除默认的 `ipsec-ike-punt`、`pppoeclient` 外，`plugins/` 下的插件须用 `VPP_EXTRA_PLUGINS` 显式选择；插件目录必须提供 `CMakeLists.txt`。
+除默认的 `ipsec-ike-punt`、`pppoeclient`、`nat-ei-context` 外，`plugins/` 下的插件须用 `VPP_EXTRA_PLUGINS` 显式选择；插件目录必须提供 `CMakeLists.txt`。
 
 PPPoE 拨号：WAN 方式选 3，输入账号和密码（不能含空格；重新运行时默认沿用 `router.vpp` 里的，密码直接回车表示不改）。
 WAN 口（单臂时是 `port0.100` 这样的子接口）只承载 PPPoE，`create pppoe client ... name pppoe0` 建的 `pppoe0`
@@ -316,6 +316,14 @@ LAN 前缀照样由 `dhcp6 pd client pppoe0` 取，`pppoe0` 自己没有全局 I
 光猫要改成桥接，由路由器拨号。账号密码写在 `router.vpp` 里，所以这个文件（和 `/var/lib/vpp-router/router.vpp.bak`）只给 root 读。
 `pppoeclient_plugin.so` 总是编译和加载，面板也能在别的接口上新建拨号；插件的来源、本仓库的修改和实测见
 [plugins/pppoeclient](../../plugins/pppoeclient/README.md)。
+
+`nat_ei_context_plugin.so` 也总是编译和加载。NAT44-EI 不按出口选外部地址：池里有几个不绑路由表的地址时，它按内网地址
+取模挑一个，多个出口各自把地址加进池（`add interface address`）后，一部分内网地址（比如 10.x 的 VPN 客户端）会带着
+另一个出口的地址从这个出口出去，回包回不来。所以 EI 下面板把第二个出口设为出口时（包括在出口上新建 PPPoE 拨号），
+用静态地址的出口改用自己的地址池：`loopN` 和路由表 N、`nat44 ei add address A tenant-vrf N`、`nat44 ei context`
+和 `nat44 ei pool receive`，见 [tools/vpp-interfaces](../../tools/vpp-interfaces/README.md)。两个出口都是 DHCP 或 PPPoE
+时 EI 分不开，面板拒绝，改用 NAT44-ED（它按出口选地址）。插件只在这些命令用到时才挂进接口的功能链，ED 下也加载，
+在系统页切换 NAT 模式不用改插件。
 
 源码按 `patches/README.md` 中的地址下载并校验 SHA-256，从源码包重新解开再打补丁。编译完成后在 `/usr/local/src/vpp-router/build.key` 记下编译指纹（源码版本和校验和、补丁和平台文件、所选 PMD、编译器版本、编译步骤本身）；再次运行安装时指纹不变且构建目录完整，就复用上次的编译结果，例如编译后安装或配置失败时，重跑约 1 分钟。`--rebuild` 强制重新编译。
 

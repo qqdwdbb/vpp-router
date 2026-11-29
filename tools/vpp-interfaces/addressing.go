@@ -221,6 +221,9 @@ func (s *Service) SetFamily(name string, v6 bool, request Family, user string) (
 				}
 			}
 		}
+		if pool := exitPool(file, name); !v6 && pool != nil && !slices.ContainsFunc(wanted.addresses, func(p netip.Prefix) bool { return p.Addr() == pool.addr }) {
+			return nil, ownPoolAddressError(name, pool)
+		}
 		old := fileFamily(file, name, v6)
 		// A PPPoX interface takes no RAs, so neither SLAAC nor DHCPv6 (which needs one for its
 		// route) works there; lines an older panel wrote can still be taken out.

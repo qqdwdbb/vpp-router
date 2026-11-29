@@ -60,6 +60,10 @@ type liveState struct {
 	Hairpin    map[string]bool
 	// PPPoEPlugin is whether VPP has the PPPoE client plugin (plugins/pppoeclient) loaded.
 	PPPoEPlugin bool
+	// EIContext is whether VPP has plugins/nat-ei-context loaded, which gives NAT44-EI exits
+	// pools of their own; Tables are the IPv4 table IDs VPP has.
+	EIContext bool
+	Tables    map[uint32]bool
 }
 
 func (s *liveState) find(name string) *liveInterface {
@@ -279,6 +283,24 @@ func (s *realSystem) read() (*liveState, error) {
 	}
 	if state.NAT != "" {
 		state.HairpinCLI, state.Hairpin = readHairpin(ch, state.NAT)
+	}
+	if state.NAT == natEI {
+		reply := &vlib.CliInbandReply{}
+		if ch.SendRequest(&vlib.CliInband{Cmd: "show plugins"}).ReceiveReply(reply) == nil && reply.Retval == 0 {
+			state.EIContext = strings.Contains(reply.Reply, "nat_ei_context_plugin.so")
+		}
+		state.Tables = map[uint32]bool{}
+		tables := ch.SendMultiRequest(&ip.IPTableDump{})
+		for {
+			var reply ip.IPTableDetails
+			stop, err := tables.ReceiveReply(&reply)
+			if err != nil || stop {
+				break
+			}
+			if !reply.Table.IsIP6 {
+				state.Tables[reply.Table.TableID] = true
+			}
+		}
 	}
 	// Leases only add a detail, so VPP without the DHCP plugin is no error.
 	if ch.CheckCompatiblity((*dhcp.DHCPClientDump)(nil), (*dhcp.DHCPClientDetails)(nil)) == nil {

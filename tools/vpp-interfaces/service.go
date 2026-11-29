@@ -339,7 +339,9 @@ func (s *Service) apply(user string, build func(*cliFile, *liveState) (*change, 
 	var undo []string
 	if !c.restart {
 		for _, step := range c.steps {
-			if _, err := s.sys.cli(step.do); err != nil {
+			// A step may only undo, as for a line that goes with another's removal.
+			if step.do == "" {
+			} else if _, err := s.sys.cli(step.do); err != nil {
 				s.undo(undo)
 				os.Remove(s.backupPath())
 				return nil, err
@@ -743,6 +745,9 @@ func (s *Service) SetAddresses(name string, texts []string, user string) (*State
 		wanted, err := parsePrefixes(texts)
 		if err != nil {
 			return nil, err
+		}
+		if pool := exitPool(file, name); pool != nil && !slices.ContainsFunc(wanted, func(p netip.Prefix) bool { return p.Addr() == pool.addr }) {
+			return nil, ownPoolAddressError(name, pool)
 		}
 		bd, bvi := fileBridge(file, name)
 		if len(wanted) > 0 && ((iface.Bridge != 0 && !iface.BVI) || (bd != 0 && !bvi)) {

@@ -163,7 +163,7 @@ gen_startup
 ''')
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn('plugin default { disable }', result.stdout)
-                    for plugin in ('acl', 'abf'):
+                    for plugin in ('acl', 'abf', 'nat_ei_context'):
                         self.assertIn(f'plugin {plugin}_plugin.so {{ enable }}', result.stdout)
 
     def test_optional_plugins_are_built_and_enabled(self):
