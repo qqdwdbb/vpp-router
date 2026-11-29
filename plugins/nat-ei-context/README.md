@@ -53,7 +53,7 @@ code assumes EI jumps here without advancing the feature cursor; its fast path d
 advance it and its slow path advances it again, so the skip lands past this node's
 entry. Setting the cursor to the computed position instead loops the packet (VPP ran
 out of memory). Until that is fixed, use contexts only with workers;
-vpp-router-sync's `nat_exits` refuses without them
+vpp-firewall's NAT44-EI exits (tools/vpp-firewall/exits.go) refuse without them
 (`tests/integration/integration_nat_exits.py --workers 0`).
 
 Build against installed vpp-dev/libvppinfra-dev:

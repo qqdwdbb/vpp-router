@@ -59,6 +59,13 @@ type IPv6Rule struct {
 	LastPort int    `json:"last_port,omitempty"`
 }
 
+// NATExits: under NAT44-EI with several exits each gets a pool of its own (exits.go).
+type NATExits struct {
+	Disabled  bool     `json:"disabled,omitempty"`
+	TableBase uint32   `json:"table_base,omitempty"` // the first loopN/table N to use; 100
+	Exclude   []string `json:"exclude,omitempty"`    // exits left alone, by name or pattern
+}
+
 // Config is /etc/vpp/firewall.json.
 type Config struct {
 	// WANInterfaces adds WAN interfaces, by name or shell pattern (pppoe*), to those that
@@ -67,15 +74,17 @@ type Config struct {
 	// WANExclude takes interfaces out of the WAN, by name or pattern, for a default route
 	// that is not an uplink.
 	WANExclude []string `json:"wan_exclude,omitempty"`
+	// NATExits configures the NAT44-EI exits' own pools (exits.go); absent means on.
+	NATExits *NATExits `json:"nat_exits,omitempty"`
 	// WANRoleMigrated: rules naming the primary WAN were changed to @wan once.
-	WANRoleMigrated bool `json:"wan_role_migrated,omitempty"`
-	BlockPing     bool          `json:"block_ping"`
-	IPv6Firewall  bool          `json:"ipv6_firewall"`
-	Forwards      []Forward     `json:"forwards"`
-	Ports         []Port        `json:"ports"`
-	IPv6Rules     []IPv6Rule    `json:"ipv6_rules"`
-	NextID        int           `json:"next_id"`
-	LANDeny       []LANDenyRule `json:"lan_deny,omitempty"`
+	WANRoleMigrated bool          `json:"wan_role_migrated,omitempty"`
+	BlockPing       bool          `json:"block_ping"`
+	IPv6Firewall    bool          `json:"ipv6_firewall"`
+	Forwards        []Forward     `json:"forwards"`
+	Ports           []Port        `json:"ports"`
+	IPv6Rules       []IPv6Rule    `json:"ipv6_rules"`
+	NextID          int           `json:"next_id"`
+	LANDeny         []LANDenyRule `json:"lan_deny,omitempty"`
 }
 
 func loadConfig(path string) (*Config, error) {
@@ -93,7 +102,14 @@ func loadConfig(path string) (*Config, error) {
 	if err := validateFilters(cfg); err != nil {
 		return nil, err
 	}
-	for _, pattern := range append(slices.Clone(cfg.WANInterfaces), cfg.WANExclude...) {
+	var exitsExclude []string
+	if cfg.NATExits != nil {
+		exitsExclude = cfg.NATExits.Exclude
+		if b := cfg.NATExits.TableBase; b != 0 && (b < 1 || b >= 1<<31) {
+			return nil, fmt.Errorf("%s: nat_exits.table_base out of range", path)
+		}
+	}
+	for _, pattern := range append(append(slices.Clone(cfg.WANInterfaces), cfg.WANExclude...), exitsExclude...) {
 		if _, err := filepath.Match(pattern, ""); err != nil || pattern == "" || strings.ContainsAny(pattern, " \t\n/") {
 			return nil, fmt.Errorf("%s: invalid WAN interface pattern %q", path, pattern)
 		}

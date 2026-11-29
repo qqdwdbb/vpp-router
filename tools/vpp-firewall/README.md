@@ -25,6 +25,7 @@ sudo systemctl enable --now vpp-firewall
 | `--api-socket` | `/run/vpp/api.sock` | VPP API socket |
 | `--vpp-unit` | 无 | 配置 VPP 的 systemd 单元，它变成 active 后立即装回规则。不设置时等 VPP socket 存在满 30 秒 |
 | `--routes-file` | `/run/vpp-router-sync/routes.json` | `vpp-router-sync` 写的默认路由接口；文件不在或过期时直接问 VPP。空字符串表示总是问 VPP |
+| `--exits-state` | `/run/vpp-firewall/exits.json` | 本次 VPP 运行里哪些出口用了自己的地址池（见“NAT44-EI 多出口”），本服务重启后接着用 |
 
 ## WAN 接口
 
@@ -51,6 +52,21 @@ ACL 和 NAT 映射挂在 VPP 的接口编号上。接口删掉重建（比如删
 - NAT44 出口列表也不是 mp-safe，只在接口页“设为出口”时才变，所以每 10 秒才读一次，设出口后最多 10 秒生效。
 
 规则只挂在 WAN 接口上，局域网、隧道、TAP 不受影响，改错了也不会断开局域网上的面板，所以修改立即生效，没有 60 秒确认。
+
+## NAT44-EI 多出口
+
+NAT44-EI 不按出口选外部地址：池里不绑路由表的地址有几个，它就从（内网地址 mod 池大小）开始找，用经过的最后一个空闲地址。两个出口各自把地址加进池（`nat44 ei add interface address`）时，一部分内网地址会带着另一个出口的地址从这个出口出去，上游不会把回包送回来，比如 10.x 的 VPN 客户端经 PPPoE 出去时用了以太网 WAN 的地址。
+
+有两个以上出口（开了 EI output feature 的接口）时，本服务给每个出口一个自己的地址池，用 `plugins/nat-ei-context`（安装器总是加载）：loopN 和路由表 N（N 从 100 起，取 VPP 里没有的表、loopN，也不是别的池地址绑定的表）、出口当前地址 `tenant-vrf N`、`pool receive` 和 `nat44 ei context 出口 loopN`。从这个出口出去的流量算作表 N 的，表 N 的池只有出口自己的地址；表 N 的默认路由回到表 0 查，反向转换后的回包照常路由。除 context 和 pool receive（只有 CLI，经 API 的 `cli_inband` 执行）外都走二进制 API。
+
+- 都在运行时做，不写启动文件：出口照旧按安装器和面板的写法写在 router.vpp 里（`add interface address` 加 output feature），VPP 每次启动后由本服务接管登记。重新生成 router.vpp 不影响。
+- 出口地址变了（DHCP 换租约、PPPoE 重拨）就换池里的地址，动态地址的出口和静态的一样用。每 2 秒按接口编号读一次出口的 IPv4 地址（mp-safe），出口或地址变了才做完整核对，另外每 30 秒核对一次。
+- 映射：删掉登记时 EI 会删掉解析到这个地址上的所有静态映射和 identity mapping（端口转发、IKE 的 500/4500、WireGuard 监听端口），而接口不再登记后，地址变化时 EI 也不再重新解析按接口写的映射。所以本服务替 EI 做这两件事：接管时按地址写的映射原样加回，按接口写的在地址上加一份副本（和 EI 解析出的一样，之后按接口删除时副本一起删掉）；地址变化时旧地址上的副本和按旧地址写的映射删掉，在新地址上加副本。映射的端口在这期间被动态会话占了时，删掉那条会话再加。
+- 不管的出口：已经有别人建的 context 的（手写的多出口配置）、vpp-wireguard 在 `wireguard.json` 的附加命令里设 NAT 的、配置 `nat_exits.exclude` 里的。只有一个出口时什么都不做；接管过的出口在别的出口取消后保持原样（单独也能用）。
+- 出口取消（不再有 output feature）或接口删除时，它的 context、池地址、loopN 和表 N 一起删掉；按接口写的映射留成请求，和 EI 对没登记的接口一样（EI 只把带端口的映射放在池地址上）。还是出口、只是加进了 `exclude` 的，恢复登记，映射重新放回地址上。
+- 要 VPP 有 worker 线程：没有 worker 时 `nat-ei-context-exit` 会丢掉 EI 转换后的包（见插件 README），这时什么都不做。NAT44-ED 按出口选地址（补丁 0034），也什么都不做。没加载插件时同样不做。
+- 状态在 `GET /firewall` 的 `nat_exits`：`status`（`ready`、`single`、`not-ei`、`needs-workers`、`needs-plugin`、`error`）、各出口的 `table` 和 `address`、不管的出口 `unmanaged`。
+- VPP 刚启动后，本服务应用规则之前（`--vpp-unit` active，或 socket 出现满 30 秒），出口还是 EI 自己的登记方式。
 
 ## 端口转发（IPv4）
 
@@ -120,11 +136,12 @@ N1（Cortex-A53，单个 VPP 线程，计时器 24 MHz）上用 iperf3 4 条流�
   "ports": [{"id": 2, "name": "wg", "protocol": "udp", "interface": "port0.100", "port": 51820}],
   "ipv6_rules": [{"id": 3, "name": "nas", "protocol": "tcp", "address": "2001:db8:1::10", "port": 443}],
   "next_id": 4,
-  "wan_role_migrated": true
+  "wan_role_migrated": true,
+  "nat_exits": {"table_base": 100, "exclude": []}
 }
 ```
 
-`wan_interfaces`、`wan_exclude` 见上文“WAN 接口”，`@wan` 见“主出口”。
+`wan_interfaces`、`wan_exclude` 见上文“WAN 接口”，`@wan` 见“主出口”。`nat_exits` 可以不写（默认开）；`"disabled": true` 关掉，`table_base` 改起始表号，`exclude` 按名字或通配留出不管的出口，见“NAT44-EI 多出口”。
 
 VPP 里的映射带 tag `vpp-firewall`，ACL 带上面的两个 tag，本程序只改带自己 tag 的项，别的不动。直接改文件后重启服务生效。
 

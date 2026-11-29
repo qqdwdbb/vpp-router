@@ -318,10 +318,11 @@ LAN 前缀照样由 `dhcp6 pd client pppoe0` 取，`pppoe0` 自己没有全局 I
 [plugins/pppoeclient](../../plugins/pppoeclient/README.md)。
 
 `nat_ei_context_plugin.so` 也总是编译和加载。NAT44-EI 不按出口选外部地址：多个出口各自把地址加进池时，
-一部分内网地址（比如 10.x 的 VPN 客户端）会带着另一个出口的地址出去，回包回不来。vpp-router-sync 的
-`nat_exits` 在运行时给每个出口一个自己的地址池（loopN、路由表 N 和出口当前的地址，见
-[deploy/sync](../sync/README.md)），动态地址也跟着变，router.vpp 里的写法不变。安装器在 router-sync.json
-里写上 `nat_exits` 节。要 VPP 有 worker 线程，没有 worker 的机器上它不接管，多出口请用 NAT44-ED。插件只在这些命令用到时才挂进接口的功能链，ED 下也加载，在系统页切换 NAT 模式不用改插件。
+一部分内网地址（比如 10.x 的 VPN 客户端）会带着另一个出口的地址出去，回包回不来。vpp-firewall 在运行时给每个
+出口一个自己的地址池（loopN、路由表 N 和出口当前的地址，动态地址也跟着变，映射照常保留，见
+[tools/vpp-firewall](../../tools/vpp-firewall/README.md) 的“NAT44-EI 多出口”），router.vpp 里的写法不变。要 VPP 有
+worker 线程，没有 worker 的机器上它不接管，多出口请用 NAT44-ED。插件只在这些命令用到时才挂进接口的功能链，ED 下也加载，
+在系统页切换 NAT 模式不用改插件。
 
 源码按 `patches/README.md` 中的地址下载并校验 SHA-256，从源码包重新解开再打补丁。编译完成后在 `/usr/local/src/vpp-router/build.key` 记下编译指纹（源码版本和校验和、补丁和平台文件、所选 PMD、编译器版本、编译步骤本身）；再次运行安装时指纹不变且构建目录完整，就复用上次的编译结果，例如编译后安装或配置失败时，重跑约 1 分钟。`--rebuild` 强制重新编译。
 

@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/netip"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -34,6 +35,8 @@ type Options struct {
 	APISocket  string
 	VPPUnit    string
 	RoutesFile string
+	// ExitsState keeps which exits got pools of their own, across our restarts.
+	ExitsState string
 }
 
 // Service applies one change at a time, each to VPP and the file together.
@@ -63,6 +66,8 @@ type Service struct {
 	// two-second check reads it every checkEvery (the dump stops the workers briefly).
 	natOutside []uint32
 	natAt      time.Time
+	// exits gives NAT44-EI exits pools of their own; nil when nat_exits is disabled.
+	exits *exitsReconciler
 }
 
 func NewService(opts Options, dial func() (vppAPI, error)) (*Service, error) {
@@ -70,8 +75,13 @@ func NewService(opts Options, dial func() (vppAPI, error)) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{opts: opts, dial: dial, cfg: cfg, stamp: stampOf, now: time.Now,
-		unitActive: func(unit string) bool { return exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil }}, nil
+	s := &Service{opts: opts, dial: dial, cfg: cfg, stamp: stampOf, now: time.Now,
+		unitActive: func(unit string) bool { return exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil }}
+	if cfg.NATExits == nil || !cfg.NATExits.Disabled {
+		wireguard := filepath.Join(filepath.Dir(opts.ConfigFile), "wireguard", "wireguard.json")
+		s.exits = newExitsReconciler(cfg.NATExits, opts.ExitsState, wireguard)
+	}
+	return s, nil
 }
 
 // WAN is a WAN interface, its addresses, and why it is one (config, nat, default).
@@ -120,6 +130,7 @@ type State struct {
 	VPPError     string        `json:"vpp_error,omitempty"`
 	ApplyError   string        `json:"apply_error,omitempty"`
 	Applied      bool          `json:"applied"`
+	Exits        *ExitsView    `json:"nat_exits,omitempty"`
 }
 
 func (s *Service) read(all bool) (vppAPI, *vppState, error) {
@@ -219,6 +230,10 @@ func (s *Service) view(st *vppState, readErr error) *State {
 	out := &State{AllowPing: !cfg.BlockPing, IPv6Firewall: cfg.IPv6Firewall, WANExclude: cfg.WANExclude,
 		IPv6Rules: append([]IPv6Rule{}, cfg.IPv6Rules...), Forwards: []ForwardView{}, Ports: []PortView{}, WAN: []WAN{}, Networks: []Network{},
 		ApplyError: s.applyError, LANDeny: cfg.LANDeny}
+	if s.exits != nil {
+		view := s.exits.view
+		out.Exits = &view
+	}
 	if stamp, err := s.stamp(s.opts.APISocket); err == nil {
 		out.Applied = s.applied != (fileStamp{}) && s.applied == stamp && s.applyError == ""
 	}
@@ -790,7 +805,11 @@ func (s *Service) tick(now time.Time) {
 		if now.Before(s.retryAt) {
 			return
 		}
-	} else if !moved && (!s.cfg.hasFilters() || now.Sub(s.checkedAt) < checkEvery) {
+	}
+	// The exits' own pools come before the firewall's mappings: taking a registration over
+	// redoes the mappings on the exit's address.
+	s.syncExits(stamp, now, restarted)
+	if !restarted && !moved && (!s.cfg.hasFilters() || now.Sub(s.checkedAt) < checkEvery) {
 		return
 	}
 	s.checkedAt = now
@@ -828,6 +847,47 @@ func (s *Service) reconcileNow(light bool) error {
 		s.topology, s.natOutside = st.topology(), st.NATOutside
 	}
 	return nil
+}
+
+// syncExits keeps the NAT44-EI exits' own pools (exits.go). Its errors are retried on the next tick.
+func (s *Service) syncExits(stamp fileStamp, now time.Time, restarted bool) {
+	if s.exits == nil {
+		return
+	}
+	v, err := s.dial()
+	if err != nil {
+		return
+	}
+	defer v.Close()
+	ev, ok := v.(exitsVPP)
+	if !ok {
+		return
+	}
+	if ev.NATMode() != "ei" {
+		s.exits.view = ExitsView{Status: "not-ei"}
+		return
+	}
+	nat := restarted || s.natOutside == nil || now.Sub(s.natAt) >= checkEvery
+	st, err := v.Topology(nat)
+	if err != nil {
+		return
+	}
+	outside := st.NATOutside
+	if !nat {
+		outside = s.natOutside
+	}
+	names := map[uint32]string{}
+	for _, in := range st.Interfaces {
+		names[in.Index] = in.Name
+	}
+	changed, err := s.exits.sync(ev, stamp, names, outside, now)
+	if err != nil {
+		log.Printf("NAT exits: %v", err)
+	}
+	if changed {
+		// Apply the firewall's own mappings again too.
+		s.topology = ""
+	}
 }
 
 func (s *Service) readTopology(nat bool) (*vppState, error) {

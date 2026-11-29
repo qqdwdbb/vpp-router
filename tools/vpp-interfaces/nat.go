@@ -119,7 +119,7 @@ func (s *Service) SetNAT(name string, enable bool, user string) (*State, error) 
 }
 
 // registrationStep takes an exit's address out of the pool, and puts it back on undo. With
-// several NAT44-EI exits vpp-router-sync has already replaced the registration by a pool of
+// several NAT44-EI exits vpp-firewall has already replaced the registration by a pool of
 // the exit's own, which goes when the output feature does: then there is nothing to delete.
 func registrationStep(live *liveState, mode natMode, name string) step {
 	if live.Registered != nil && !live.Registered[name] {

@@ -339,7 +339,7 @@ func (s *Service) apply(user string, build func(*cliFile, *liveState) (*change, 
 	var undo []string
 	if !c.restart {
 		for _, step := range c.steps {
-			// A step may only undo, as for a registration vpp-router-sync has taken over.
+			// A step may only undo, as for a registration vpp-firewall has taken over.
 			if step.do != "" {
 				if _, err := s.sys.cli(step.do); err != nil {
 					s.undo(undo)
