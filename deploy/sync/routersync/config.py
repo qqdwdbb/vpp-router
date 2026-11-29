@@ -6,10 +6,11 @@
       "interval_seconds": 2,
       "wan":   {"config_dir": "/etc/vpp", "state_dir": "...", "wireguard_unit": "..."},
       "ipsec": {"command": ["vpp-router-ctl", "ipsec"], "interfaces": ["wan0"]},
-      "ipv6":  {"enabled": true, "wan_interface": "wan0", "lan_interface": "loop0", ...}
+      "ipv6":  {"enabled": true, "wan_interface": "wan0", "lan_interface": "loop0", ...},
+      "nat_exits": {"table_base": 100, "exclude": []}
     }
 
-A missing `wan` or `ipsec` section disables that reconciler. `ipv6.wan_interface`
+A missing `wan`, `ipsec` or `nat_exits` section disables that reconciler. `ipv6.wan_interface`
 is kept even when IPv6-PD is off: WAN follow uses it as the IPv6 IPsec endpoint.
 The old flat pd-sync format (router-pd-sync.json) is converted on load.
 """
@@ -74,6 +75,12 @@ def validate(config):
             raise ValueError('deprecate_refresh_seconds out of range')
         if not 0 <= ipv6.get('deprecate_seconds', DEPRECATE_SECONDS) <= ipv6.get('deprecate_max_seconds', DEPRECATE_MAX_SECONDS):
             raise ValueError('deprecate_seconds must not exceed deprecate_max_seconds')
+    nat = config.get('nat_exits')
+    if nat is not None:
+        if not isinstance(nat, dict) or not 1 <= int(nat.get('table_base', 100)) < 2 ** 31:
+            raise ValueError('invalid nat_exits')
+        if not all(isinstance(name, str) and NAME.fullmatch(name) for name in nat.get('exclude', [])):
+            raise ValueError('invalid nat_exits.exclude')
     ipsec = config.get('ipsec')
     if ipsec is not None and not (isinstance(ipsec.get('command'), list) and ipsec['command']):
         raise ValueError('ipsec.command must be a non-empty list')

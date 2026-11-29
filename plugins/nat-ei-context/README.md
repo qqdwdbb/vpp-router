@@ -47,6 +47,15 @@ sends translated packets back to their RX thread for ip4-lookup, L2 and TX.
 `nat44 ei return-handoff enable|disable [in2out|out2in]` switches one
 direction; without one it switches both.
 
+Known issue (found 2026-11-29 on VPP 26.06 with this project's patches): with no worker
+threads, context-exit drops the packets EI translates with `cursor-mismatch`. The
+code assumes EI jumps here without advancing the feature cursor; its fast path does
+advance it and its slow path advances it again, so the skip lands past this node's
+entry. Setting the cursor to the computed position instead loops the packet (VPP ran
+out of memory). Until that is fixed, use contexts only with workers;
+vpp-router-sync's `nat_exits` refuses without them
+(`tests/integration/integration_nat_exits.py --workers 0`).
+
 Build against installed vpp-dev/libvppinfra-dev:
 
 ```sh

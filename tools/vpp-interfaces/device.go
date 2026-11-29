@@ -230,10 +230,8 @@ func (s *Service) CreateDevice(q DeviceRequest, user string) (*State, error) {
 				if err != nil {
 					return nil, err
 				}
+				addExit(file, c, mode, name)
 				c.description += "，和 " + base + " 一样设为出口（NAT）"
-				if err := addExit(file, live, c, mode, name); err != nil {
-					return nil, err
-				}
 			}
 			return c, nil
 		}
@@ -319,7 +317,7 @@ func (s *Service) DeleteDevice(name string, user string) (*State, error) {
 				c.steps = append(c.steps, step{natOutputCommand(mode, name, true), natOutputCommand(mode, name, false)})
 			}
 			if len(pool) > 0 {
-				c.steps = append(c.steps, step{natAddressCommand(mode, name, true), natAddressCommand(mode, name, false)})
+				c.steps = append(c.steps, registrationStep(live, mode, name))
 			}
 		}
 		c.steps = append(c.steps, step{deleteCommand(line, iface), strings.Join(recreate, "\n")})
