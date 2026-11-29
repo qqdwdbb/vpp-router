@@ -48,12 +48,9 @@ class WANMigrationTests(unittest.TestCase):
                 files = m.plan(self.conf, new, mode, f'{old} (up):\n L3 203.0.113.10/32\n')
                 self.assertEqual(custom.read_text(), before)
                 m.apply(files, self.root / ('backup-' + mode))
-                firewall = json.loads(fw.read_text())
-                self.assertEqual(firewall['wan_interfaces'], [new, 'backup0'])
-                self.assertEqual(firewall['forwards'][0]['interface'], new)
-                self.assertEqual(firewall['forwards'][1]['interface'], 'backup0')
-                self.assertEqual(firewall['ports'][0]['port'], 51820)
-                self.assertEqual(firewall['lan_deny'], [{'interface': 'loop0'}])
+                # vpp-firewall follows the WAN itself (@wan, default-route WANs).
+                self.assertNotIn(str(fw), files)
+                self.assertEqual(json.loads(fw.read_text())['wan_interfaces'], [old, 'backup0'])
                 configs = json.loads(wg.read_text())['configs']
                 self.assertEqual(configs[0]['source_interface'], new)
                 self.assertEqual(configs[0]['private_key'], 'kept')

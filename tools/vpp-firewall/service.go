@@ -54,6 +54,10 @@ type Service struct {
 	statics    []mapping
 	staticsAt  time.Time
 	staticsRun fileStamp
+	// primary is the primary WAN last chosen; topology is VPP's interfaces, NAT44 outside and
+	// default routes as last applied in full.
+	primary  string
+	topology string
 }
 
 func NewService(opts Options, dial func() (vppAPI, error)) (*Service, error) {
@@ -65,10 +69,11 @@ func NewService(opts Options, dial func() (vppAPI, error)) (*Service, error) {
 		unitActive: func(unit string) bool { return exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil }}, nil
 }
 
-// WAN is a WAN interface and its addresses.
+// WAN is a WAN interface, its addresses, and why it is one (config, nat, default).
 type WAN struct {
 	Name      string   `json:"name"`
 	Addresses []string `json:"addresses"`
+	Sources   []string `json:"sources"`
 }
 
 // ForwardView is a forward, or a static mapping someone else made (ID 0, read only).
@@ -95,7 +100,8 @@ type Network struct {
 type State struct {
 	WAN          []WAN         `json:"wan"`
 	WANMissing   []string      `json:"wan_missing,omitempty"`
-	WANFixed     bool          `json:"wan_fixed"` // set in the file, not taken from NAT
+	WANExclude   []string      `json:"wan_exclude,omitempty"`
+	Primary      string        `json:"primary,omitempty"` // what @wan is now
 	AllowPing    bool          `json:"allow_ping"`
 	IPv6Firewall bool          `json:"ipv6_firewall"`
 	Forwards     []ForwardView `json:"forwards"`
@@ -125,8 +131,45 @@ func (s *Service) read(all bool) (vppAPI, *vppState, error) {
 	return v, st, nil
 }
 
+// note keeps the primary WAN sticky across readings.
+func (s *Service) note(st *vppState) {
+	st.Previous = s.primary
+	if in := st.primary(); in != nil {
+		s.primary = in.Name
+	}
+}
+
+// migrateRole changes, once, rules on the primary WAN to @wan, so they follow it from now
+// on. Rules on another WAN keep their interface. It waits for an IPv4 default route.
+func (s *Service) migrateRole(st *vppState) {
+	in := st.primary()
+	if s.cfg.WANRoleMigrated || in == nil {
+		return
+	}
+	next := s.cfg.clone()
+	moved := 0
+	for i := range next.Forwards {
+		if next.Forwards[i].Interface == in.Name {
+			next.Forwards[i].Interface, moved = roleWAN, moved+1
+		}
+	}
+	for i := range next.Ports {
+		if next.Ports[i].Interface == in.Name {
+			next.Ports[i].Interface, moved = roleWAN, moved+1
+		}
+	}
+	next.WANRoleMigrated = true
+	if err := next.save(s.opts.ConfigFile); err != nil {
+		log.Printf("rules on %s not changed to %s: %v", in.Name, roleWAN, err)
+		return
+	}
+	s.cfg = next
+	log.Printf("%d rules on the primary WAN %s now follow it as %s", moved, in.Name, roleWAN)
+}
+
 // remember keeps the static mappings of a full reading for the page.
 func (s *Service) remember(st *vppState) {
+	s.note(st)
 	if !st.Statics {
 		return
 	}
@@ -168,7 +211,7 @@ func (s *Service) State() *State {
 
 func (s *Service) view(st *vppState, readErr error) *State {
 	cfg := s.cfg
-	out := &State{AllowPing: !cfg.BlockPing, IPv6Firewall: cfg.IPv6Firewall, WANFixed: len(cfg.WANInterfaces) > 0,
+	out := &State{AllowPing: !cfg.BlockPing, IPv6Firewall: cfg.IPv6Firewall, WANExclude: cfg.WANExclude,
 		IPv6Rules: append([]IPv6Rule{}, cfg.IPv6Rules...), Forwards: []ForwardView{}, Ports: []PortView{}, WAN: []WAN{}, Networks: []Network{},
 		ApplyError: s.applyError, LANDeny: cfg.LANDeny}
 	if stamp, err := s.stamp(s.opts.APISocket); err == nil {
@@ -185,10 +228,13 @@ func (s *Service) view(st *vppState, readErr error) *State {
 		return out
 	}
 	out.NAT, out.ACL = st.NAT, st.ACL
-	wanList, missing := wan(cfg, st)
+	wanList, missing, sources := wanSources(cfg, st)
 	out.WANMissing = missing
+	if in := st.primary(); in != nil {
+		out.Primary = in.Name
+	}
 	for _, in := range wanList {
-		w := WAN{Name: in.Name, Addresses: []string{}}
+		w := WAN{Name: in.Name, Addresses: []string{}, Sources: sources[in.Index]}
 		for _, a := range in.Addrs {
 			if !a.Addr().IsLinkLocalUnicast() {
 				w.Addresses = append(w.Addresses, a.String())
@@ -358,7 +404,13 @@ func wanByName(cfg *Config, st *vppState, name string) (*iface, error) {
 	if len(wanList) == 0 {
 		return nil, errors.New("没有 WAN 接口：先在接口页把上行口设为出口（NAT）")
 	}
-	if name == "" {
+	if name == "" || name == roleWAN {
+		if in := st.primary(); in != nil && isWAN(wanList, in.Index) {
+			return in, nil
+		}
+		if name == roleWAN {
+			return nil, errors.New("没有 IPv4 默认路由，主出口未知：选一个具体的 WAN 接口")
+		}
 		return wanList[0], nil
 	}
 	for _, in := range wanList {
@@ -372,8 +424,12 @@ func wanByName(cfg *Config, st *vppState, name string) (*iface, error) {
 // usedPorts are the external ports the configuration's mappings use on an interface.
 func usedPorts(cfg *Config, st *vppState, in *iface) map[[2]int]string {
 	used := map[[2]int]string{}
+	on := func(name string) bool {
+		at := st.ruleIface(name)
+		return at != nil && at.Index == in.Index
+	}
 	for _, f := range cfg.Forwards {
-		if f.Interface != in.Name {
+		if !on(f.Interface) {
 			continue
 		}
 		protos, _ := protocols(f.Protocol, false)
@@ -385,7 +441,7 @@ func usedPorts(cfg *Config, st *vppState, in *iface) map[[2]int]string {
 		}
 	}
 	for _, p := range cfg.Ports {
-		if p.Interface != in.Name {
+		if !on(p.Interface) {
 			continue
 		}
 		protos, _ := protocols(p.Protocol, false)
@@ -401,6 +457,15 @@ func usedPorts(cfg *Config, st *vppState, in *iface) map[[2]int]string {
 
 // natExit requires an interface NAT44 translates for: a mapping on any other never takes
 // the interface's address ("External address must be allocated").
+// ruleName is what a new rule stores: @wan when it asked for the primary WAN (or for none
+// while there is one), else the interface's name.
+func ruleName(st *vppState, asked string, in *iface) string {
+	if asked == roleWAN || (asked == "" && st.primary() == in) {
+		return roleWAN
+	}
+	return in.Name
+}
+
 func natExit(st *vppState, in *iface) error {
 	if !slices.Contains(st.NATOutside, in.Index) {
 		return fmt.Errorf("%s 不是 NAT 出口，端口转发和本机端口只能开在 NAT 出口上（接口页“设为出口”）", in.Name)
@@ -491,7 +556,7 @@ func (s *Service) AddForward(f Forward, user string) (*State, error) {
 		if err := natExit(st, in); err != nil {
 			return err
 		}
-		f.Interface = in.Name
+		f.Interface = ruleName(st, f.Interface, in)
 		count, err := portRange(f.ExternalPort, f.LastPort, rangeLimit)
 		if err != nil {
 			return fmt.Errorf("外部%w", err)
@@ -577,7 +642,7 @@ func (s *Service) AddPort(p Port, user string) (*State, error) {
 		if err := natExit(st, in); err != nil {
 			return err
 		}
-		p.Interface = in.Name
+		p.Interface = ruleName(st, p.Interface, in)
 		count, err := portRange(p.Port, p.LastPort, rangeLimit)
 		if err != nil {
 			return err
@@ -695,6 +760,14 @@ func (s *Service) tick(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	restarted := stamp != s.applied
+	// Interfaces created, deleted or recreated (a new index), NAT44 outside or a default route
+	// moved: apply everything again, static mappings included, filters or not.
+	moved := false
+	if !restarted {
+		if topology, err := s.readTopology(); err == nil && topology != s.topology {
+			moved = true
+		}
+	}
 	if restarted {
 		if s.opts.VPPUnit != "" {
 			if !s.unitActive(s.opts.VPPUnit) {
@@ -706,19 +779,24 @@ func (s *Service) tick(now time.Time) {
 		if now.Before(s.retryAt) {
 			return
 		}
-	} else if !s.cfg.hasFilters() || now.Sub(s.checkedAt) < checkEvery {
+	} else if !moved && (!s.cfg.hasFilters() || now.Sub(s.checkedAt) < checkEvery) {
 		return
 	}
 	s.checkedAt = now
-	err = s.reconcileNow(!restarted)
+	full := restarted || moved
+	err = s.reconcileNow(!full)
 	if err != nil {
 		s.applyError = err.Error()
 		s.retryAt = now.Add(retryEvery)
 		log.Printf("apply: %v", err)
 		return
 	}
-	if restarted {
-		log.Printf("applied %d forwards, %d router ports, %d IPv6 rules to VPP", len(s.cfg.Forwards), len(s.cfg.Ports), len(s.cfg.IPv6Rules))
+	if full {
+		what := "applied"
+		if !restarted {
+			what = "interfaces changed: applied again"
+		}
+		log.Printf("%s %d forwards, %d router ports, %d IPv6 rules to VPP", what, len(s.cfg.Forwards), len(s.cfg.Ports), len(s.cfg.IPv6Rules))
 	}
 	s.applied = stamp
 	s.applyError = ""
@@ -730,7 +808,23 @@ func (s *Service) reconcileNow(light bool) error {
 		return err
 	}
 	defer v.Close()
-	return reconcile(v, s.cfg, st)
+	s.migrateRole(st)
+	if err := reconcile(v, s.cfg, st); err != nil {
+		return err
+	}
+	if !light {
+		s.topology = st.topology()
+	}
+	return nil
+}
+
+func (s *Service) readTopology() (string, error) {
+	v, err := s.dial()
+	if err != nil {
+		return "", err
+	}
+	defer v.Close()
+	return v.Topology()
 }
 
 func (s *Service) watch() {

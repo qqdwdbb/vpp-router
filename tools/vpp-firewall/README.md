@@ -27,7 +27,23 @@ sudo systemctl enable --now vpp-firewall
 
 ## WAN 接口
 
-默认是 NAT44 翻译出站流量的接口（`set interface nat44 ei out ... output-feature`，NAT44-ED 为 `set interface nat44 out ... output-feature`，面板接口页的“设为出口”），多个上行口都算。要指定，在配置文件里写 `"wan_interfaces": ["接口", ...]` 后重启服务；这样可以把没有 NAT 的接口（比如只有 IPv6 的上行）也纳入 IPv6 防火墙。端口转发和本机端口只能开在 NAT 出口上：映射要用 NAT 地址池里的接口地址，在别的接口上 VPP 不会让它生效。
+下面这些接口都是 WAN，只增不减，新出现的上行口不会因为配置文件里的列表写得早而漏掉过滤：
+
+- NAT44 翻译出站流量的接口（`set interface nat44 ei out ... output-feature`，NAT44-ED 为 `set interface nat44 out ... output-feature`，面板接口页的“设为出口”）；
+- table 0 的 `0.0.0.0/0` 和 `::/0` 经过的接口，比如 PPPoE 拨号后带 `::/0` 的 `pppoe0`，即使它没有设为 IPv4 出口。Gate 的默认出口用 `0.0.0.0/1` 和 `128.0.0.0/1` 两半，不改这两条，所以隧道出口不会因此算作 WAN；
+- 配置文件 `"wan_interfaces"` 里写的接口，可以写通配，比如 `["pppoe*", "port0.*"]`，用来加入没有 NAT 也不带默认路由的上行口。
+
+某个带默认路由的接口不是上行口时，写 `"wan_exclude": ["接口或通配"]` 把它去掉。页面在每个 WAN 后面注明它是怎么认出来的（配置文件、NAT 出口、默认路由）。
+
+端口转发和本机端口只能开在 NAT 出口上：映射要用 NAT 地址池里的接口地址，在别的接口上 VPP 不会让它生效。
+
+### 主出口 `@wan`
+
+规则的接口可以写 `@wan`：IPv4 默认路由经过的接口（有多条路径时，沿用上次选的那个，否则取第一条）。DHCP 和 PPPoE 之间切换时规则跟着走，不用改配置文件，`vpp-router-sync` 也不再改写 `firewall.json`。面板新建规则默认选它；多 WAN 时要把规则固定在某个出口，就选具体接口。升级后第一次取得 IPv4 默认路由时，写着当时主出口名字的规则改成 `@wan`（只改一次，记为 `wan_role_migrated`），写着其他接口的不变。
+
+### 接口变化
+
+ACL 和 NAT 映射挂在 VPP 的接口编号上。接口删掉重建（比如删除再新建 PPPoE）后编号变了，VPP 也已经删掉了挂在旧接口上的映射。本服务每 2 秒读一次接口列表、NAT44 出口和两条默认路由（不读 NAT 映射，不会让 worker 停顿），有变化就把所有规则重新装一遍，包括端口转发的静态映射，不管有没有开过滤。
 
 规则只挂在 WAN 接口上，局域网、隧道、TAP 不受影响，改错了也不会断开局域网上的面板，所以修改立即生效，没有 60 秒确认。
 
@@ -93,12 +109,17 @@ N1（Cortex-A53，单个 VPP 线程，计时器 24 MHz）上用 iperf3 4 条流�
 {
   "block_ping": false,
   "ipv6_firewall": true,
-  "forwards": [{"id": 1, "name": "web", "protocol": "tcp", "interface": "port0.100", "external_port": 8080, "internal_ip": "10.61.30.10", "internal_port": 80}],
+  "wan_interfaces": ["pppoe*"],
+  "wan_exclude": [],
+  "forwards": [{"id": 1, "name": "web", "protocol": "tcp", "interface": "@wan", "external_port": 8080, "internal_ip": "10.61.30.10", "internal_port": 80}],
   "ports": [{"id": 2, "name": "wg", "protocol": "udp", "interface": "port0.100", "port": 51820}],
   "ipv6_rules": [{"id": 3, "name": "nas", "protocol": "tcp", "address": "2001:db8:1::10", "port": 443}],
-  "next_id": 4
+  "next_id": 4,
+  "wan_role_migrated": true
 }
 ```
+
+`wan_interfaces`、`wan_exclude` 见上文“WAN 接口”，`@wan` 见“主出口”。
 
 VPP 里的映射带 tag `vpp-firewall`，ACL 带上面的两个 tag，本程序只改带自己 tag 的项，别的不动。直接改文件后重启服务生效。
 

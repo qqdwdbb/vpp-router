@@ -15,7 +15,7 @@ OLD = {
     'ra_max_interval_seconds': 10, 'withdraw_seconds': 12,
     'state_file': '/run/vpp-router-pd-sync/state.json', 'generated_by': 'vpp-router-install.sh',
     'wan_sync': {'config_dir': '/etc/vpp', 'state_dir': '/run/vpp-router-pd-sync/wan',
-                 'firewall_unit': 'vpp-firewall.service', 'ipsec_command': ['vpp-router-ctl', 'ipsec']},
+                 'wireguard_unit': 'vpp-wireguard.service', 'ipsec_command': ['vpp-router-ctl', 'ipsec']},
 }
 
 
@@ -23,7 +23,7 @@ class ConfigTests(unittest.TestCase):
     def test_old_installer_file_becomes_sections(self):
         new = config.convert(OLD)
         self.assertEqual(new['wan'], {'config_dir': '/etc/vpp', 'state_dir': '/run/vpp-router-pd-sync/wan',
-                                      'firewall_unit': 'vpp-firewall.service'})
+                                      'wireguard_unit': 'vpp-wireguard.service'})
         self.assertEqual(new['ipsec'], {'command': ['vpp-router-ctl', 'ipsec']})
         self.assertFalse(new['ipv6']['enabled'])
         self.assertEqual(new['ipv6']['wan_interface'], 'wan0.100')

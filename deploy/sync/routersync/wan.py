@@ -24,7 +24,7 @@ def file_identity(path):
 class Controller:
     """Move WAN-bound configuration to the interface the IPv4 default uses."""
 
-    WATCHED = ('router.env', 'router.vpp', 'firewall.json', 'wireguard/wireguard.json', 'egress-gate.json')
+    WATCHED = ('router.env', 'router.vpp', 'wireguard/wireguard.json', 'egress-gate.json')
 
     def __init__(self, config, cli, saved=None, run=None):
         self.config, self.cli = config, cli
@@ -64,8 +64,7 @@ class Controller:
         files = plan()
         units = []
         for path in files:
-            unit = {'firewall.json': self.config.get('firewall_unit'),
-                    'wireguard.json': self.config.get('wireguard_unit')}.get(Path(path).name)
+            unit = {'wireguard.json': self.config.get('wireguard_unit')}.get(Path(path).name)
             if unit and unit not in units:
                 units.append(unit)
         if files:

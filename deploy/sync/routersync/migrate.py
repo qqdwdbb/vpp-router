@@ -72,13 +72,8 @@ def plan(conf, new, mode, addresses='', *, old_addresses=None, move_pd=True, rew
         update(value)
         if value != json.loads(before):
             change(path, before, json.dumps(value, indent=2) + '\n')
-    def firewall(value):
-        if 'wan_interfaces' in value:
-            value['wan_interfaces'] = list(dict.fromkeys(new if x == old else x for x in value['wan_interfaces']))
-        for rule in value.get('forwards', []) + value.get('ports', []):
-            if rule.get('interface') == old:
-                rule['interface'] = new
-    document('firewall.json', firewall)
+    # firewall.json is not touched: vpp-firewall treats every default-route interface as WAN
+    # and keeps rules written as @wan on the primary one itself.
     own_addresses = set(old_addresses) if old_addresses is not None else interface_addresses(addresses, old)
     startup = conf / 'router.vpp'
     if startup.exists():

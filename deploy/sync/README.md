@@ -20,7 +20,7 @@ router-sync.py convert-config FILE                 把旧 pd-sync 配置显示�
 | `routersync/daemon.py` | 主循环、信号、锁、状态文件，按顺序运行协调器 |
 | `routersync/snapshot.py` | VPP CLI 读取：每条 show 命令每轮最多一次、按需执行，解析集中在这里 |
 | `routersync/wan.py` | WAN 跟随：IPv4 默认路由换出口时迁移配置，重指 IKE punt/NAT 标识 |
-| `routersync/migrate.py` | WAN 相关配置文件的规划和原子替换（防火墙、WireGuard、router.env） |
+| `routersync/migrate.py` | WAN 相关配置文件的规划和原子替换（WireGuard、router.env）；防火墙由 vpp-firewall 自己跟随（`@wan`、默认路由接口都算 WAN） |
 | `routersync/ipsec.py` | 端点接口（router.env 的 `IPSEC_WAN`/`IPSEC_WAN6`）地址变化时运行 IPsec 地址命令 |
 | `routersync/ipv6.py` | PPPoE 新会话重绑 DHCPv6-PD，LAN 前缀的发布、续期和撤销 |
 | `routersync/vpnpool.py` | VPN IPv6 池：主机地址、NAT66、IPsec 地址池文件和路由 |
@@ -42,8 +42,7 @@ IPsec 池计算（`tools/ipsec/ipsec-prefix-sync.py`）和 NAT66 核对（`tools
   "vpp_socket": "/run/vpp/cli.sock",
   "state_file": "/run/vpp-router-sync/state.json",
   "interval_seconds": 2,
-  "wan":   {"config_dir": "/etc/vpp", "state_dir": "/run/vpp-router-sync/wan",
-            "firewall_unit": "vpp-firewall.service", "wireguard_unit": "vpp-wireguard.service"},
+  "wan":   {"config_dir": "/etc/vpp", "state_dir": "/run/vpp-router-sync/wan", "wireguard_unit": "vpp-wireguard.service"},
   "ipsec": {"command": ["vpp-router-ctl", "ipsec"]},
   "ipv6":  {"enabled": true, "wan_interface": "wan0.100", "lan_interface": "loop0",
             "prefix_group": "wan-pd", "pppoe_pd": false,

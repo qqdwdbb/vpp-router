@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"errors"
 	"fmt"
 	"log"
@@ -21,34 +22,83 @@ const (
 	aclOutTag = "vpp-firewall-out"
 )
 
-// wan returns the WAN interfaces present in VPP, and the configured ones it lacks.
-func wan(cfg *Config, st *vppState) (present []*iface, missing []string) {
-	if len(cfg.WANInterfaces) > 0 {
-		for _, name := range cfg.WANInterfaces {
-			if in := st.byName(name); in != nil {
-				present = append(present, in)
-			} else {
-				missing = append(missing, name)
-			}
-		}
-		return present, missing
-	}
-	for _, index := range st.NATOutside {
-		if in := st.byIndex(index); in != nil {
-			present = append(present, in)
-		}
-	}
-	return present, nil
+// Why an interface is a WAN.
+const (
+	fromConfig  = "config"
+	fromNAT     = "nat"
+	fromDefault = "default"
+)
+
+// nameMatches matches an interface name against a name or a shell pattern (pppoe*, port0.*).
+func nameMatches(pattern, name string) bool {
+	ok, err := filepath.Match(pattern, name)
+	return err == nil && ok
 }
 
-// wantedAddresses says which interfaces' addresses a reading needs when not all of them.
-func wantedAddresses(cfg *Config) func(string, bool) bool {
-	return func(name string, outside bool) bool {
-		if len(cfg.WANInterfaces) > 0 {
-			return slices.Contains(cfg.WANInterfaces, name)
+func excluded(cfg *Config, name string) bool {
+	return slices.ContainsFunc(cfg.WANExclude, func(p string) bool { return nameMatches(p, name) })
+}
+
+// wan returns the WAN interfaces present in VPP, and the configured names that match none.
+// Configured names only add to it: NAT44 outside interfaces and the interfaces the default
+// routes leave by are always WAN, so an uplink is never left unfiltered because the list
+// in the file was written before it existed. wan_exclude takes one out by name.
+func wan(cfg *Config, st *vppState) (present []*iface, missing []string) {
+	present, missing, _ = wanSources(cfg, st)
+	return present, missing
+}
+
+func wanSources(cfg *Config, st *vppState) (present []*iface, missing []string, sources map[uint32][]string) {
+	sources = map[uint32][]string{}
+	add := func(in *iface, source string) {
+		if in == nil || excluded(cfg, in.Name) {
+			return
 		}
-		return outside
+		if _, seen := sources[in.Index]; !seen {
+			present = append(present, in)
+		}
+		if !slices.Contains(sources[in.Index], source) {
+			sources[in.Index] = append(sources[in.Index], source)
+		}
 	}
+	for _, pattern := range cfg.WANInterfaces {
+		matched := false
+		for i := range st.Interfaces {
+			if nameMatches(pattern, st.Interfaces[i].Name) {
+				add(&st.Interfaces[i], fromConfig)
+				matched = true
+			}
+		}
+		if !matched {
+			missing = append(missing, pattern)
+		}
+	}
+	for _, index := range st.NATOutside {
+		add(st.byIndex(index), fromNAT)
+	}
+	for _, index := range append(slices.Clone(st.Default4), st.Default6...) {
+		add(st.byIndex(index), fromDefault)
+	}
+	return present, missing, sources
+}
+
+// wantedAddresses says which interfaces' addresses a reading needs when not all of them:
+// candidates (NAT44 outside, default routes) and the configured names.
+func wantedAddresses(cfg *Config) func(string, bool) bool {
+	return func(name string, candidate bool) bool {
+		return candidate || slices.ContainsFunc(cfg.WANInterfaces, func(p string) bool { return nameMatches(p, name) })
+	}
+}
+
+// shownInterface is a rule's interface as the page says it.
+func shownInterface(st *vppState, name string) string {
+	if name != roleWAN {
+		return name
+	}
+	if in := st.primary(); in != nil {
+		return "主出口 " + in.Name
+	}
+	return "主出口（没有 IPv4 默认路由）"
 }
 
 func isWAN(list []*iface, index uint32) bool {
@@ -81,9 +131,9 @@ func desiredMappings(cfg *Config, st *vppState) ([]mapping, map[int]string) {
 	problems := map[int]string{}
 	wanList, _ := wan(cfg, st)
 	for _, f := range cfg.Forwards {
-		in := st.byName(f.Interface)
+		in := st.ruleIface(f.Interface)
 		if in == nil || !isWAN(wanList, in.Index) {
-			problems[f.ID] = "接口 " + f.Interface + " 不在或不是 WAN，规则暂不生效"
+			problems[f.ID] = "接口 " + shownInterface(st, f.Interface) + " 不在或不是 WAN，规则暂不生效"
 			continue
 		}
 		protos, _ := protocols(f.Protocol, false)
@@ -97,9 +147,9 @@ func desiredMappings(cfg *Config, st *vppState) ([]mapping, map[int]string) {
 		}
 	}
 	for _, p := range cfg.Ports {
-		in := st.byName(p.Interface)
+		in := st.ruleIface(p.Interface)
 		if in == nil || !isWAN(wanList, in.Index) {
-			problems[p.ID] = "接口 " + p.Interface + " 不在或不是 WAN，规则暂不生效"
+			problems[p.ID] = "接口 " + shownInterface(st, p.Interface) + " 不在或不是 WAN，规则暂不生效"
 			continue
 		}
 		protos, _ := protocols(p.Protocol, false)
@@ -226,7 +276,7 @@ func inboundRules(cfg *Config, st *vppState, wanList []*iface, desired []mapping
 		if len(f.Sources) == 0 {
 			continue
 		}
-		in := st.byName(f.Interface)
+		in := st.ruleIface(f.Interface)
 		if in == nil || !isWAN(wanList, in.Index) {
 			continue
 		}
