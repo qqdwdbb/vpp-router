@@ -136,6 +136,13 @@ VPP 0051 改接口名时只给有发送函数的设备类改 `<名字>-tx`、`<�
 （`pppoxN` 或 `create pppoe client ... name` 给的名字）。取自插件作者 VPP 分支 `feat/pr-pppoeclient`
 的提交 50476c3c8，只改 libvnet。
 
+VPP 0052 让 ABF 在接口删除时摘掉这个接口上的策略。特性弧删接口时清掉它的特性（计数和配置），ABF 却按
+sw_if_index 留着挂载记录；之后用同一个下标新建的接口在 `show abf attach` 里还显示旧策略，ip4-unicast／
+ip6-unicast 上却没有 `abf-input`，包绕过 ABF，先查挂载记录再挂的程序也不会再挂。2026-11-29 在 RK3588
+开发板上，WAN 切换时 vpp-wireguard 为跟随新地址删掉重建一条 WireGuard 隧道（下标不变），隧道客户端本该按
+源地址策略经另一个出口走，改走主表从默认 WAN 出去。补丁注册接口增删回调，删除时逐个 detach，只改
+abf_plugin。`source-routes.py` 也会在策略列着却没有 `abf-input` 时重新挂上，没有这个补丁时也能修复。
+
 VPP 0037（NAT44-ED）和 0038（NAT44-EI）让 NAT 正确改写"校验和未完成"的包。TAP 打开
 `csum-offload` 或 `gso` 时，Linux 自己发出的 TCP/UDP 带 `NEEDS_CSUM` 进入 VPP，L4 校验和
 字段里只有伪首部的和（未取反），由下一个 TAP 或网卡补全。NAT 原来把它当完整校验和做增量
