@@ -33,6 +33,7 @@ type Options struct {
 	ConfigFile string
 	APISocket  string
 	VPPUnit    string
+	RoutesFile string
 }
 
 // Service applies one change at a time, each to VPP and the file together.
@@ -58,6 +59,10 @@ type Service struct {
 	// default routes as last applied in full.
 	primary  string
 	topology string
+	// natOutside is NAT44 outside as last read, at natAt: it changes only by hand, so the
+	// two-second check reads it every checkEvery (the dump stops the workers briefly).
+	natOutside []uint32
+	natAt      time.Time
 }
 
 func NewService(opts Options, dial func() (vppAPI, error)) (*Service, error) {
@@ -764,8 +769,14 @@ func (s *Service) tick(now time.Time) {
 	// moved: apply everything again, static mappings included, filters or not.
 	moved := false
 	if !restarted {
-		if topology, err := s.readTopology(); err == nil && topology != s.topology {
-			moved = true
+		withNAT := now.Sub(s.natAt) >= checkEvery
+		if st, err := s.readTopology(withNAT); err == nil {
+			if withNAT {
+				s.natOutside, s.natAt = st.NATOutside, now
+			} else {
+				st.NATOutside = s.natOutside
+			}
+			moved = st.topology() != s.topology
 		}
 	}
 	if restarted {
@@ -792,6 +803,7 @@ func (s *Service) tick(now time.Time) {
 		return
 	}
 	if full {
+		s.natAt = now
 		what := "applied"
 		if !restarted {
 			what = "interfaces changed: applied again"
@@ -813,18 +825,18 @@ func (s *Service) reconcileNow(light bool) error {
 		return err
 	}
 	if !light {
-		s.topology = st.topology()
+		s.topology, s.natOutside = st.topology(), st.NATOutside
 	}
 	return nil
 }
 
-func (s *Service) readTopology() (string, error) {
+func (s *Service) readTopology(nat bool) (*vppState, error) {
 	v, err := s.dial()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer v.Close()
-	return v.Topology()
+	return v.Topology(nat)
 }
 
 func (s *Service) watch() {

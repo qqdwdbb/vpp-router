@@ -54,6 +54,9 @@ IPsec 池计算（`tools/ipsec/ipsec-prefix-sync.py`）和 NAT66 核对（`tools
   但 `ipv6.wan_interface` 仍保留：WAN 跟随用它作 IPv6 IPsec 端点。
 - 整个文件只有一个 `wan_interface`（在 `ipv6` 里），面板移动 PD 时就地改它。
 - `ipsec.interfaces` 只在没有 `wan` 节时使用（没有 router.env 指出端点）。
+- `routes_file`（安装了面板时为 `/run/vpp-router-sync/routes.json`）：默认路由变化时写入 table 0 的
+  `0.0.0.0/0`、`::/0` 经过的接口，以及本进程 PID 和 CLI socket 的 inode。vpp-firewall 读它，
+  不再自己查这两条路由（那个 API 会让 worker 停一下）；写入者不在或 VPP 重启过，它就自己查。
 - `ipv6` 节其他可选项（撤销时长、IPsec 池、NAT66、主机地址）见 `deploy/ipv6/README.md`。
 - 旧的平铺格式（`router-pd-sync.json`、`pd-sync.json`）载入时自动转换；安装器重新配置时
   转换一次并删除旧文件。

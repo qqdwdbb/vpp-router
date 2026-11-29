@@ -140,9 +140,9 @@ type vppAPI interface {
 	// Static mappings only when statics: NAT44's dump holds VPP's worker barrier while it
 	// lists them all, thousands with large ranges.
 	Read(all, statics bool, wanted func(name string, candidate bool) bool) (*vppState, error)
-	// Topology reads only interfaces, NAT44 outside and the default routes: cheap enough to
-	// check every few seconds (no NAT dump, no worker barrier).
-	Topology() (string, error)
+	// Topology reads the interfaces (mp-safe), the default routes (from vpp-router-sync's
+	// file when it is current) and, when nat, NAT44 outside: no mapping dump.
+	Topology(nat bool) (*vppState, error)
 	Mapping(m mapping, add bool) error
 	// ReplaceACL creates an ACL when index is noIndex, else replaces it in place.
 	ReplaceACL(index uint32, tag string, rules []acl_types.ACLRule) (uint32, error)
@@ -154,6 +154,8 @@ type vppAPI interface {
 type realVPP struct {
 	conn *core.Connection
 	ch   api.Channel
+	// routes gives the default-route interfaces by name when another program has read them.
+	routes func() (default4, default6 []string, ok bool)
 	// mode is the NAT44 plugin VPP runs, found on first use: "ei", "ed" or "none".
 	mode string
 }
@@ -180,7 +182,7 @@ func (v *realVPP) natMode() string {
 	return v.mode
 }
 
-func dialVPP(socket string) (vppAPI, error) {
+func dialVPP(socket string, routes func() ([]string, []string, bool)) (vppAPI, error) {
 	conn, err := govpp.Connect(socket)
 	if err != nil {
 		return nil, err
@@ -191,7 +193,7 @@ func dialVPP(socket string) (vppAPI, error) {
 		return nil, err
 	}
 	ch.SetReplyTimeout(5 * time.Second)
-	return &realVPP{conn: conn, ch: ch}, nil
+	return &realVPP{conn: conn, ch: ch, routes: routes}, nil
 }
 
 func (v *realVPP) Close() {
@@ -237,8 +239,8 @@ func prefixOf(p ip_types.AddressWithPrefix) (netip.Prefix, bool) {
 	return prefix, prefix.IsValid()
 }
 
-// readTopology fills the interfaces, NAT44 outside and default routes.
-func (v *realVPP) readTopology(st *vppState) error {
+// readTopology fills the interfaces, NAT44 outside when nat, and the default routes.
+func (v *realVPP) readTopology(st *vppState, nat bool) error {
 	ifaces, err := dumpAll(v.ch, &vppif.SwInterfaceDump{SwIfIndex: interface_types.InterfaceIndex(noIndex)}, func() (*vppif.SwInterfaceDetails, api.Message) {
 		d := &vppif.SwInterfaceDetails{}
 		return d, d
@@ -250,16 +252,34 @@ func (v *realVPP) readTopology(st *vppState) error {
 		st.Interfaces = append(st.Interfaces, iface{Index: uint32(d.SwIfIndex), Name: strings.TrimRight(d.InterfaceName, "\x00")})
 	}
 	st.NAT = v.natMode() != "none"
-	if st.NAT {
+	if st.NAT && nat {
 		if st.NATOutside, err = v.natOutside(); err != nil {
 			return err
 		}
 	}
+	if v.routes != nil {
+		if default4, default6, ok := v.routes(); ok {
+			st.Default4, st.Default6 = st.indexes(default4), st.indexes(default6)
+			return nil
+		}
+	}
+	// ip_route_lookup is not mp-safe: each one stops the workers briefly.
 	if st.Default4, err = v.defaultPaths(false); err != nil {
 		return err
 	}
 	st.Default6, err = v.defaultPaths(true)
 	return err
+}
+
+// indexes are the interfaces' indexes, in order, skipping names VPP does not have.
+func (s *vppState) indexes(names []string) []uint32 {
+	var out []uint32
+	for _, name := range names {
+		if in := s.byName(name); in != nil && !slices.Contains(out, in.Index) {
+			out = append(out, in.Index)
+		}
+	}
+	return out
 }
 
 // defaultPaths are the interfaces of table 0's default route, none when there is no route.
@@ -282,17 +302,17 @@ func (v *realVPP) defaultPaths(is6 bool) ([]uint32, error) {
 	return out, nil
 }
 
-func (v *realVPP) Topology() (string, error) {
+func (v *realVPP) Topology(nat bool) (*vppState, error) {
 	st := &vppState{}
-	if err := v.readTopology(st); err != nil {
-		return "", err
+	if err := v.readTopology(st, nat); err != nil {
+		return nil, err
 	}
-	return st.topology(), nil
+	return st, nil
 }
 
 func (v *realVPP) Read(all, statics bool, wanted func(string, bool) bool) (*vppState, error) {
 	st := &vppState{Lists: map[uint32]aclList{}, Statics: statics}
-	if err := v.readTopology(st); err != nil {
+	if err := v.readTopology(st, true); err != nil {
 		return nil, err
 	}
 	var err error

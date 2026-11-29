@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -34,14 +35,21 @@ type fakeVPP struct {
 	reads, staticReads int
 	// default4 and default6 are the interfaces of table 0's default routes.
 	default4, default6 []uint32
+	// topologies counts the two-second checks, natReads those that dumped NAT44 outside.
+	topologies, natReads int
 }
 
-func (f *fakeVPP) Topology() (string, error) {
-	st := &vppState{NATOutside: slices.Clone(f.outside), Default4: slices.Clone(f.default4), Default6: slices.Clone(f.default6)}
+func (f *fakeVPP) Topology(nat bool) (*vppState, error) {
+	f.topologies++
+	st := &vppState{Default4: slices.Clone(f.default4), Default6: slices.Clone(f.default6)}
+	if nat {
+		f.natReads++
+		st.NATOutside = slices.Clone(f.outside)
+	}
 	for _, in := range f.ifaces {
 		st.Interfaces = append(st.Interfaces, iface{Index: in.Index, Name: in.Name})
 	}
-	return st.topology(), nil
+	return st, nil
 }
 
 func newFake() *fakeVPP {
@@ -351,7 +359,8 @@ func TestPeriodicCheckAndPageSkipStaticDumps(t *testing.T) {
 	}
 	s.mu.Lock()
 	s.applied = fileStamp{Ino: 1, Ctime: 1}
-	s.topology, _ = f.Topology()
+	st, _ := f.Topology(true)
+	s.topology, s.natOutside, s.natAt = st.topology(), st.NATOutside, now
 	s.mu.Unlock()
 	// The periodic check: no static dump, nothing re-added, the ACL kept up.
 	reads, statics, calls := f.reads, f.staticReads, f.calls
@@ -845,5 +854,70 @@ func TestWANRoleMigrationAndFollow(t *testing.T) {
 	s.tick(now.Add(2 * watchEvery))
 	if s.cfg.Forwards[1].Interface != "pppoe0" {
 		t.Fatal("migrated twice")
+	}
+}
+
+// The two-second check dumps NAT44 outside only every checkEvery; an exit set by hand is
+// still picked up then, with no filter configured.
+func TestTopologyCheckReadsNATOutsideSeldom(t *testing.T) {
+	f := newFake()
+	f.ifaces = append(f.ifaces, iface{Index: 4, Name: "pppoe0", Addrs: []netip.Prefix{netip.MustParsePrefix("198.51.100.2/32")}})
+	s := newTestService(t, f)
+	now := time.Unix(1000, 0)
+	s.cfg.Ports = []Port{{ID: 1, Protocol: "udp", Interface: "pppoe0", Port: 51820}}
+	s.cfg.NextID = 2
+	s.tick(now)
+	if len(f.ours()) != 0 {
+		t.Fatal("a port on a non-WAN interface was applied")
+	}
+	nat := f.natReads
+	f.outside = []uint32{2, 4}
+	for i := 1; i < int(checkEvery/watchEvery); i++ {
+		s.tick(now.Add(time.Duration(i) * watchEvery))
+	}
+	if f.natReads != nat || len(f.ours()) != 0 {
+		t.Fatalf("NAT44 outside dumped %d times in the first %v", f.natReads-nat, checkEvery)
+	}
+	s.tick(now.Add(checkEvery))
+	if f.natReads != nat+1 || len(f.ours()) != 1 || f.ours()[0].ExternalIf != 4 {
+		t.Fatalf("after %v: %d dumps, ours %+v", checkEvery, f.natReads-nat, f.ours())
+	}
+}
+
+func TestRoutesFile(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "cli.sock")
+	if err := os.WriteFile(socket, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(socket)
+	inode := info.Sys().(*syscall.Stat_t).Ino
+	cmdline, _ := os.ReadFile("/proc/self/cmdline")
+	saved := routesWriters
+	defer func() { routesWriters = saved }()
+	routesWriters = []string{filepath.Base(strings.SplitN(string(cmdline), "\x00", 2)[0])}
+	path := filepath.Join(dir, "routes.json")
+	write := func(r routesFile) {
+		data, _ := json.Marshal(r)
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(routesFile{PID: os.Getpid(), CLISocket: socket, CLIInode: uint64(inode), Default4: []string{"pppoe0"}, Default6: []string{"pppoe0", "port0.100"}})
+	if d4, d6, ok := readRoutes(path); !ok || !slices.Equal(d4, []string{"pppoe0"}) || len(d6) != 2 {
+		t.Fatalf("current file: %v %v %v", d4, d6, ok)
+	}
+	// VPP restarted (another socket inode) or the writer is gone: ask VPP.
+	write(routesFile{PID: os.Getpid(), CLISocket: socket, CLIInode: uint64(inode) + 1})
+	if _, _, ok := readRoutes(path); ok {
+		t.Fatal("trusted a file from an earlier VPP run")
+	}
+	routesWriters = []string{"router-sync"}
+	write(routesFile{PID: os.Getpid(), CLISocket: socket, CLIInode: uint64(inode)})
+	if _, _, ok := readRoutes(path); ok {
+		t.Fatal("trusted a file whose writer is not running")
+	}
+	if _, _, ok := readRoutes(""); ok {
+		t.Fatal("no file configured")
 	}
 }

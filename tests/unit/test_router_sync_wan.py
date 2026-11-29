@@ -43,6 +43,34 @@ class SnapshotTests(unittest.TestCase):
             ' runtime ipv6cp-link-local local fe80::1 peer fe80::2\n', 'pppoe0'), ('7', 'fe80::1'))
 
 
+class RoutesFileTests(unittest.TestCase):
+    def test_all_paths_of_both_families_written_only_on_change(self):
+        from routersync import daemon
+        v4 = route('pppoe0') + '    [1] ipv4 via 192.0.2.9 wan0: mtu:1500\nipv4-VRF:1,\n forwarding:\n ipv4 via 1.1.1.1 wg0: \n'
+        v6 = ('ipv6-VRF:0, fib_index:0\n::/0\n  forwarding:\n    [0] ipv6 via fe80::1 pppoe0: mtu:1492\n')
+        self.assertEqual(s.default_interfaces(v4, 4), ['pppoe0', 'wan0'])
+        self.assertEqual(s.default_interfaces(v6, 6), ['pppoe0'])
+        self.assertEqual(s.default_interfaces('ipv6-VRF:0,\n forwarding:\n [0] dpo-drop ip6\n', 6), [])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            socket = root / 'cli.sock'
+            socket.touch()
+            replies = {'show ip fib 0.0.0.0/0': v4, 'show ip6 fib ::/0': v6}
+            d = daemon.Daemon({'vpp_socket': str(socket), 'state_file': '/run/test-sync/state.json',
+                               'routes_file': str(root / 'routes.json')}, replies.get)
+            d.state_path = root / 'state.json'
+            d.sync(0)
+            written = json.loads(d.routes_path.read_text())
+            self.assertEqual((written['default4'], written['default6']), (['pppoe0', 'wan0'], ['pppoe0']))
+            self.assertEqual(written['cli_inode'], socket.stat().st_ino)
+            stamp = d.routes_path.stat().st_mtime_ns
+            d.sync(1)
+            self.assertEqual(d.routes_path.stat().st_mtime_ns, stamp)
+            replies['show ip fib 0.0.0.0/0'] = route('wan0')
+            d.sync(2)
+            self.assertEqual(json.loads(d.routes_path.read_text())['default4'], ['wan0'])
+
+
 class WANSyncTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

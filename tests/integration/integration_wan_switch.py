@@ -214,6 +214,8 @@ plugins {{ path {plugins} plugin default {{ disable }}
         self.units.append(unit)
         command = [str(binary), '--api-socket', str(self.root / 'api.sock'),
                    '--socket', str(self.root / (name + '.sock')), '--vpp-unit', 'vpp-router.service', *extra]
+        if name == 'firewall':
+            command += ['--routes-file', str(self.root / 'routes.json')]
         Path('/run/systemd/system', unit).write_text('[Service]\nType=exec\nExecStart=' + shlex.join(command) + '\n')
         run('systemctl', 'daemon-reload')
         run('systemctl', 'start', unit)
@@ -238,6 +240,7 @@ plugins {{ path {plugins} plugin default {{ disable }}
         pd = self.root / 'router-sync.json'
         self.write_json(pd, dict(vpp_socket=str(self.root / 'cli.sock'),
             state_file=f'/run/wan-switch-pd-{os.getpid()}/state.json', interval_seconds=1,
+            routes_file=str(self.root / 'routes.json'),
             wan=dict(config_dir=str(self.conf), state_dir=f'/run/wan-switch-pd-{os.getpid()}/wan', **units),
             ipsec=dict(command=['bash', str(self.alias_script)]),
             ipv6=dict(enabled=False, wan_interface=self.wan, lan_interface='loop0', prefix_group='wan-pd',
@@ -310,6 +313,8 @@ plugins {{ path {plugins} plugin default {{ disable }}
         rules = json.loads((self.conf / 'firewall.json').read_text())
         assert rules['forwards'][0]['interface'] == '@wan', 'firewall.json was rewritten'
         assert self.firewall()['primary'] == self.wan
+        routes = json.loads((self.root / 'routes.json').read_text())
+        assert routes['default4'] == [self.wan], routes
         store = json.loads((self.conf / 'wireguard/wireguard.json').read_text())['configs'][0]
         assert store['source'] == address and store['source_interface'] == self.wan
         self.report.append(dict(phase=label, wan=self.wan, address=address,
@@ -361,7 +366,8 @@ plugins {{ path {plugins} plugin default {{ disable }}
         pd = self.root / 'router-sync.json'
         state = Path(f'/run/wan-switch-pd-{os.getpid()}/state.json')
         self.write_json(pd, dict(vpp_socket=str(self.root / 'cli.sock'), state_file=str(state),
-            interval_seconds=1, wan=dict(config_dir=str(self.conf), state_dir=str(state.parent / 'wan')),
+            interval_seconds=1, routes_file=str(self.root / 'routes.json'),
+            wan=dict(config_dir=str(self.conf), state_dir=str(state.parent / 'wan')),
             ipv6=dict(enabled=True, pppoe_pd=True, wan_interface='pppoe0', lan_interface='loop0',
                       prefix_group='wan-pd', withdraw_seconds=12, ra_max_interval_seconds=10,
                       deprecate_seconds=40, deprecate_max_seconds=40, deprecate_refresh_seconds=15)))

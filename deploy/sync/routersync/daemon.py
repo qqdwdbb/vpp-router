@@ -9,6 +9,7 @@ import argparse
 import fcntl
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import signal
@@ -17,7 +18,7 @@ import sys
 import threading
 import time
 
-from . import config as configuration, migrate
+from . import config as configuration, migrate, snapshot as snap
 from .ipsec import IpsecEndpoint
 from .ipv6 import Prefixes
 from .snapshot import Snapshot
@@ -38,6 +39,9 @@ class Daemon:
         self.status = saved or None
         self.generation = saved.get('vpp_generation')
         self.failures = []
+        # Default routes for vpp-firewall, so it does not query VPP for them again.
+        self.routes_path = Path(config['routes_file']) if config.get('routes_file') else None
+        self.routes = None
         ipv6 = config.get('ipv6') or {}
         wan = saved.get('wan') or {}
         follow = wan.get('follow', wan if 'interface' in wan else None)
@@ -70,6 +74,8 @@ class Daemon:
                 if on_failure:
                     on_failure()
                 return None
+        if self.routes_path:
+            attempt('routes', lambda: self.publish_routes(snapshot))
         # IPv4 WAN follow first: it rewrites router.env, which names the IPsec endpoints.
         wan = {}
         if self.wan:
@@ -91,6 +97,24 @@ class Daemon:
                 status.update(result)
         self.failures = failures
         return self.save_status(status)
+
+    def publish_routes(self, snapshot):
+        """Write table 0's default-route interfaces when they change.
+
+        pid and the CLI socket's inode let a reader tell a file from a stopped
+        synchroniser or an earlier VPP run, and query VPP itself then.
+        """
+        routes = {'pid': os.getpid(), 'cli_socket': self.config['vpp_socket'], 'cli_inode': snapshot.generation,
+                  'default4': snap.default_interfaces(snapshot.default4, 4),
+                  'default6': snap.default_interfaces(snapshot.default6, 6)}
+        if routes == self.routes:
+            return
+        temporary = self.routes_path.with_suffix('.tmp')
+        self.routes_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_text(json.dumps(routes) + '\n')
+        temporary.chmod(0o644)
+        temporary.replace(self.routes_path)
+        self.routes = routes
 
     def save_status(self, status):
         # Volatile state changes only; lease polling never writes /var/lib.
