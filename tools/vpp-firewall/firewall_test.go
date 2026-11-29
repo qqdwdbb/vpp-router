@@ -32,6 +32,16 @@ type fakeVPP struct {
 	noACL    bool
 	// reads counts readings, staticReads those that dumped the static mappings.
 	reads, staticReads int
+	// default4 and default6 are the interfaces of table 0's default routes.
+	default4, default6 []uint32
+}
+
+func (f *fakeVPP) Topology() (string, error) {
+	st := &vppState{NATOutside: slices.Clone(f.outside), Default4: slices.Clone(f.default4), Default6: slices.Clone(f.default6)}
+	for _, in := range f.ifaces {
+		st.Interfaces = append(st.Interfaces, iface{Index: in.Index, Name: in.Name})
+	}
+	return st.topology(), nil
 }
 
 func newFake() *fakeVPP {
@@ -78,7 +88,8 @@ func (f *fakeVPP) Read(all, statics bool, wanted func(string, bool) bool) (*vppS
 	if statics {
 		f.staticReads++
 	}
-	st := &vppState{NAT: true, ACL: !f.noACL, NATOutside: slices.Clone(f.outside), Statics: statics, Lists: map[uint32]aclList{}}
+	st := &vppState{NAT: true, ACL: !f.noACL, NATOutside: slices.Clone(f.outside), Statics: statics, Lists: map[uint32]aclList{},
+		Default4: slices.Clone(f.default4), Default6: slices.Clone(f.default6)}
 	for _, m := range f.mappings {
 		if statics || m.Identity {
 			st.Mappings = append(st.Mappings, m)
@@ -86,7 +97,8 @@ func (f *fakeVPP) Read(all, statics bool, wanted func(string, bool) bool) (*vppS
 	}
 	for _, in := range f.ifaces {
 		copy := iface{Index: in.Index, Name: in.Name}
-		if all || wanted(in.Name, slices.Contains(f.outside, in.Index)) {
+		candidate := slices.Contains(f.outside, in.Index) || slices.Contains(f.default4, in.Index) || slices.Contains(f.default6, in.Index)
+		if all || wanted(in.Name, candidate) {
 			copy.Addrs = slices.Clone(in.Addrs)
 		}
 		st.Interfaces = append(st.Interfaces, copy)
@@ -339,6 +351,7 @@ func TestPeriodicCheckAndPageSkipStaticDumps(t *testing.T) {
 	}
 	s.mu.Lock()
 	s.applied = fileStamp{Ino: 1, Ctime: 1}
+	s.topology, _ = f.Topology()
 	s.mu.Unlock()
 	// The periodic check: no static dump, nothing re-added, the ACL kept up.
 	reads, statics, calls := f.reads, f.staticReads, f.calls
@@ -725,5 +738,112 @@ func TestHandler(t *testing.T) {
 	var state State
 	if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil || len(state.Forwards) != 1 || state.Forwards[0].InternalPort != 443 || !state.AllowPing {
 		t.Fatalf("%v %s", err, w.Body)
+	}
+}
+
+// An uplink the configured list does not name (a new PPPoE session carrying ::/0) is still
+// filtered: the list only adds, and default routes' interfaces are always WAN.
+func TestWANSetGrowsWithDefaultRoutesAndPatterns(t *testing.T) {
+	f := newFake()
+	f.ifaces = append(f.ifaces, iface{Index: 4, Name: "pppoe0", Addrs: []netip.Prefix{netip.MustParsePrefix("2001:db8:80::1/64")}})
+	f.default6 = []uint32{4}
+	s := newTestService(t, f)
+	s.cfg.WANInterfaces = []string{"port0.100"}
+	if _, err := s.SetIPv6Firewall(true, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	in := f.aclByTag(aclInTag)
+	if in == nil || !slices.Contains(f.lists[4].Input, in.Index) || !slices.Contains(f.lists[2].Input, in.Index) {
+		t.Fatalf("pppoe0 unfiltered: lists %+v", f.lists)
+	}
+	state := s.State()
+	var sources []string
+	for _, w := range state.WAN {
+		if w.Name == "pppoe0" {
+			sources = w.Sources
+		}
+	}
+	if !slices.Equal(sources, []string{fromDefault}) {
+		t.Fatalf("pppoe0 sources %v in %+v", sources, state.WAN)
+	}
+	// A pattern adds the tunnel, an exclusion takes it out again.
+	s.cfg.WANInterfaces = []string{"port0.*", "wg*"}
+	st, _ := f.Read(true, false, nil)
+	if list, missing := wan(s.cfg, st); len(list) != 3 || len(missing) != 0 {
+		t.Fatalf("patterns: %d WAN, missing %v", len(list), missing)
+	}
+	s.cfg.WANExclude = []string{"wg100"}
+	if list, _ := wan(s.cfg, st); len(list) != 2 || slices.ContainsFunc(list, func(in *iface) bool { return in.Name == "wg100" }) {
+		t.Fatalf("exclude: %+v", list)
+	}
+}
+
+// VPP drops an interface's mappings with it. Recreated under the same name it has a new
+// index, and the forwards come back without a VPP restart, with no filter configured.
+func TestRecreatedInterfaceGetsMappingsBack(t *testing.T) {
+	f := newFake()
+	f.default4 = []uint32{2}
+	s := newTestService(t, f)
+	now := time.Unix(1000, 0)
+	if _, err := s.AddForward(Forward{Protocol: "tcp", ExternalPort: 8080, InternalIP: "10.61.30.10"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if s.cfg.Forwards[0].Interface != roleWAN {
+		t.Fatalf("a forward on the primary WAN stored %q", s.cfg.Forwards[0].Interface)
+	}
+	s.tick(now)
+	f.mappings = slices.DeleteFunc(f.mappings, func(m mapping) bool { return m.ExternalIf == 2 || m.ExternalIP.Is4() })
+	f.ifaces[1].Index = 7
+	f.outside, f.default4 = []uint32{7}, []uint32{7}
+	s.tick(now.Add(watchEvery))
+	ours := f.ours()
+	if len(ours) != 1 || ours[0].ExternalIf != 7 {
+		t.Fatalf("after recreation: %+v", ours)
+	}
+	// Settled: an unchanged topology does not apply again.
+	calls := f.calls
+	s.tick(now.Add(2 * watchEvery))
+	if f.calls != calls {
+		t.Fatalf("%d calls with nothing changed", f.calls-calls)
+	}
+}
+
+// Rules on the primary WAN become @wan once and then follow it to a new uplink; a rule on
+// another interface keeps its interface.
+func TestWANRoleMigrationAndFollow(t *testing.T) {
+	f := newFake()
+	f.default4 = []uint32{2}
+	f.outside = []uint32{2, 3}
+	s := newTestService(t, f)
+	s.cfg.Forwards = []Forward{
+		{ID: 1, Protocol: "tcp", Interface: "port0.100", ExternalPort: 8080, InternalIP: "10.61.30.10", InternalPort: 80},
+		{ID: 2, Protocol: "tcp", Interface: "wg100", ExternalPort: 8081, InternalIP: "10.61.30.11", InternalPort: 80},
+	}
+	s.cfg.NextID = 3
+	now := time.Unix(1000, 0)
+	s.tick(now)
+	saved, err := loadConfig(s.opts.ConfigFile)
+	if err != nil || !saved.WANRoleMigrated || saved.Forwards[0].Interface != roleWAN || saved.Forwards[1].Interface != "wg100" {
+		t.Fatalf("migration: %+v %v", saved, err)
+	}
+	// PPPoE dials and takes the default: the @wan forward moves, the wg100 one stays.
+	f.ifaces = append(f.ifaces, iface{Index: 4, Name: "pppoe0", Addrs: []netip.Prefix{netip.MustParsePrefix("198.51.100.2/32")}})
+	f.outside, f.default4 = []uint32{2, 3, 4}, []uint32{4}
+	s.tick(now.Add(watchEvery))
+	at := map[uint16]uint32{}
+	for _, m := range f.ours() {
+		at[m.ExternalPort] = m.ExternalIf
+	}
+	if at[8080] != 4 || at[8081] != 3 {
+		t.Fatalf("after the switch: %v", at)
+	}
+	if state := s.State(); state.Primary != "pppoe0" {
+		t.Fatalf("primary %q", state.Primary)
+	}
+	// Migration happens once: a rule pinned to the primary by name later stays pinned.
+	s.cfg.Forwards[1].Interface = "pppoe0"
+	s.tick(now.Add(2 * watchEvery))
+	if s.cfg.Forwards[1].Interface != "pppoe0" {
+		t.Fatal("migrated twice")
 	}
 }

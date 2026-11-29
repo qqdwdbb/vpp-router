@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,6 +69,51 @@ type vppState struct {
 	Mappings []mapping
 	ACLs     []aclEntry
 	Lists    map[uint32]aclList
+	// Default4 and Default6 are the interfaces table 0's 0.0.0.0/0 and ::/0 leave by, in
+	// path order. Gate's default exit uses the /1 halves and leaves these alone.
+	Default4, Default6 []uint32
+	// Previous names the primary WAN chosen before, kept while it still carries the default.
+	Previous string
+}
+
+// roleWAN in a rule's interface means the primary WAN: whichever interface the IPv4 default
+// route leaves by, so a rule follows a switch between DHCP and PPPoE without being edited.
+const roleWAN = "@wan"
+
+// primary is the interface the IPv4 default leaves by: the previous one while it is still a
+// path, else the first path.
+func (s *vppState) primary() *iface {
+	for _, index := range s.Default4 {
+		if in := s.byIndex(index); in != nil && in.Name == s.Previous {
+			return in
+		}
+	}
+	for _, index := range s.Default4 {
+		if in := s.byIndex(index); in != nil {
+			return in
+		}
+	}
+	return nil
+}
+
+// ruleIface is the interface a rule names, resolving roleWAN.
+func (s *vppState) ruleIface(name string) *iface {
+	if name == roleWAN {
+		return s.primary()
+	}
+	return s.byName(name)
+}
+
+// topology is what decides which interfaces are WAN and where mappings go. When it changes
+// (an interface is created, deleted or recreated with a new index, NAT44 outside or a default
+// route moves), everything is applied again, static mappings included.
+func (s *vppState) topology() string {
+	var b strings.Builder
+	for _, in := range s.Interfaces {
+		fmt.Fprintf(&b, "%d=%s;", in.Index, in.Name)
+	}
+	fmt.Fprintf(&b, "|nat%v|v4%v|v6%v", s.NATOutside, s.Default4, s.Default6)
+	return b.String()
 }
 
 func (s *vppState) byName(name string) *iface {
@@ -93,7 +139,10 @@ type vppAPI interface {
 	// Read reads the state; addresses for every interface when all, else for wanted only.
 	// Static mappings only when statics: NAT44's dump holds VPP's worker barrier while it
 	// lists them all, thousands with large ranges.
-	Read(all, statics bool, wanted func(name string, natOutside bool) bool) (*vppState, error)
+	Read(all, statics bool, wanted func(name string, candidate bool) bool) (*vppState, error)
+	// Topology reads only interfaces, NAT44 outside and the default routes: cheap enough to
+	// check every few seconds (no NAT dump, no worker barrier).
+	Topology() (string, error)
 	Mapping(m mapping, add bool) error
 	// ReplaceACL creates an ACL when index is noIndex, else replaces it in place.
 	ReplaceACL(index uint32, tag string, rules []acl_types.ACLRule) (uint32, error)
@@ -188,35 +237,76 @@ func prefixOf(p ip_types.AddressWithPrefix) (netip.Prefix, bool) {
 	return prefix, prefix.IsValid()
 }
 
-func (v *realVPP) Read(all, statics bool, wanted func(string, bool) bool) (*vppState, error) {
-	st := &vppState{Lists: map[uint32]aclList{}, Statics: statics}
+// readTopology fills the interfaces, NAT44 outside and default routes.
+func (v *realVPP) readTopology(st *vppState) error {
 	ifaces, err := dumpAll(v.ch, &vppif.SwInterfaceDump{SwIfIndex: interface_types.InterfaceIndex(noIndex)}, func() (*vppif.SwInterfaceDetails, api.Message) {
 		d := &vppif.SwInterfaceDetails{}
 		return d, d
 	})
 	if err != nil {
-		return nil, fmt.Errorf("读取接口：%w", err)
+		return fmt.Errorf("读取接口：%w", err)
 	}
 	for _, d := range ifaces {
 		st.Interfaces = append(st.Interfaces, iface{Index: uint32(d.SwIfIndex), Name: strings.TrimRight(d.InterfaceName, "\x00")})
 	}
-
 	st.NAT = v.natMode() != "none"
 	if st.NAT {
 		if st.NATOutside, err = v.natOutside(); err != nil {
-			return nil, err
+			return err
 		}
+	}
+	if st.Default4, err = v.defaultPaths(false); err != nil {
+		return err
+	}
+	st.Default6, err = v.defaultPaths(true)
+	return err
+}
+
+// defaultPaths are the interfaces of table 0's default route, none when there is no route.
+func (v *realVPP) defaultPaths(is6 bool) ([]uint32, error) {
+	reply := &ip.IPRouteLookupReply{}
+	if err := v.ch.SendRequest(&ip.IPRouteLookup{TableID: 0, Exact: 1, Prefix: anyPrefix(is6)}).ReceiveReply(reply); err != nil {
+		// VPP answers a missing exact route with an error value: no default route.
+		var vppErr api.VPPApiError
+		if errors.As(err, &vppErr) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("读取默认路由：%w", err)
+	}
+	var out []uint32
+	for _, path := range reply.Route.Paths {
+		if path.SwIfIndex != noIndex && !slices.Contains(out, path.SwIfIndex) {
+			out = append(out, path.SwIfIndex)
+		}
+	}
+	return out, nil
+}
+
+func (v *realVPP) Topology() (string, error) {
+	st := &vppState{}
+	if err := v.readTopology(st); err != nil {
+		return "", err
+	}
+	return st.topology(), nil
+}
+
+func (v *realVPP) Read(all, statics bool, wanted func(string, bool) bool) (*vppState, error) {
+	st := &vppState{Lists: map[uint32]aclList{}, Statics: statics}
+	if err := v.readTopology(st); err != nil {
+		return nil, err
+	}
+	var err error
+	if st.NAT {
 		if st.Mappings, err = v.mappings(statics); err != nil {
 			return nil, err
 		}
 	}
 	for i := range st.Interfaces {
 		in := &st.Interfaces[i]
-		outside := false
-		for _, index := range st.NATOutside {
-			outside = outside || index == in.Index
-		}
-		if !all && !wanted(in.Name, outside) {
+		// A candidate WAN: NAT44 outside or a default route's interface.
+		candidate := slices.Contains(st.NATOutside, in.Index) || slices.Contains(st.Default4, in.Index) ||
+			slices.Contains(st.Default6, in.Index)
+		if !all && !wanted(in.Name, candidate) {
 			continue
 		}
 		for _, is6 := range []bool{false, true} {

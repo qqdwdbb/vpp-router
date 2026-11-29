@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -60,8 +61,14 @@ type IPv6Rule struct {
 
 // Config is /etc/vpp/firewall.json.
 type Config struct {
-	// WANInterfaces overrides the WAN: by default, the interfaces NAT44 translates for.
-	WANInterfaces []string      `json:"wan_interfaces,omitempty"`
+	// WANInterfaces adds WAN interfaces, by name or shell pattern (pppoe*), to those that
+	// always are: NAT44 outside and the interfaces table 0's default routes leave by.
+	WANInterfaces []string `json:"wan_interfaces,omitempty"`
+	// WANExclude takes interfaces out of the WAN, by name or pattern, for a default route
+	// that is not an uplink.
+	WANExclude []string `json:"wan_exclude,omitempty"`
+	// WANRoleMigrated: rules naming the primary WAN were changed to @wan once.
+	WANRoleMigrated bool `json:"wan_role_migrated,omitempty"`
 	BlockPing     bool          `json:"block_ping"`
 	IPv6Firewall  bool          `json:"ipv6_firewall"`
 	Forwards      []Forward     `json:"forwards"`
@@ -85,6 +92,11 @@ func loadConfig(path string) (*Config, error) {
 	}
 	if err := validateFilters(cfg); err != nil {
 		return nil, err
+	}
+	for _, pattern := range append(slices.Clone(cfg.WANInterfaces), cfg.WANExclude...) {
+		if _, err := filepath.Match(pattern, ""); err != nil || pattern == "" || strings.ContainsAny(pattern, " \t\n/") {
+			return nil, fmt.Errorf("%s: invalid WAN interface pattern %q", path, pattern)
+		}
 	}
 	if cfg.NextID < 1 {
 		cfg.NextID = 1

@@ -49,7 +49,7 @@ def wait(test, label, seconds=35):
 ECHO = '''
 import socket,sys,threading
 def serve(port):
- s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.bind((sys.argv[1],port))
+ s=socket.socket(socket.AF_INET6 if ':' in sys.argv[1] else socket.AF_INET,socket.SOCK_DGRAM);s.bind((sys.argv[1],port))
  while True:
   data,peer=s.recvfrom(4096);s.sendto(data,peer)
 for port in sys.argv[2:]:threading.Thread(target=serve,args=(int(port),),daemon=True).start()
@@ -57,11 +57,11 @@ threading.Event().wait()
 '''
 QUERY = '''
 import socket,sys
-s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.settimeout(2)
+s=socket.socket(socket.AF_INET6 if ':' in sys.argv[1] else socket.AF_INET,socket.SOCK_DGRAM);s.settimeout(2)
 payload=bytes(4)+b'wan-switch-control-probe'*3
 s.sendto(payload,(sys.argv[1],int(sys.argv[2])))
 data,peer=s.recvfrom(4096)
-assert data==payload and peer==(sys.argv[1],int(sys.argv[2]))
+assert data==payload and peer[:2]==(sys.argv[1],int(sys.argv[2]))
 print('UDP response verified')
 '''
 
@@ -209,19 +209,32 @@ plugins {{ path {plugins} plugin default {{ disable }}
     def current_address(self, wan):
         return next(iter(self.snap['up_addresses'](self.cli('show interface address'), wan, 4)), '')
 
+    def start_unit(self, name, binary, extra):
+        unit = f'wan-switch-{name}-{os.getpid()}.service'
+        self.units.append(unit)
+        command = [str(binary), '--api-socket', str(self.root / 'api.sock'),
+                   '--socket', str(self.root / (name + '.sock')), '--vpp-unit', 'vpp-router.service', *extra]
+        Path('/run/systemd/system', unit).write_text('[Service]\nType=exec\nExecStart=' + shlex.join(command) + '\n')
+        run('systemctl', 'daemon-reload')
+        run('systemctl', 'start', unit)
+        return unit
+
+    def firewall(self, action=None, body=None):
+        url = 'http://localhost/firewall' + ('/' + action if action else '')
+        command = ['curl', '--silent', '--show-error', '--unix-socket', str(self.root / 'firewall.sock')]
+        if action:
+            command += ['-X', 'POST', '-H', 'Content-Type: application/json', '--data', json.dumps(body or {})]
+        value = json.loads(run(*command, url))
+        if value.get('error'):
+            raise RuntimeError('firewall ' + str(action) + ': ' + value['error'])
+        return value
+
     def start_clients(self):
         units = {}
-        for name, binary, extra in [
-            ('wireguard', self.args.wireguard, ['--config-dir', str(self.conf / 'wireguard'), '--exits-file', str(self.root / 'exits.json')]),
-            ('firewall', self.args.firewall, ['--config', str(self.conf / 'firewall.json')])]:
-            unit = f'wan-switch-{name}-{os.getpid()}.service'
-            self.units.append(unit)
-            units[name + '_unit'] = unit
-            command = [str(binary), '--api-socket', str(self.root / 'api.sock'),
-                       '--socket', str(self.root / (name + '.sock')), '--vpp-unit', 'vpp-router.service', *extra]
-            Path('/run/systemd/system', unit).write_text('[Service]\nType=exec\nExecStart=' + shlex.join(command) + '\n')
-            run('systemctl', 'daemon-reload')
-            run('systemctl', 'start', unit)
+        units['wireguard_unit'] = self.start_unit('wireguard', self.args.wireguard,
+            ['--config-dir', str(self.conf / 'wireguard'), '--exits-file', str(self.root / 'exits.json')])
+        # Not restarted by router-sync: vpp-firewall follows the WAN itself.
+        self.start_unit('firewall', self.args.firewall, ['--config', str(self.conf / 'firewall.json')])
         pd = self.root / 'router-sync.json'
         self.write_json(pd, dict(vpp_socket=str(self.root / 'cli.sock'),
             state_file=f'/run/wan-switch-pd-{os.getpid()}/state.json', interval_seconds=1,
@@ -237,6 +250,10 @@ plugins {{ path {plugins} plugin default {{ disable }}
             '--router-env', str(self.conf / 'router.env'), '--pd-sync', str(pd), '--pd-sync-unit', '',
             '--vpp-unit', ''])
         wait(lambda: (self.root / 'interfaces.sock').exists(), 'panel API')
+        # The forward written on the primary WAN becomes @wan once and then follows it.
+        rules = self.conf / 'firewall.json'
+        wait(lambda: json.loads(rules.read_text()).get('wan_role_migrated'), 'firewall @wan migration')
+        assert json.loads(rules.read_text())['forwards'][0]['interface'] == '@wan', rules.read_text()
 
     def panel(self, action, body=None):
         result = run('curl', '--silent', '--show-error', '--unix-socket', str(self.root / 'interfaces.sock'),
@@ -290,6 +307,9 @@ plugins {{ path {plugins} plugin default {{ disable }}
             assert '10.63.40.1' in neighbors and 'FAILED' not in neighbors
         finally:
             self.stop(ike)
+        rules = json.loads((self.conf / 'firewall.json').read_text())
+        assert rules['forwards'][0]['interface'] == '@wan', 'firewall.json was rewritten'
+        assert self.firewall()['primary'] == self.wan
         store = json.loads((self.conf / 'wireguard/wireguard.json').read_text())['configs'][0]
         assert store['source'] == address and store['source_interface'] == self.wan
         self.report.append(dict(phase=label, wan=self.wan, address=address,
@@ -358,7 +378,8 @@ plugins {{ path {plugins} plugin default {{ disable }}
                                     pool=status.get('pool_prefix'), wan=status['wan']['follow']['status']))
             print(json.dumps(self.report[-1]), flush=True)
             return address
-        check('ipv6-pppoe-initial', '2001:db8:4500:')
+        lan = check('ipv6-pppoe-initial', '2001:db8:4500:')
+        self.ipv6_firewall(lan)
         session = re.search(r'session-id (\d+)', self.cli('show pppoe client detail'))[1]
         # Drop the session from the server side: the client redials with a new
         # session and IPv6CP link-local, and pd-sync must rebind DHCPv6-PD.
@@ -379,6 +400,35 @@ plugins {{ path {plugins} plugin default {{ disable }}
         wait(lambda: self.lan_addresses('2001:db8:4500:') and all(self.lan_addresses('2001:db8:4500:').values()),
              'old prefix deprecated', 60)
         self.report.append(dict(phase='ipv6-pppoe-old-deprecated', addresses=self.lan_addresses('2001:db8:4500:')))
+        print(json.dumps(self.report[-1]), flush=True)
+
+    def ipv6_firewall(self, lan):
+        """The IPv6 firewall covers pppoe0 although the file names only the access interface."""
+        self.write_json(self.conf / 'firewall.json', {'wan_interfaces': ['host-wan-v'], 'ipv6_firewall': True,
+                                                      'forwards': [], 'ports': [], 'next_id': 1})
+        self.start_unit('firewall', self.args.firewall, ['--config', str(self.conf / 'firewall.json')])
+        # ICMPv6 echo is allowed by default; an unsolicited UDP datagram is what must stop.
+        self.spawn('lan-echo6', ['ip', 'netns', 'exec', self.names['lan'], sys.executable, '-u', '-c', ECHO, lan, '9006'])
+        def inbound():
+            return subprocess.run(['ip', 'netns', 'exec', self.names['isp'], sys.executable, '-c', QUERY, lan, '9006'],
+                                  capture_output=True, timeout=10).returncode == 0
+        def sources():
+            state = self.firewall()
+            return state['acl_applied'] and {w['name']: w['sources'] for w in state['wan']}.get('pppoe0')
+        wait(lambda: sources() == ['nat', 'default'], 'firewall on pppoe0 (NAT exit)')
+        wait(lambda: not inbound(), 'unsolicited IPv6 blocked')
+        # pppoe0 carries only ::/0 now, no NAT44: still a WAN, still filtered.
+        self.cli('set interface nat44 ei out pppoe0 output-feature del')
+        wait(lambda: sources() == ['default'], 'firewall on pppoe0 (default route only)')
+        assert not inbound(), 'unsolicited IPv6 reached the LAN'
+        wait(lambda: self.ns('lan', 'ping', '-6', '-c', '1', '-W', '1', '-I', lan, '2001:db8:ff::1'), 'outbound IPv6 through the ACL')
+        self.firewall('ipv6', {'enable': False})
+        wait(inbound, 'inbound with the IPv6 firewall off (control)')
+        self.firewall('ipv6', {'enable': True})
+        wait(lambda: not inbound(), 'unsolicited IPv6 blocked again')
+        self.cli('set interface nat44 ei out pppoe0 output-feature')
+        self.report.append(dict(phase='ipv6-firewall-default-route-wan', pppoe0_sources=['default'],
+                                inbound_blocked=True, outbound=True))
         print(json.dumps(self.report[-1]), flush=True)
 
     def cleanup(self):

@@ -3445,7 +3445,8 @@ ipv6.update(enabled=ipv6_pd, lan_interface='loop0', wan_interface=wan,
             ra_max_interval_seconds=10, withdraw_seconds=12)
 config['wan'] = dict(config.get('wan') or {}, config_dir=str(conf),
                      state_dir='/run/vpp-router-sync/wan',
-                     firewall_unit='vpp-firewall.service', wireguard_unit='vpp-wireguard.service')
+                     wireguard_unit='vpp-wireguard.service')
+config['wan'].pop('firewall_unit', None)  # vpp-firewall follows the WAN itself
 if ipsec:
     config['ipsec'] = dict(config.get('ipsec') or {}, command=[sys.argv[5], 'ipsec'])
 else:

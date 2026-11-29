@@ -111,14 +111,14 @@ function renderTables() {
   fillBody($('fw-forwards').tBodies[0], forwards.length, (tr, i) => {
     const f = forwards[i];
     const inside = f.last_port ? `${f.internal_ip}:${ports(f.internal_port, f.internal_port + f.last_port - f.external_port)}` : `${f.internal_ip}:${f.internal_port}`;
-    row(tr, [(f.name || '—') + (f.other ? '（其他程序）' : ''), PROTO[f.protocol] || f.protocol, f.interface, ports(f.external_port, f.last_port), inside + (f.problem ? `（${f.problem}）` : '')],
+    row(tr, [(f.name || '—') + (f.other ? '（其他程序）' : ''), PROTO[f.protocol] || f.protocol, ruleIface(f.interface), ports(f.external_port, f.last_port), inside + (f.problem ? `（${f.problem}）` : '')],
       removeButton(f, `端口转发 ${PROTO[f.protocol]} ${ports(f.external_port, f.last_port)} → ${inside}`));
   });
   const list = s.ports;
   $('fw-ports-empty').hidden = list.length > 0;
   fillBody($('fw-ports').tBodies[0], list.length, (tr, i) => {
     const p = list[i];
-    row(tr, [p.name || '—', PROTO[p.protocol] || p.protocol, p.interface, ports(p.port, p.last_port), (p.other ? '其他程序' : '防火墙') + (p.problem ? `（${p.problem}）` : '')],
+    row(tr, [p.name || '—', PROTO[p.protocol] || p.protocol, ruleIface(p.interface), ports(p.port, p.last_port), (p.other ? '其他程序' : '防火墙') + (p.problem ? `（${p.problem}）` : '')],
       removeButton(p, `本机端口 ${PROTO[p.protocol]} ${ports(p.port, p.last_port)}`));
   });
   const rules = s.ipv6_rules;
@@ -133,10 +133,18 @@ function renderTables() {
     : 'IPv6 入站防火墙没有开启，现在所有 IPv6 入站连接都能进来；这些规则在开启后才起作用。';
 }
 
-function fillSelect(select, names) {
+// options: [[value, label], ...]
+function fillSelect(select, options) {
   const keep = select.value;
-  select.replaceChildren(...names.map(name => new Option(name, name)));
-  if (names.includes(keep)) select.value = keep;
+  select.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+  if (options.some(([value]) => value === keep)) select.value = keep;
+}
+
+const WAN_SOURCE = { config: '配置文件', nat: 'NAT 出口', default: '默认路由' };
+// A rule's interface: @wan is the primary WAN, whichever interface the IPv4 default uses.
+function ruleIface(name) {
+  if (name !== '@wan') return name;
+  return page.state.primary ? `主出口（${page.state.primary}）` : '主出口（没有默认路由）';
 }
 
 function render() {
@@ -150,12 +158,15 @@ function render() {
   if (!s.vpp_error && !s.acl) problems.push('VPP 没有加载 acl 插件，ping 和 IPv6 防火墙不能用。');
   $('fw-error').hidden = problems.length === 0;
   $('fw-error').textContent = problems.join(' ');
-  $('fw-wan').textContent = s.wan.length ? s.wan.map(w => `${w.name}（${w.addresses.join('、') || '没有地址'}）`).join('，') + (s.wan_fixed ? '，在配置文件里指定' : '，即 NAT 出口') : '无';
+  // Every NAT exit and every interface a default route uses is filtered; the file can add more.
+  $('fw-wan').textContent = s.wan.length ? s.wan.map(w => `${w.name}（${w.addresses.join('、') || '没有地址'}；${(w.sources || []).map(x => WAN_SOURCE[x] || x).join('、')}）`).join('，') +
+    (s.wan_exclude && s.wan_exclude.length ? `；不算 WAN：${s.wan_exclude.join('、')}` : '') : '无';
   renderSwitches();
   renderTables();
-  const names = s.wan.map(w => w.name);
-  fillSelect($('fwd-iface'), names);
-  fillSelect($('port-iface'), names);
+  const options = s.wan.map(w => [w.name, w.name]);
+  if (s.primary) options.unshift(['@wan', `主出口（现在是 ${s.primary}，切换上行后跟着走）`]);
+  fillSelect($('fwd-iface'), options);
+  fillSelect($('port-iface'), options);
   if (s.networks.length && !$('fwd-ip').placeholder) $('fwd-ip').placeholder = `比如 ${s.networks[0].prefix.replace(/\.\d+\/\d+$/, '.10')}`;
   for (const id of ['fwd-add', 'port-add', 'v6-add']) $(id).disabled = page.busy || !!s.vpp_error;
   $('fwd-add').disabled ||= !s.nat || !names.length;
@@ -170,7 +181,7 @@ function addForward() {
     external_port: range.port, last_port: range.last, internal_ip: $('fwd-ip').value.trim(), internal_port: Number($('fwd-local-port').value || 0),
   };
   const inside = `${body.internal_ip}:${body.internal_port || range.port}`;
-  apply('forward', body, `把 ${body.interface} 的 ${PROTO[body.protocol]} ${ports(range.port, range.last)} 转发到 ${inside}${range.last ? ' 起' : ''}`).then(done => {
+  apply('forward', body, `把 ${ruleIface(body.interface)} 的 ${PROTO[body.protocol]} ${ports(range.port, range.last)} 转发到 ${inside}${range.last ? ' 起' : ''}`).then(done => {
     if (done) for (const id of ['fwd-name', 'fwd-port', 'fwd-ip', 'fwd-local-port']) $(id).value = '';
   });
 }
@@ -179,7 +190,7 @@ function addPort() {
   const range = parsePorts($('port-port').value);
   if (!range) { message('端口写一个端口或端口段，比如 51820 或 5000-5010', true); return; }
   const body = { name: $('port-name').value.trim(), protocol: $('port-proto').value, interface: $('port-iface').value, port: range.port, last_port: range.last };
-  apply('port', body, `在 ${body.interface} 上给路由器本机开放 ${PROTO[body.protocol]} ${ports(range.port, range.last)}`).then(done => {
+  apply('port', body, `在 ${ruleIface(body.interface)} 上给路由器本机开放 ${PROTO[body.protocol]} ${ports(range.port, range.last)}`).then(done => {
     if (done) for (const id of ['port-name', 'port-port']) $(id).value = '';
   });
 }

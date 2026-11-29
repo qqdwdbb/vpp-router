@@ -180,8 +180,9 @@ sudo deploy/install/vpp-router-install.sh  # 检测、选网卡、编译、安�
 
 ### 重新配置与卸载
 
-面板新建或删除 PPPoE 接口后，后台同步器根据 VPP 实际 IPv4 默认路由同步防火墙、
-端口转发、WireGuard 源接口和 IPsec 地址。它与 IPv6-PD 同步同属 `vpp-router-sync` 服务（`deploy/sync/`），
+面板新建或删除 PPPoE 接口后，后台同步器根据 VPP 实际 IPv4 默认路由同步 WireGuard 源接口和
+IPsec 地址；vpp-firewall 自己跟随：默认路由经过的接口都算 WAN，规则写 `@wan` 时随主出口走，
+接口重建后自动重装端口转发。它与 IPv6-PD 同步同属 `vpp-router-sync` 服务（`deploy/sync/`），
 共用轮询、地址快照、VPP 重启检测和重试机制，不依赖面板调用；关闭 IPv6-PD 时仍可运行 WAN 同步。
 WireGuard 需升级到支持 `source_interface` 的版本。只有旧主 WAN 的配置跟随切换，
 其他出口保持原配置。固定 Gate 出口的下一跳仍需手动调整。

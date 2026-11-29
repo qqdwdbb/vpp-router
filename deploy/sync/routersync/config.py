@@ -4,7 +4,7 @@
       "vpp_socket": "/run/vpp/cli.sock",
       "state_file": "/run/vpp-router-sync/state.json",
       "interval_seconds": 2,
-      "wan":   {"config_dir": "/etc/vpp", "state_dir": "...", "firewall_unit": "...", "wireguard_unit": "..."},
+      "wan":   {"config_dir": "/etc/vpp", "state_dir": "...", "wireguard_unit": "..."},
       "ipsec": {"command": ["vpp-router-ctl", "ipsec"], "interfaces": ["wan0"]},
       "ipv6":  {"enabled": true, "wan_interface": "wan0", "lan_interface": "loop0", ...}
     }

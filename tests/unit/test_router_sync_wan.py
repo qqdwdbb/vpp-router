@@ -65,14 +65,14 @@ class WANSyncTests(unittest.TestCase):
                 stop_failed[0] = False
                 raise subprocess.CalledProcessError(1, command)
         sync = wan.Controller(dict(config_dir=str(self.conf), state_dir=str(self.conf / 'runtime'),
-            firewall_unit='lab-fw', wireguard_unit='lab-wg'), cli.append, run=run)
+            wireguard_unit='lab-wg'), cli.append, run=run)
         live = 'wan0 (up):\n L3 192.0.2.10/24\npppoe0 (up):\n L3 198.51.100.2/32\n'
         with self.assertRaises(subprocess.CalledProcessError):
             sync.sync(snapshot(live, route('pppoe0')), 'wan0')
-        self.assertEqual(commands[-1], ['systemctl', 'restart', 'lab-fw', 'lab-wg'])
+        self.assertEqual(commands[-1], ['systemctl', 'restart', 'lab-wg'])
         self.assertIn('WAN_INTERFACE=wan0', (self.conf / 'router.env').read_text())
         sync.sync(snapshot(live, route('pppoe0')), 'wan0')
-        self.assertEqual(json.loads(self.fw.read_text())['wan_interfaces'], ['pppoe0', 'backup0'])
+        self.assertEqual(json.loads(self.fw.read_text())['wan_interfaces'], ['wan0', 'backup0'])
         self.assertEqual(json.loads(self.wg.read_text())['configs'][0]['source_interface'], 'pppoe0')
         env = (self.conf / 'router.env').read_text()
         self.assertIn('WAN_INTERFACE=pppoe0', env)
@@ -90,9 +90,9 @@ class WANSyncTests(unittest.TestCase):
         # restored backup that still names the old WAN).
         env = self.conf / 'router.env'
         env.write_text(env.read_text().replace('WAN_INTERFACE=pppoe0', 'WAN_INTERFACE=wan0'))
-        self.fw.write_text(json.dumps(dict(wan_interfaces=['wan0'])))
+        self.wg.write_text(json.dumps(dict(configs=[dict(source='192.0.2.10', source_interface='wan0')])))
         sync.sync(snapshot(live, route('pppoe0')), 'wan0')
-        self.assertEqual(json.loads(self.fw.read_text())['wan_interfaces'], ['pppoe0'])
+        self.assertEqual(json.loads(self.wg.read_text())['configs'][0]['source_interface'], 'pppoe0')
         # The deleted PPPoE interface's last address still identifies its tunnels.
         sync.sync(snapshot('wan0 (up):\n L3 192.0.2.11/24\n', route('wan0')), 'wan0')
         self.assertEqual(sync.state['interface'], 'wan0')
