@@ -16,20 +16,21 @@ import (
 )
 
 type fakeSystem struct {
-	commands   []string
-	peers      string
-	peersOnAdd string
-	cliFail    string
-	ifaces     string
-	taps       string
-	ifacesErr  error
-	unitOff    bool
-	nftBatches []string
-	nftErr     error
-	addrs      string
-	ipCommands []string
-	ipFail     string
-	natSummary string // what show nat44 summary prints: NAT44-ED's summary, or unknown input for EI
+	commands     []string
+	peers        string
+	peersOnAdd   string
+	cliFail      string
+	ifaces       string
+	taps         string
+	ifacesErr    error
+	unitOff      bool
+	nftBatches   []string
+	nftErr       error
+	addrs        string
+	ipCommands   []string
+	ipFail       string
+	wgInterfaces string
+	natSummary   string // what show nat44 summary prints: NAT44-ED's summary, or unknown input for EI
 }
 
 func (f *fakeSystem) ip(args ...string) error {
@@ -52,6 +53,9 @@ func (f *fakeSystem) vppCLI(command string) (string, error) {
 	f.commands = append(f.commands, command)
 	if strings.HasPrefix(command, "wireguard peer add") {
 		f.peers = f.peersOnAdd
+	}
+	if command == "show wireguard interface" {
+		return f.wgInterfaces, nil
 	}
 	if command == "show wireguard peer" {
 		return f.peers, nil

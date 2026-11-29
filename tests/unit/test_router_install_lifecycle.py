@@ -16,6 +16,66 @@ def function(name):
 
 
 class RouterInstallLifecycleTests(unittest.TestCase):
+    def test_ipv4_only_ipsec_keeps_wan_sync_service(self):
+        result = self.run_shell(['retire_pd_sync_unit', 'write_units'], '''
+UNIT_DIR="$T/units"; LIBEXEC="$PREFIX/libexec/vpp-router"; CTL="$PREFIX/sbin/vpp-router-ctl"; RUN_DIR="$T/run"
+SYNC_SERVICE=vpp-router-sync; OLD_PD_SERVICE=vpp-router-pd-sync; VPP_TAG=v26.06; DPDK_VERSION=26.03
+DNSMASQ=0; IPV6_PD=0; IPSEC=1; CPU_CONF_CHANGED=0
+mkdir -p "$UNIT_DIR"
+system_cpus(){ :; }; write_panel_units(){ :; }; systemctl(){ return 0; }
+write_units
+cat "$UNIT_DIR/$SYNC_SERVICE.service"
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r'ExecStart=/usr/bin/python3 -I \S+/libexec/vpp-router/sync/router-sync.py --config \S+/conf/router-sync.json')
+        self.assertIn('Alias=vpp-router-pd-sync.service', result.stdout)
+        self.assertIn('After=vpp-router.service', result.stdout)
+        self.assertIn('RuntimeDirectoryPreserve=yes', result.stdout)
+
+    def test_old_pd_sync_unit_is_retired(self):
+        result = self.run_shell(['retire_pd_sync_unit'], '''
+UNIT_DIR="$T/units"; OLD_PD_SERVICE=vpp-router-pd-sync; RUN_DIR="$T/run"
+mkdir -p "$UNIT_DIR" "$RUN_DIR/vpp-router-pd-sync"; echo old >"$UNIT_DIR/$OLD_PD_SERVICE.service"
+echo '{"managed": {}}' >"$RUN_DIR/vpp-router-pd-sync/state.json"
+systemctl(){ printf '%s\n' "$*" >>"$T/systemctl.log"; }
+retire_pd_sync_unit
+test ! -e "$UNIT_DIR/$OLD_PD_SERVICE.service"
+grep -q managed "$RUN_DIR/vpp-router-sync/state.json"
+test ! -e "$RUN_DIR/vpp-router-pd-sync"
+grep -qx 'disable --now vpp-router-pd-sync.service' "$T/systemctl.log"
+# An alias symlink of the new unit is left alone.
+ln -s vpp-router-sync.service "$UNIT_DIR/$OLD_PD_SERVICE.service"
+retire_pd_sync_unit
+test -L "$UNIT_DIR/$OLD_PD_SERVICE.service"
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_panel_keeps_wan_monitor_without_ipsec_or_ipv6(self):
+        result = self.run_shell(['retire_pd_sync_unit', 'write_units'], '''
+UNIT_DIR="$T/units"; LIBEXEC="$PREFIX/libexec/vpp-router"; CTL="$PREFIX/sbin/vpp-router-ctl"; RUN_DIR="$T/run"
+SYNC_SERVICE=vpp-router-sync; OLD_PD_SERVICE=vpp-router-pd-sync; VPP_TAG=v26.06; DPDK_VERSION=26.03
+DNSMASQ=0; IPV6_PD=0; IPSEC=0; CPU_CONF_CHANGED=0
+mkdir -p "$UNIT_DIR"
+panel_wanted(){ return 0; }; system_cpus(){ :; }; write_panel_units(){ :; }; systemctl(){ return 0; }
+write_units
+cat "$UNIT_DIR/$SYNC_SERVICE.service"
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('sync/router-sync.py --config ', result.stdout)
+        self.assertIn('After=vpp-router.service', result.stdout)
+        self.assertIn('RuntimeDirectoryPreserve=yes', result.stdout)
+
+    def test_ipsec_arp_uses_transit_address_with_public_alias(self):
+        result = self.run_shell(['ipsec_ns'], '''
+IPSEC_NS=test-ipsec; IPSEC_WAN=wan0.100; VPPCTL=vppctl
+vppctl(){ printf 'wan0.100 (up):\n  L3 203.0.113.2/32\n'; }
+ip(){ printf '%s\n' "$*" >>"$T/ip.log"; }
+log(){ :; }
+ipsec_ns 0
+grep -F 'netns exec test-ipsec sh -c echo 2 >/proc/sys/net/ipv4/conf/wan0.100/arp_announce' "$T/ip.log"
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_build_refuses_silently_disabled_stack_traces(self):
         result = self.run_shell(['build_vpp'], '''
 ARCH=x86_64; VPP_TAG=v26.06; VPP_LIBDIR_REL=lib/vpp-router; JOBS=1

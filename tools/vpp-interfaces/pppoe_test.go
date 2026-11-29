@@ -195,8 +195,14 @@ func TestDeletePPPoE(t *testing.T) {
 	file := pppoeFile + "nat44 ei add interface address pppoe0\nset interface nat44 ei out pppoe0 output-feature\n"
 	s, sys, path := setup(t, file, "")
 	sys.live = pppoeLive()
-	if _, err := s.DeleteDevice("pppoe0", "admin"); err == nil {
-		t.Fatal("deleted an exit")
+	if _, err := s.DeleteDevice("pppoe0", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(read(t, path), "out pppoe0") || !strings.Contains(read(t, path), "add interface address eth0.100") {
+		t.Fatalf("WAN NAT cleanup: %s", read(t, path))
+	}
+	if _, err := s.Rollback("admin"); err != nil || read(t, path) != file {
+		t.Fatalf("WAN NAT rollback: %v", err)
 	}
 	if _, err := s.SetBridge("eth0.100", 1, false, "admin"); err == nil {
 		t.Fatal("the access interface joined a bridge")
@@ -270,11 +276,11 @@ const pdSyncConfig = `{
 func setupPDSync(t *testing.T, content string) (*Service, *fakeSystem, string, string, *[]string) {
 	t.Helper()
 	s, sys, path := setup(t, content, "")
-	pdsync := filepath.Join(t.TempDir(), "router-pd-sync.json")
+	pdsync := filepath.Join(t.TempDir(), "router-sync.json")
 	if err := os.WriteFile(pdsync, []byte(pdSyncConfig), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s.opts.PDSync, s.opts.PDSyncUnit = pdsync, "vpp-router-pd-sync.service"
+	s.opts.PDSync, s.opts.PDSyncUnit = pdsync, "vpp-router-sync.service"
 	var ran []string
 	s.run = func(name string, args ...string) error {
 		ran = append(ran, name+" "+strings.Join(args, " "))
@@ -308,7 +314,7 @@ func TestCreatePPPoEMovesIPv6(t *testing.T) {
 	if got := read(t, pdsync); got != strings.Replace(pdSyncConfig, `"eth0.100"`, `"pppoe0"`, 1) {
 		t.Fatalf("pd-sync\n%s", got)
 	}
-	if !slices.Equal(*ran, []string{"systemctl restart vpp-router-pd-sync.service"}) {
+	if !slices.Equal(*ran, []string{"systemctl restart vpp-router-sync.service"}) {
 		t.Fatalf("ran %q", *ran)
 	}
 	sys.commands, *ran = nil, nil
@@ -320,7 +326,7 @@ func TestCreatePPPoEMovesIPv6(t *testing.T) {
 	if !slices.Equal(sys.commands, wantUndo) {
 		t.Fatalf("undo %q", sys.commands)
 	}
-	if read(t, path) != pppoeIPv6File || read(t, pdsync) != pdSyncConfig || !slices.Equal(*ran, []string{"systemctl restart vpp-router-pd-sync.service"}) {
+	if read(t, path) != pppoeIPv6File || read(t, pdsync) != pdSyncConfig || !slices.Equal(*ran, []string{"systemctl restart vpp-router-sync.service"}) {
 		t.Fatalf("rollback left\n%s\n%s\nran %q", read(t, path), read(t, pdsync), *ran)
 	}
 }
@@ -377,7 +383,7 @@ func TestDeletePPPoEMovesIPv6Back(t *testing.T) {
 		!strings.Contains(text, "dhcp6 pd client eth0.100 prefix group wan-pd\n") {
 		t.Fatalf("file\n%s", text)
 	}
-	if read(t, pdsync) != pdSyncConfig || !slices.Equal(*ran, []string{"systemctl restart vpp-router-pd-sync.service"}) {
+	if read(t, pdsync) != pdSyncConfig || !slices.Equal(*ran, []string{"systemctl restart vpp-router-sync.service"}) {
 		t.Fatalf("pd-sync\n%s\nran %q", read(t, pdsync), *ran)
 	}
 	sys.commands = nil
@@ -387,5 +393,49 @@ func TestDeletePPPoEMovesIPv6Back(t *testing.T) {
 	}
 	if sys.commands[len(sys.commands)-1] != "dhcp6 pd client pppoe0 prefix group wan-pd" {
 		t.Fatalf("undo %q", sys.commands)
+	}
+}
+
+func TestPDSyncSessionTrackingFollowsPPPoEMoveAndRollback(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pd-sync.json")
+	before := "{\"wan_interface\":\"eth0.100\",\"pppoe_pd\":false,\"ipv6_pd\":true}\n"
+	if err := os.WriteFile(path, []byte(before), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := setPDSyncWAN(path, "eth0.100", "pppoe0"); err != nil || !changed {
+		t.Fatal(err)
+	}
+	if !strings.Contains(read(t, path), `"pppoe_pd":true`) {
+		t.Fatal("PPPoE IPv6CP tracking stayed disabled")
+	}
+	if changed, err := setPDSyncWAN(path, "pppoe0", "eth0.100"); err != nil || !changed {
+		t.Fatal(err)
+	}
+	if read(t, path) != before {
+		t.Fatal("rollback changed unrelated PD settings")
+	}
+}
+
+func TestDeletePPPoEMovesKnownListenersAndKeepsCustomReferenceGuard(t *testing.T) {
+	file := pppoeFile + "ip punt redirect rx pppoe0 via 10.63.40.2 tap2082\n" +
+		"ip6 punt redirect rx pppoe0 via fd00::2 tap2082\n" +
+		"nat44 ei add identity mapping external pppoe0 udp 500\n"
+	s, sys, path := setup(t, file, "")
+	sys.live = pppoeLive()
+	if _, err := s.DeleteDevice("pppoe0", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	text := read(t, path)
+	if strings.Contains(text, "pppoe0") || !strings.Contains(text, "ip6 punt redirect rx eth0.100") ||
+		!strings.Contains(text, "identity mapping external eth0.100 udp 500") {
+		t.Fatalf("listeners: %s", text)
+	}
+	if _, err := s.Rollback("admin"); err != nil || read(t, path) != file {
+		t.Fatalf("listener rollback: %v", err)
+	}
+	s, sys, _ = setup(t, file+"custom-plugin configure pppoe0\n", "")
+	sys.live = pppoeLive()
+	if _, err := s.DeleteDevice("pppoe0", "admin"); err == nil {
+		t.Fatal("deleted an interface with an unknown reference")
 	}
 }

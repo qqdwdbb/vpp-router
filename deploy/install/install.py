@@ -36,6 +36,8 @@ SCRIPTS = (
     'vrouter/startup/vrouter-network-prep.py', 'vrouter/firewall/vrouter-firewall.py',
     'vrouter/startup/vrouter-vpp-device-prep.py', 'vrouter/firewall/persistent-rules.py',
     'vrouter/firewall/vrouter-firewall.nft', 'vrouter/ipv6/pd-sync.py',
+    'vrouter/sync/router-sync.py', *('vrouter/sync/routersync/' + name + '.py' for name in (
+        '__init__', 'atomic', 'config', 'daemon', 'ipsec', 'ipv6', 'migrate', 'snapshot', 'vpnpool', 'wan')),
     'vrouter/host-services/host-path.py', 'vrouter/host-services/host-routing.py',
     'vrouter/host-services/service-ports.py',
 )

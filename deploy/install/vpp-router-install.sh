@@ -60,7 +60,9 @@ DISTRO_SERVICE=vpp.service
 # 本脚本屏蔽了发行版服务的记录，内容是屏蔽前 is-enabled 的结果；--uninstall 据此还原
 DISTRO_MASKED=$STATE/distro-vpp-masked
 DNS_SERVICE=vpp-router-dnsmasq
-PD_SERVICE=vpp-router-pd-sync
+# WAN 跟随、IPsec 端点和 IPv6-PD 发布的同步服务；旧名 vpp-router-pd-sync 保留为别名
+SYNC_SERVICE=vpp-router-sync
+OLD_PD_SERVICE=vpp-router-pd-sync
 IPV6_PD=0
 NAT_MODE=ei
 # LAN 的固定 IPv6 ULA 网段（/64），空表示不用；重装时沿用 router.vpp 里的，不会变
@@ -2452,6 +2454,7 @@ gen_env() {
 	echo "HOST_GW=$LAN_GW"
 	echo "HOST_DEFAULT=$HOST_DEFAULT"
 	echo "WAN_TRUNK=${WAN_TRUNK:-0}"
+	echo "WAN_INTERFACE=$(wan_l3)"
 	echo "WAN_VLAN=$WAN_VLAN"
 	echo "LAN_VLAN=$LAN_VLAN"
 	echo "IPV6_PD=${IPV6_PD:-0}"
@@ -2462,6 +2465,7 @@ gen_env() {
 	echo "IPSEC=$IPSEC"
 	echo "IPSEC_NS=$IPSEC_NS"
 	echo "IPSEC_WAN=$([ "$IPSEC" = 1 ] && ipsec_wan_name)"
+	echo "IPSEC_WAN6=$([ "$IPSEC" = 1 ] && ipsec_wan_name)"
 	echo "# 角色 PCI 内核接口名 接入方式 VPP接口名"
 	echo "NICS=("
 	for i in "${SEL[@]}"; do
@@ -2813,35 +2817,43 @@ restore() {
 # 默认路由经 TAP 回到 VPP，源地址用 TAP 的地址，其他连接（DNS、CRL）的回包才能回到命名空间。
 # 参数：等待 VPP 的 WAN 地址和命名空间接口的秒数
 ipsec_ns() {
-	local wait=${1:-0} ns=$IPSEC_NS dev=$IPSEC_WAN i out a a4= a6= old
+	local wait=${1:-0} ns=$IPSEC_NS dev=$IPSEC_WAN dev6=${IPSEC_WAN6:-$IPSEC_WAN} tap= i out a4= a6= old olddev
 	for ((i = 0; i <= wait * 2; i++)); do
-		out=$($VPPCTL show interface address 2>/dev/null |
-			awk -v d="$dev" '$0 ~ "^"d" \\(" {f=1; next} /^[^ ]/ {f=0} f && $1 == "L3" {print $2}' || true)
-		a4=$(grep -m1 -E '^[0-9]+\.' <<<"$out" | cut -d/ -f1 || true)
-		a6=$(grep -m1 -vE '^[0-9]+\.|^fe80' <<<"$out" | cut -d/ -f1 || true)
-		if [ -n "$a4" ] && ip -n "$ns" link show "$dev" >/dev/null 2>&1; then break; fi
+		out=$($VPPCTL show interface address 2>/dev/null || true)
+		a4=$(awk -v d="$dev" '$0 ~ "^"d" \\(" {f=1; next} /^[^ ]/ {f=0} f && $1 == "L3" && $2 ~ /^[0-9]+\./ {split($2,a,"/");print a[1];exit}' <<<"$out")
+		a6=$(awk -v d="$dev6" '$0 ~ "^"d" \\(" {f=1; next} /^[^ ]/ {f=0} f && $1 == "L3" && $2 ~ /:/ && $2 !~ /^fe80/ {split($2,a,"/");print a[1];exit}' <<<"$out")
+		# The control TAP stays put when a panel PPPoE interface is added/deleted.
+		tap=$(ip -n "$ns" -o -4 addr show 2>/dev/null | awk '$4 == "10.63.40.2/30" {print $2;exit}' || true)
+		if [ -z "$tap" ] && ip -n "$ns" link show "$dev" >/dev/null 2>&1; then tap=$dev; fi
+		[ -n "$a4" ] && [ -n "$tap" ] && break
 		[ "$i" -lt $((wait * 2)) ] && sleep 0.5
 	done
-	if [ -z "$a4" ] || ! ip -n "$ns" link show "$dev" >/dev/null 2>&1; then
-		log "IPsec：VPP 的 $dev 还没有 IPv4 地址，或命名空间 $ns 里没有 $dev；地址到了以后执行 $0 ipsec"
+	if [ -z "$a4" ] || [ -z "$tap" ]; then
+		log "IPsec：VPP 的 $dev 尚未取得 IPv4 地址，或控制 TAP 未就绪；稍后重试"
 		return 1
 	fi
 	ip -n "$ns" link set lo up
-	ip -n "$ns" link set "$dev" up
-	# 地址由这里设置，不接受 RA。接口名里的点在 /proc 路径中保持原样
-	ip netns exec "$ns" sh -c "echo 0 >/proc/sys/net/ipv6/conf/$dev/accept_ra; echo 0 >/proc/sys/net/ipv6/conf/$dev/autoconf"
-	# 去掉以前的 WAN 地址（/32、/128），TAP 本身的地址保留
-	for old in $(ip -n "$ns" -o addr show dev "$dev" scope global | awk '{print $4}' | grep -E '/(32|128)$' || true); do
-		if [ "$old" = "$a4/32" ] || { [ -n "$a6" ] && [ "$old" = "$a6/128" ]; }; then continue; fi
-		ip -n "$ns" addr del "$old" dev "$dev"
+	# Logical WAN names let kernel-vpp select the right VPP interface. IPv4
+	# may move to PPPoE while IPv6 deliberately remains on the access interface.
+	for olddev in "$dev" $([ -n "$a6" ] && echo "$dev6"); do
+		ip -n "$ns" link show "$olddev" >/dev/null 2>&1 || ip -n "$ns" link add "$olddev" type dummy
+		ip -n "$ns" link set "$olddev" up
+		ip netns exec "$ns" sh -c "echo 0 >/proc/sys/net/ipv6/conf/$olddev/accept_ra; echo 0 >/proc/sys/net/ipv6/conf/$olddev/autoconf"
 	done
+	# IKE binds a public /32; ARP must use the TAP's connected transit address.
+	ip netns exec "$ns" sh -c "echo 2 >/proc/sys/net/ipv4/conf/$tap/arp_announce"
+	while read -r olddev old; do
+		if { [ "$old" = "$a4/32" ] && [ "$olddev" = "$dev" ]; } ||
+		   { [ -n "$a6" ] && [ "$old" = "$a6/128" ] && [ "$olddev" = "$dev6" ]; }; then continue; fi
+		ip -n "$ns" addr del "$old" dev "$olddev"
+	done < <(ip -n "$ns" -o addr show scope global | awk '$4 ~ /\/(32|128)$/ {print $2,$4}')
 	ip -n "$ns" addr replace "$a4/32" dev "$dev"
-	ip -n "$ns" route replace default via 10.63.40.1 dev "$dev" src 10.63.40.2
+	ip -n "$ns" route replace default via 10.63.40.1 dev "$tap" src 10.63.40.2
 	if [ -n "$a6" ]; then
-		ip -n "$ns" -6 addr replace "$a6/128" dev "$dev" nodad
-		ip -n "$ns" -6 route replace default via fd42:1111:2222:40::1 dev "$dev" src fd42:1111:2222:40::2
+		ip -n "$ns" -6 addr replace "$a6/128" dev "$dev6" nodad
+		ip -n "$ns" -6 route replace default via fd42:1111:2222:40::1 dev "$tap" src fd42:1111:2222:40::2
 	fi
-	log "IPsec：命名空间 $ns 的 $dev 使用 $a4${a6:+ 和 $a6}"
+	log "IPsec：IPv4 端点 $dev 使用 $a4${a6:+，IPv6 端点 $dev6 使用 $a6}"
 }
 
 # 安装时停用的系统 dnsmasq：网卡还给 Linux 后恢复原来的状态
@@ -2867,12 +2879,12 @@ post) post ;;
 release) release ;;
 restore) restore ;;
 # 自动回退：只停止、禁用并还原网卡，绝不重新启动 VPP
-rollback) systemctl disable vpp-router.service vpp-router-dnsmasq.service vpp-router-pd-sync.service 2>/dev/null || true; restore ;;
+rollback) systemctl disable vpp-router.service vpp-router-dnsmasq.service vpp-router-sync.service 2>/dev/null || true; restore ;;
 confirm)
 	systemctl stop vpp-router-rollback.timer 2>/dev/null || true
 	systemctl enable vpp-router.service
 	[ -e /etc/systemd/system/vpp-router-dnsmasq.service ] && systemctl enable vpp-router-dnsmasq.service
-	[ -e /etc/systemd/system/vpp-router-pd-sync.service ] && systemctl enable vpp-router-pd-sync.service
+	[ -e /etc/systemd/system/vpp-router-sync.service ] && systemctl enable vpp-router-sync.service
 	log "已取消自动回退，并设为开机启动" ;;
 status)
 	systemctl --no-pager status vpp-router.service || true
@@ -2952,29 +2964,31 @@ EOF
 	else
 		rm -f "$UNIT_DIR/$DNS_SERVICE.service"
 	fi
-	if [ "${IPV6_PD:-0}" = 1 ]; then
-		cat >"$UNIT_DIR/$PD_SERVICE.service" <<EOF
+	retire_pd_sync_unit
+	if [ "${IPV6_PD:-0}" = 1 ] || [ "${IPSEC:-0}" = 1 ] || panel_wanted; then
+		cat >"$UNIT_DIR/$SYNC_SERVICE.service" <<EOF
 [Unit]
-Description=Publish delegated IPv6 prefixes on the VPP LAN
+Description=Sync WAN follow, IPsec endpoints and delegated IPv6 prefixes
 BindsTo=$SERVICE.service
 After=$SERVICE.service
 PartOf=$SERVICE.service
 
 [Service]
-RuntimeDirectory=vpp-router-pd-sync
+RuntimeDirectory=vpp-router-sync
 RuntimeDirectoryMode=0700
-RuntimeDirectoryPreserve=restart
+RuntimeDirectoryPreserve=yes
 Environment=PATH=$PREFIX/bin:/usr/sbin:/usr/bin:/sbin:/bin
-ExecStart=/usr/bin/python3 $LIBEXEC/pd-sync.py --config $CONF/router-pd-sync.json
+ExecStart=/usr/bin/python3 -I $LIBEXEC/sync/router-sync.py --config $CONF/router-sync.json
 Restart=on-failure
 RestartSec=2
 
 [Install]
 WantedBy=$SERVICE.service
+Alias=$OLD_PD_SERVICE.service
 EOF
 	else
-		systemctl disable --now "$PD_SERVICE.service" 2>/dev/null || true
-		rm -f "$UNIT_DIR/$PD_SERVICE.service"
+		systemctl disable --now "$SYNC_SERVICE.service" 2>/dev/null || true
+		rm -f "$UNIT_DIR/$SYNC_SERVICE.service"
 	fi
 	write_panel_units
 	systemctl daemon-reload
@@ -3340,13 +3354,27 @@ rewrite_nat_mode_files() {
 		die "改写 router.vpp 执行的文件失败；原来的文件在 $STATE/nat-mode/"
 }
 
+# 旧的 vpp-router-pd-sync 单元换成 vpp-router-sync（旧名成为别名）。
+# 撤销中的 IPv6 前缀记录在 /run 里，搬到新目录，切换后继续废弃旧前缀。
+retire_pd_sync_unit() {
+	[ -f "$UNIT_DIR/$OLD_PD_SERVICE.service" ] && [ ! -L "$UNIT_DIR/$OLD_PD_SERVICE.service" ] || return 0
+	systemctl disable --now "$OLD_PD_SERVICE.service" 2>/dev/null || true
+	rm -f "$UNIT_DIR/$OLD_PD_SERVICE.service"
+	local run=${RUN_DIR:-/run}
+	if [ -f "$run/vpp-router-pd-sync/state.json" ] && [ ! -e "$run/vpp-router-sync/state.json" ]; then
+		install -d -m 700 "$run/vpp-router-sync"
+		mv "$run/vpp-router-pd-sync/state.json" "$run/vpp-router-sync/state.json"
+	fi
+	rm -rf "$run/vpp-router-pd-sync"
+}
+
 write_config() {
 	info "写入配置 $CONF"
 	mkdir -p "$CONF" "$STATE"
 	printf '%s\n' "${EXTRA_PLUGINS:-}" >"$STATE/extra-plugins"
 	save_ports
 	local f
-	for f in "${STARTUP##*/}" router.vpp router.env dnsmasq.conf router-pd-sync.json; do
+	for f in "${STARTUP##*/}" router.vpp router.env dnsmasq.conf router-sync.json router-pd-sync.json; do
 		[ -e "$CONF/$f" ] || continue
 		# 不是本脚本生成的文件另存一份，只存第一次
 		if ! grep -q 'vpp-router-install.sh' "$CONF/$f" && [ ! -e "$STATE/$f.orig" ]; then
@@ -3379,34 +3407,52 @@ write_config() {
 		install -m 755 "$REPO/deploy/startup/vrouter-vpp-device-prep.py" "$LIBEXEC/rtl8125-init.py"
 		manifest_add "$LIBEXEC/rtl8125-init.py"
 	fi
-	if [ "${IPV6_PD:-0}" = 1 ]; then
-		local pd_script=$LIBEXEC/pd-sync.py
-		if [ -e "$pd_script" ] && ! manifest_has "$pd_script"; then
-			die "$pd_script 已存在且不是本脚本安装的"
+	if [ "${IPV6_PD:-0}" = 1 ] || [ "${IPSEC:-0}" = 1 ] || panel_wanted; then
+		local f old sync=$LIBEXEC/sync
+		if [ -e "$sync/router-sync.py" ] && ! manifest_has "$sync/router-sync.py"; then
+			die "$sync/router-sync.py 已存在且不是本脚本安装的"
 		fi
-		mkdir -p "$LIBEXEC"
-		install -m 755 "$REPO/deploy/ipv6/pd-sync.py" "$pd_script"
-		manifest_add "$pd_script"
+		# 以前分散安装的同步脚本
+		for old in pd-sync.py wan-sync.py vpp-snapshot.py wan-migrate.py; do
+			manifest_has "$LIBEXEC/$old" && rm -f "$LIBEXEC/$old"
+		done
+		mkdir -p "$sync/routersync"
+		install -m 755 "$REPO/deploy/sync/router-sync.py" "$sync/router-sync.py"
+		manifest_add "$sync/router-sync.py"
+		for f in "$REPO"/deploy/sync/routersync/*.py; do
+			install -m 644 "$f" "$sync/routersync/${f##*/}"
+			manifest_add "$sync/routersync/${f##*/}"
+		done
 		mkdir -p "$LIBEXEC/ipsec"
 		install -m 644 "$REPO/tools/ipsec/ipsec-prefix-sync.py" "$LIBEXEC/ipsec/ipsec-prefix-sync.py"
 		install -m 644 "$REPO/tools/vpp-egress-nat.py" "$LIBEXEC/vpp-egress-nat.py"
 		manifest_add "$LIBEXEC/ipsec/ipsec-prefix-sync.py" "$LIBEXEC/vpp-egress-nat.py"
-		python3 -I - "$CONF/router-pd-sync.json" "$(wan_l3)" "$IPSEC" "$CTL" "$WAN_MODE" <<'PY'
+		python3 -I - "$REPO/deploy/sync" "$CONF" "$(wan_l3)" "$IPSEC" "$CTL" "$WAN_MODE" "${IPV6_PD:-0}" <<'PY'
 import json, sys
 from pathlib import Path
-path = Path(sys.argv[1])
-config = json.loads(path.read_text()) if path.exists() else {}
-config.update(vpp_socket='/run/vpp/cli.sock', lan_interface='loop0',
-              wan_interface=sys.argv[2], pppoe_pd=sys.argv[5] == 'pppoe',
-              prefix_group='wan-pd', interval_seconds=2,
-              ra_max_interval_seconds=10, withdraw_seconds=12,
-              state_file='/run/vpp-router-pd-sync/state.json',
-              generated_by='vpp-router-install.sh')
-if sys.argv[3] == '1':
-    config['ipsec_update_command'] = [sys.argv[4], 'ipsec']
+sys.path.insert(0, sys.argv[1])
+from routersync import config as configuration
+conf = Path(sys.argv[2])
+path, old = conf / 'router-sync.json', conf / 'router-pd-sync.json'
+# Keep what the user or the panel changed; the old flat file is converted once.
+config = configuration.load(path) if path.exists() else configuration.load(old) if old.exists() else {}
+wan, ipsec, mode, ipv6_pd = sys.argv[3], sys.argv[4] == '1', sys.argv[6], sys.argv[7] == '1'
+config.update(vpp_socket='/run/vpp/cli.sock', interval_seconds=2,
+              state_file='/run/vpp-router-sync/state.json', generated_by='vpp-router-install.sh')
+ipv6 = config.setdefault('ipv6', {})
+ipv6.update(enabled=ipv6_pd, lan_interface='loop0', wan_interface=wan,
+            pppoe_pd=mode == 'pppoe' and ipv6_pd, prefix_group='wan-pd',
+            ra_max_interval_seconds=10, withdraw_seconds=12)
+config['wan'] = dict(config.get('wan') or {}, config_dir=str(conf),
+                     state_dir='/run/vpp-router-sync/wan',
+                     firewall_unit='vpp-firewall.service', wireguard_unit='vpp-wireguard.service')
+if ipsec:
+    config['ipsec'] = dict(config.get('ipsec') or {}, command=[sys.argv[5], 'ipsec'])
 else:
-    config.pop('ipsec_update_command', None)
+    config.pop('ipsec', None)
+configuration.validate(config)
 path.write_text(json.dumps(config, indent=2) + '\n')
+old.unlink(missing_ok=True)
 PY
 	fi
 	write_dnsmasq
@@ -3467,7 +3513,7 @@ start_vpp_or_not() {
 	if [ "${MLX4_REBOOT:-0}" = 1 ]; then
 		systemctl enable "$SERVICE" >/dev/null
 		[ "$DNSMASQ" = 1 ] && systemctl enable "$DNS_SERVICE" >/dev/null
-		[ "${IPV6_PD:-0}" = 1 ] && systemctl enable "$PD_SERVICE" >/dev/null
+		{ [ "${IPV6_PD:-0}" = 1 ] || [ "${IPSEC:-0}" = 1 ] || panel_wanted; } && systemctl enable "$SYNC_SERVICE" >/dev/null
 		echo
 		info "mlx4_core 的 log_num_mgm_entry_size 还不是 -1，现在启动 VPP 端口会失败；已设为开机启动，请重启。"
 		return 0
@@ -3479,7 +3525,7 @@ start_vpp_or_not() {
 	if ! ask_yn "现在启动 VPP？$([ $ssh = 1 ] && echo '（会断开当前 SSH）')" $([ $ssh = 1 ] && echo n || echo y); then
 		systemctl enable "$SERVICE" >/dev/null
 		[ "$DNSMASQ" = 1 ] && systemctl enable "$DNS_SERVICE" >/dev/null
-		[ "${IPV6_PD:-0}" = 1 ] && systemctl enable "$PD_SERVICE" >/dev/null
+		{ [ "${IPV6_PD:-0}" = 1 ] || [ "${IPSEC:-0}" = 1 ] || panel_wanted; } && systemctl enable "$SYNC_SERVICE" >/dev/null
 		info "已设为开机启动，未启动。手动启动：systemctl start $SERVICE"
 		return 0
 	fi
@@ -3494,19 +3540,19 @@ start_vpp_or_not() {
 		fi
 		stop_system_dnsmasq
 		[ "$DNSMASQ" = 1 ] && systemctl start "$DNS_SERVICE"
-		[ "${IPV6_PD:-0}" = 1 ] && systemctl start "$PD_SERVICE"
+		{ [ "${IPV6_PD:-0}" = 1 ] || [ "${IPSEC:-0}" = 1 ] || panel_wanted; } && systemctl start "$SYNC_SERVICE"
 		return 0
 	fi
 	systemctl enable "$SERVICE" >/dev/null
 	[ "$DNSMASQ" = 1 ] && systemctl enable "$DNS_SERVICE" >/dev/null
-	[ "${IPV6_PD:-0}" = 1 ] && systemctl enable "$PD_SERVICE" >/dev/null
+	{ [ "${IPV6_PD:-0}" = 1 ] || [ "${IPSEC:-0}" = 1 ] || panel_wanted; } && systemctl enable "$SYNC_SERVICE" >/dev/null
 	if ! systemctl restart "$SERVICE"; then
 		vpp_start_failed
 		return 0
 	fi
 	stop_system_dnsmasq
 	[ "$DNSMASQ" = 1 ] && systemctl restart "$DNS_SERVICE"
-	[ "${IPV6_PD:-0}" = 1 ] && systemctl restart "$PD_SERVICE"
+	{ [ "${IPV6_PD:-0}" = 1 ] || [ "${IPSEC:-0}" = 1 ] || panel_wanted; } && systemctl restart "$SYNC_SERVICE"
 	sleep 2
 	"$VPPCTL_BIN" show interface address || true
 	info "已启动。状态：$CTL status 或 sudo vppctl show interface；还原网卡：$SCRIPT --restore"
@@ -3577,8 +3623,8 @@ do_uninstall() {
 	systemctl stop vpp-router-rollback.timer 2>/dev/null || true
 	if ctl=$(installed_ctl); then "$ctl" rollback || warn "还原网卡时出错，继续卸载"; fi
 	[ -e "/run/netns/$IPSEC_NS" ] && { ip netns del "$IPSEC_NS" 2>/dev/null || warn "无法删除命名空间 $IPSEC_NS"; }
-	systemctl disable --now "$PD_SERVICE" "$DNS_SERVICE" "$SERVICE" 2>/dev/null || true
-	rm -f "$UNIT_DIR/$SERVICE.service" "$UNIT_DIR/$DNS_SERVICE.service" "$UNIT_DIR/$PD_SERVICE.service"
+	systemctl disable --now "$SYNC_SERVICE" "$OLD_PD_SERVICE" "$DNS_SERVICE" "$SERVICE" 2>/dev/null || true
+	rm -f "$UNIT_DIR/$SERVICE.service" "$UNIT_DIR/$DNS_SERVICE.service" "$UNIT_DIR/$SYNC_SERVICE.service" "$UNIT_DIR/$OLD_PD_SERVICE.service"
 	if [ -e "$SYSTEMD_CPU" ]; then rm -f "$SYSTEMD_CPU"; systemctl daemon-reexec || true; fi
 	# 只删本脚本写的面板单元（ExecStart 指向本前缀）
 	for f in vpp-monitor vpp-interfaces vpp-wireguard vpp-firewall vpp-system gate-admin vpp-proxy "$SINGBOX_UNIT"; do

@@ -1,0 +1,166 @@
+"""IPv6-PD: PPPoE DHCPv6-PD rebind and the RA prefix lifecycle on the LAN."""
+import ipaddress as ip
+import logging
+
+from . import snapshot as snap
+from .config import DEPRECATE_MAX_SECONDS, DEPRECATE_REFRESH_SECONDS, DEPRECATE_SECONDS, DEPRECATED_VALID
+
+LOG = logging.getLogger('vpp-router-sync')
+
+# A withdrawn prefix stays in the RA with preferred lifetime 0 for as long as clients may still
+# prefer an address from it: what VPP last advertised as its preferred lifetime, and at least
+# deprecate_seconds, which covers RA senders that mirror the LAN (dnsmasq's constructor gives
+# 6 hours). Clients that were asleep or missed an RA then still hear it once. VPP counts a
+# finite lifetime down from the time it is configured and logs a BUG when it would advertise
+# valid 0, so the command is issued again every deprecate_refresh_seconds with at most
+# DEPRECATED_VALID, which clients cap at two hours anyway (RFC 4862 5.5.3 e).
+
+
+def consumed(prefixes, addresses, interface, group):
+    """{LAN /64: (valid, preferred)} for leased prefixes actually configured on the LAN."""
+    up, values = snap.interfaces(addresses).get(interface, (False, []))
+    networks = {ip.ip_interface(a).network for a in values if up and ':' in a}
+    result = {}
+    for parent, preferred, valid, remaining in snap.pd_leases(prefixes, group):
+        if preferred > valid or remaining <= 0:
+            continue
+        for network in networks:
+            if network.version == 6 and network.prefixlen == 64 and network.subnet_of(parent):
+                result[str(network)] = (int(remaining), max(0, int(remaining - (valid-preferred))))
+    return result
+
+
+class Prefixes:
+    """Publish consumed PD prefixes as LAN PIOs and withdraw them gracefully."""
+
+    def __init__(self, config, cli, saved=None):
+        saved = saved or {}
+        self.config, self.cli = config, cli
+        self.managed = {prefix: dict(value) for prefix, value in saved.get('managed', {}).items()}
+        self.published = {}
+        self.generation = saved.get('vpp_generation')
+        self.pppoe_pd_identity = None
+
+    def restart(self, generation):
+        """VPP starts without our PIOs. Working prefixes are cleared and published again;
+        withdrawn ones are announced again at once and keep their end."""
+        managed = {}
+        for prefix, state in self.managed.items():
+            if state.get('phase') == 'withdrawing' and 'until' in state:
+                managed[prefix] = dict(state, issued=None)
+            else:
+                managed[prefix] = {'phase': 'new', 'since': 0}
+                if 'preferred_until' in state:
+                    managed[prefix]['preferred_until'] = state['preferred_until']
+        self.managed = managed
+        self.published.clear()
+        self.generation = generation
+
+    def command(self, prefix, value):
+        self.cli(f"ip6 nd {self.config['lan_interface']} prefix {prefix} {value}")
+
+    def sync_pppoe_pd(self, snapshot):
+        """Re-arm DHCPv6-PD for each new PPPoE session (VyOS: pppoe ipv6-up restarts dhcp6c)."""
+        if not self.config.get('pppoe_pd'):
+            return False
+        interface = self.config['wan_interface']
+        session = snap.pppoe_session(snapshot.pppoe, interface)
+        if not session:
+            # Keep the last identity while the link is down: None means "this
+            # daemon just started" and would skip the rebind after a redial
+            # while VPP still holds the old lease (with a stale source address).
+            return False
+        identity = (self.generation,) + session
+        if identity == self.pppoe_pd_identity:
+            return False
+        has_lease = snap.has_pd_lease(snapshot.prefixes, self.config['prefix_group'])
+        # DHCPv6 caches the source link-local address when it builds its
+        # retransmit buffer. Startup can precede IPv6CP replacing that address.
+        # Preserve a working lease on daemon restart; rebind after a new session.
+        rebind = not has_lease or self.pppoe_pd_identity is not None
+        if rebind:
+            self.cli(f'dhcp6 pd client {interface} disable')
+            self.cli(f"dhcp6 pd client {interface} prefix group {self.config['prefix_group']}")
+            LOG.info('Reinitialized DHCPv6-PD after IPv6CP on %s', interface)
+        self.pppoe_pd_identity = identity
+        return rebind
+
+    def withdrawal_lifetime(self, no_autoconfig=False):
+        """Return a finite deprecated lifetime for a withdrawing prefix.
+
+        VPP logs a BUG when it tries to advertise an RA PIO with valid_time
+        zero.  The preferred lifetime is zero; the valid lifetime outlasts
+        the grace period, since the prefix is removed only on the first sync
+        after it ends and VPP counts the advertised lifetime down meanwhile.
+        """
+        suffix = ' no-autoconfig' if no_autoconfig else ''
+        return f"{2 * self.config['withdraw_seconds']} 0{suffix}"
+
+    def withdrawal(self, state, now):
+        """Start withdrawing a prefix: until when it is announced as deprecated."""
+        held = max(0, state.get('preferred_until', 0) - now)
+        hold = max(self.config.get('deprecate_seconds', DEPRECATE_SECONDS),
+                   min(held, self.config.get('deprecate_max_seconds', DEPRECATE_MAX_SECONDS)),
+                   self.config['withdraw_seconds'])
+        return {'phase': 'withdrawing', 'since': now, 'until': now + hold, 'issued': None}
+
+    def deprecated_lifetime(self, remaining):
+        """Lifetimes of a withdrawn prefix: preferred 0, valid until a little past its end."""
+        valid = int(min(DEPRECATED_VALID, max(0, remaining)) + 2 * self.config['withdraw_seconds'])
+        return f'{valid} 0'
+
+    def sync(self, snapshot, now):
+        """Returns ({preferred prefix: preferred lifetime}, IPv6 default gateway or None)."""
+        if self.sync_pppoe_pd(snapshot):
+            snapshot.refresh('prefixes')
+        active = consumed(snapshot.prefixes, snapshot.addresses,
+                          self.config['lan_interface'], self.config['prefix_group'])
+        gateway = snap.default6_gateway(snapshot.default6, self.config['wan_interface'])
+        if not gateway:
+            active = {}
+        # Remove expired publications before introducing the new pool.
+        refresh = self.config.get('deprecate_refresh_seconds', DEPRECATE_REFRESH_SECONDS)
+        for prefix in list(self.managed):
+            if prefix in active:
+                continue
+            state = self.managed[prefix]
+            if state['phase'] != 'withdrawing' or 'until' not in state:
+                # A withdrawal an older version started has no end yet: it gets one now.
+                state = self.withdrawal(state, now)
+                self.managed[prefix] = state
+                self.published.pop(prefix, None)
+            if now >= state['until']:
+                self.cli(f"ip6 nd {self.config['lan_interface']} no prefix {prefix}")
+                del self.managed[prefix]
+                continue
+            if state['issued'] is None or now - state['issued'] >= refresh:
+                self.command(prefix, self.deprecated_lifetime(state['until'] - now))
+                state['issued'] = now
+        ready = {}
+        for prefix, lifetimes in active.items():
+            state = self.managed.get(prefix, {'phase': 'new', 'since': now})
+            if state['phase'] in ('new', 'withdrawing'):
+                # Clear a cached L=1 route before advertising SLAAC with L=0.
+                self.command(prefix, self.withdrawal_lifetime(no_autoconfig=True))
+                state = {'phase': 'clearing', 'since': now}
+                self.managed[prefix] = state
+                self.published.pop(prefix, None)
+            if state['phase'] == 'clearing':
+                if now - state['since'] < self.config['withdraw_seconds']:
+                    # PD renewals also update lifetimes in native RA code.
+                    self.command(prefix, self.withdrawal_lifetime(no_autoconfig=True))
+                    continue
+                state['phase'] = 'active'
+            valid, preferred = lifetimes
+            if valid <= 0:
+                continue
+            previous = self.published.get(prefix)
+            expires = (now + valid, now + preferred if preferred else 0)
+            if previous is None or any(abs(a-b) > 2 for a, b in zip(previous, expires)):
+                self.command(prefix, f'{valid} {preferred} off-link')
+                self.published[prefix] = expires
+                # Clients may prefer it until then, so a withdrawal is announced as long.
+                state['preferred_until'] = now + preferred
+            if preferred > 0:
+                ready[prefix] = preferred
+        return ready, gateway

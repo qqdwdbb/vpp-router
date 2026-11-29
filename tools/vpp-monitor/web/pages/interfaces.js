@@ -428,7 +428,7 @@ const FAMILY_HELP = {
 function pppoeFamilyText(iface, v) {
   if (v === '4') return 'IPv4 地址和默认路由由 PPPoE 拨号获得；不用了就删除这个接口。';
   const route = 'IPv6 经 PPPoE 获得：默认路由由拨号装（经对端的链路本地地址），接口本身没有全局地址，转发不需要。';
-  if (iface.pd) return route + `LAN 前缀由这个接口的 DHCPv6 前缀委派（${iface.pd}）获得${iface.pd_sync ? '，由 pd-sync 向局域网发布' : ''}。`;
+  if (iface.pd) return route + `LAN 前缀由这个接口的 DHCPv6 前缀委派（${iface.pd}）获得${iface.pd_sync ? '，由同步服务向局域网发布' : ''}。`;
   return route + '这个接口上没有前缀委派，局域网拿不到拨号的 IPv6 前缀；要用的话，删除它后重新新建，勾选“IPv6 也经 PPPoE 获得”。';
 }
 

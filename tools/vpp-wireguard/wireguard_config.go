@@ -51,15 +51,16 @@ type wgStoredPeer struct {
 }
 
 type wgStored struct {
-	Name       string         `json:"name"`
-	Instance   int            `json:"instance"`
-	Enabled    bool           `json:"enabled"`
-	PrivateKey string         `json:"private_key"`
-	Source     string         `json:"source"`
-	ListenPort int            `json:"listen_port"`
-	MTU        int            `json:"mtu"`
-	Addresses  []string       `json:"addresses"`
-	Peers      []wgStoredPeer `json:"peers"`
+	Name            string         `json:"name"`
+	Instance        int            `json:"instance"`
+	Enabled         bool           `json:"enabled"`
+	PrivateKey      string         `json:"private_key"`
+	Source          string         `json:"source"`
+	SourceInterface string         `json:"source_interface,omitempty"`
+	ListenPort      int            `json:"listen_port"`
+	MTU             int            `json:"mtu"`
+	Addresses       []string       `json:"addresses"`
+	Peers           []wgStoredPeer `json:"peers"`
 	// AfterUp are VPP commands that belong to this interface, run once it is up, and
 	// BeforeDown undoes them. They are what lets VPP's startup know nothing about tunnels.
 	AfterUp    []string `json:"after_up,omitempty"`
@@ -81,18 +82,19 @@ type wgStore struct {
 
 // WireGuardConfig is a stored configuration as the panel sees it, without its secrets.
 type WireGuardConfig struct {
-	DNS        *WireGuardDNS `json:"dns,omitempty"`
-	Name       string        `json:"name"`
-	Interface  string        `json:"interface"`
-	Enabled    bool          `json:"enabled"`
-	Running    bool          `json:"running"`
-	Addresses  []string      `json:"addresses"`
-	ListenPort int           `json:"listen_port"`
-	PublicKey  string        `json:"public_key"`
-	Source     string        `json:"source"`
-	Peers      int           `json:"peers"`
-	Commands   int           `json:"commands"`
-	Error      string        `json:"error"`
+	DNS             *WireGuardDNS `json:"dns,omitempty"`
+	Name            string        `json:"name"`
+	Interface       string        `json:"interface"`
+	Enabled         bool          `json:"enabled"`
+	Running         bool          `json:"running"`
+	Addresses       []string      `json:"addresses"`
+	ListenPort      int           `json:"listen_port"`
+	PublicKey       string        `json:"public_key"`
+	Source          string        `json:"source"`
+	SourceInterface string        `json:"source_interface,omitempty"`
+	Peers           int           `json:"peers"`
+	Commands        int           `json:"commands"`
+	Error           string        `json:"error"`
 }
 
 func (c *wgStored) iface() string { return "wg" + strconv.Itoa(c.Instance) }
@@ -468,10 +470,14 @@ func (c *wgStored) peerLine(peer wgStoredPeer) string {
 
 func (a *Service) wgNATLine(c *wgStored, suffix string) string {
 	address, err := netip.ParseAddr(c.Source)
-	if a.opts.NATInterface == "" || c.SkipNATOpen || err != nil || !address.Is4() {
+	outside := a.opts.NATInterface
+	if c.SourceInterface != "" {
+		outside = c.SourceInterface
+	}
+	if outside == "" || c.SkipNATOpen || err != nil || !address.Is4() {
 		return ""
 	}
-	return fmt.Sprintf("nat44 %sadd identity mapping external %s udp %d%s", a.natWord(), a.opts.NATInterface, c.ListenPort, suffix)
+	return fmt.Sprintf("nat44 %sadd identity mapping external %s udp %d%s", a.natWord(), outside, c.ListenPort, suffix)
 }
 
 // natWord is "ei " when VPP runs NAT44-EI and nothing for NAT44-ED, whose commands lack the
@@ -605,6 +611,9 @@ func (a *Service) UpdateWireGuardSettings(iface, source string, dns *WireGuardDN
 			}
 		}
 		if err == nil {
+			if c.Source != address.String() {
+				c.SourceInterface = ""
+			}
 			c.Source = address.String()
 			c.DNS = dns
 			err = a.saveWGStore(store)
@@ -648,6 +657,9 @@ func (a *Service) updateWireGuardSourceLocked(iface string, address netip.Addr, 
 	if err := checkWireGuardSource(address, c); err != nil {
 		return err
 	}
+	if c.Source != address.String() {
+		c.SourceInterface = ""
+	}
 	c.Source = address.String()
 	if err := a.saveWGStore(store); err != nil {
 		return fmt.Errorf("保存配置失败：%w", err)
@@ -658,6 +670,17 @@ func (a *Service) updateWireGuardSourceLocked(iface string, address netip.Addr, 
 
 // wgUp creates a configuration in VPP, entirely or not at all.
 func (a *Service) wgUp(c *wgStored) error {
+	if c.SourceInterface != "" {
+		output, err := a.sys.vppCLI("show interface address")
+		if err != nil {
+			return fmt.Errorf("读取源接口地址失败：%w", err)
+		}
+		source, err := wgFollowSource(c, output)
+		if err != nil {
+			return err
+		}
+		c.Source = source
+	}
 	for _, step := range a.wgUpSteps(c) {
 		if _, err := a.sys.vppCLI(step.command); err != nil {
 			if undoErr := a.wgDown(c); undoErr != nil {
@@ -769,6 +792,15 @@ func (a *Service) addWireGuardConfigLocked(stored *wgStored, user string) error 
 	config, err := a.readWireGuard()
 	if err != nil {
 		return err
+	}
+	if a.opts.NATInterface != "" && wgDNSInterface.MatchString(a.opts.NATInterface) {
+		candidate := *stored
+		candidate.SourceInterface = a.opts.NATInterface
+		if output, err := a.sys.vppCLI("show interface address"); err == nil {
+			if source, err := wgFollowSource(&candidate, output); err == nil && source == stored.Source {
+				stored.SourceInterface = candidate.SourceInterface
+			}
+		}
 	}
 	if len(config.store.Configs) >= wgConfigLimit {
 		return fmt.Errorf("最多保存 %d 份配置", wgConfigLimit)
@@ -1036,6 +1068,10 @@ func (a *Service) deleteStoredPeerLocked(config *wgConfig, peer *wgPeer, user st
 // reconcileWireGuard creates every started configuration VPP does not have, and reports
 // whether all of them are there now.
 func (a *Service) reconcileWireGuard() bool {
+	return a.reconcileWireGuardState(false)
+}
+
+func (a *Service) reconcileWireGuardState(followOnly bool) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	store, err := a.loadWGStore()
@@ -1051,17 +1087,60 @@ func (a *Service) reconcileWireGuard() bool {
 		return false
 	}
 	complete := true
+	liveSources, err := a.liveWGSources()
+	if err != nil {
+		return false
+	}
+	var addresses string
+	if slices.ContainsFunc(store.Configs, func(c *wgStored) bool { return c.Enabled && c.SourceInterface != "" }) {
+		addresses, err = a.sys.vppCLI("show interface address")
+		if err != nil {
+			return false
+		}
+	}
 	for _, c := range store.Configs {
-		if !c.Enabled {
+		if !c.Enabled || (followOnly && c.SourceInterface == "") {
 			continue
 		}
 		var err error
-		if names[c.iface()] {
-			err = a.startWGDNS(c)
-		} else {
-			err = a.wgUp(c)
+		oldSource, changed := c.Source, false
+		if c.SourceInterface != "" {
+			var source string
+			source, err = wgFollowSource(c, addresses)
+			if err == nil && source != c.Source {
+				if names[c.iface()] {
+					err = a.wgDown(c)
+				}
+				if err == nil {
+					c.Source, changed = source, true
+				}
+			}
+		}
+		if err == nil && !changed && names[c.iface()] && liveSources[c.iface()] != "" && liveSources[c.iface()] != c.Source {
+			err = a.wgDown(c)
+			changed = err == nil
+		}
+		if followOnly && err == nil && !changed && names[c.iface()] {
+			delete(a.wgErrors, c.iface())
+			continue
+		}
+		// Do not touch a running tunnel while its WAN has no usable address.
+		if err == nil {
+			if names[c.iface()] && !changed {
+				err = a.startWGDNS(c)
+			} else {
+				err = a.wgUp(c)
+			}
+		}
+		if err == nil && changed {
+			if err = a.saveWGStore(store); err != nil {
+				_ = a.wgDown(c)
+				c.Source = oldSource
+				// Retry from the unchanged store on the next tick.
+			}
 		}
 		if err != nil {
+			c.Source = oldSource
 			complete = false
 			if a.wgErrors[c.iface()] != err.Error() {
 				log.Printf("wireguard: restoring %s: %v", c.iface(), err)
@@ -1070,7 +1149,9 @@ func (a *Service) reconcileWireGuard() bool {
 			continue
 		}
 		delete(a.wgErrors, c.iface())
-		log.Printf("wireguard: restored %s", c.iface())
+		if !names[c.iface()] || changed {
+			log.Printf("wireguard: restored %s", c.iface())
+		}
 	}
 	return complete
 }
@@ -1082,8 +1163,12 @@ func (a *Service) wireGuardTick(now time.Time) {
 	if err != nil {
 		return
 	}
-	if stamp.Ino == a.wgApplied.Ino && stamp.Ctime == a.wgApplied.Ctime {
-		return
+	followOnly := stamp.Ino == a.wgApplied.Ino && stamp.Ctime == a.wgApplied.Ctime
+	if followOnly {
+		store, err := a.loadWGStore()
+		if err != nil || !slices.ContainsFunc(store.Configs, func(c *wgStored) bool { return c.Enabled && c.SourceInterface != "" }) {
+			return
+		}
 	}
 	if a.opts.VPPUnit != "" {
 		if !a.sys.unitActive(a.opts.VPPUnit) {
@@ -1095,8 +1180,9 @@ func (a *Service) wireGuardTick(now time.Time) {
 	if now.Before(a.wgRetryAt) {
 		return
 	}
-	if a.reconcileWireGuard() {
+	if a.reconcileWireGuardState(followOnly) {
 		a.wgApplied = stamp
+		a.wgRetryAt = time.Time{}
 	} else {
 		a.wgRetryAt = now.Add(wgRetryEvery)
 	}

@@ -213,8 +213,8 @@ func run(args []string) error {
 	meterState := fs.String("meter-state", "", "whether per-device traffic counting is on; default meter.json in -state-dir")
 	fs.StringVar(&opts.Meter.Published, "meter-file", "/run/vpp-interfaces/meter.json", "the counting rules, published for vpp-monitor")
 	fs.StringVar(&opts.RouterEnv, "router-env", "/etc/vpp/router.env", "the installer's router.env: its HOST_GW, Linux's gateway on the management TAP, follows the LAN gateway. Empty leaves it alone")
-	fs.StringVar(&opts.PDSync, "pd-sync", "/etc/vpp/router-pd-sync.json", "pd-sync's configuration: its wan_interface follows the IPv6 prefix delegation to a PPPoE client and back. Empty, or no such file, leaves it alone")
-	fs.StringVar(&opts.PDSyncUnit, "pd-sync-unit", "vpp-router-pd-sync.service", "pd-sync's unit, restarted when its wan_interface changes")
+	fs.StringVar(&opts.PDSync, "pd-sync", "/etc/vpp/router-sync.json", "vpp-router-sync's configuration (ipv6.wan_interface): its wan_interface follows the IPv6 prefix delegation to a PPPoE client and back. Empty, or no such file, leaves it alone")
+	fs.StringVar(&opts.PDSyncUnit, "pd-sync-unit", "vpp-router-sync.service", "vpp-router-sync's unit, restarted when its wan_interface changes")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

@@ -100,8 +100,8 @@ sudo systemctl enable --now vpp-interfaces
   pppoeN 自己没有全局地址，转发不需要。以前的面板在 pppoeN 上写的 SLAAC、DHCPv6 行可以设成“不配置”去掉。
 - 拨号用的接口有 IPv6 前缀委派（`dhcp6 pd client 接口 prefix group 组`）时，新建时可以勾选“IPv6 也经 PPPoE
   获得”（请求里的 `ipv6`）：这一行改到 pppoeN（放在拨号行之后），原接口的 SLAAC 去掉 `default-route`，免得
-  它的默认路由和拨号的分担 `::/0`；pd-sync 的 `wan_interface`（`--pd-sync`，默认
-  `/etc/vpp/router-pd-sync.json`）是原接口时改成 pppoeN 并重启 `--pd-sync-unit`，因为它只在默认路由经
+  它的默认路由和拨号的分担 `::/0`；同步服务的 `ipv6.wan_interface`（`--pd-sync`，默认
+  `/etc/vpp/router-sync.json`）是原接口时改成 pppoeN 并重启 `--pd-sync-unit`，因为它只在默认路由经
   `wan_interface` 出去时向局域网发布前缀。不确认或撤销时这些一起恢复。删除 pppoeN 时委派、SLAAC 的默认路由
   和 pd-sync 移回原接口。没有勾选时 IPv6 前缀委派留在原接口上。
 - 拨号用的接口是出口时，pppoeN 同时设为出口。原来接口的 DHCP 和出口不动，确认拨通后再自己改掉；

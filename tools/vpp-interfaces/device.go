@@ -261,14 +261,14 @@ func deviceDeleteReason(file *cliFile, iface *liveInterface) string {
 		return "接口在网桥里，先移出网桥"
 	case (fileFamily(file, name, false).dynamic() && fileFamily(file, name, false).mode != modePPPoE) || fileFamily(file, name, true).dynamic() || len(file.own(name, lineGateway)) > 0:
 		return "还在用 DHCP、SLAAC 或网关，先把 IPv4 和 IPv6 设为不配置"
-	case len(file.own(name, lineNATAddress, lineNATOutput)) > 0:
+	case len(file.own(name, lineNATAddress, lineNATOutput)) > 0 && !pppoeFallback(file, name):
 		return "还是出口（NAT），先取消"
 	case hairpinEnabled(file, name):
 		return "开着 NAT 回流，先关闭"
 	}
 	for _, ref := range file.references(name) {
 		// A client's prefix delegation moves back to the interface it dials on with it.
-		if line := createdBy(file, name); line.kind == linePPPoE && isPDLineOf(ref, name) {
+		if line := createdBy(file, name); line.kind == linePPPoE && (isPDLineOf(ref, name) || wanRule(ref.text, name)) {
 			continue
 		}
 		return "配置文件里还有引用它的命令：" + ref.shownText()
@@ -307,6 +307,18 @@ func (s *Service) DeleteDevice(name string, user string) (*State, error) {
 			var before []step
 			before, after = ipv6FromPPPoE(file, c, name, line.base)
 			c.steps = append(before, c.steps...)
+			moveDeletedWANRules(file, c, name, line.base)
+			pool, output := natLines(file, name)
+			mode, err := natModeOf(file, s.opts.CLIFile, live)
+			if err != nil && len(pool)+len(output) > 0 {
+				return nil, err
+			}
+			if len(output) > 0 {
+				c.steps = append(c.steps, step{natOutputCommand(mode, name, true), natOutputCommand(mode, name, false)})
+			}
+			if len(pool) > 0 {
+				c.steps = append(c.steps, step{natAddressCommand(mode, name, true), natAddressCommand(mode, name, false)})
+			}
 		}
 		c.steps = append(c.steps, step{deleteCommand(line, iface), strings.Join(recreate, "\n")})
 		c.steps = append(c.steps, after...)
