@@ -1,0 +1,63 @@
+abf: detach an interface's policies when the interface is deleted
+
+The feature arcs forget a deleted interface's features (count, config),
+but ABF kept its attachments, indexed by sw_if_index. The next interface
+created with the same index then shows the old policies in
+`show abf attach` while its ip4-unicast/ip6-unicast arcs have no
+abf-input feature: its packets skip ABF, and a client that checks the
+attachment before attaching never attaches again.
+
+Seen when a WireGuard tunnel is deleted and created again to follow a
+new WAN address: the tunnel's clients left by the main table instead of
+their policy's next hop. Register an interface add/del function that
+detaches every policy from an interface being deleted.
+
+--- a/src/plugins/abf/abf_itf_attach.c
++++ b/src/plugins/abf/abf_itf_attach.c
+@@ -312,8 +312,46 @@
+   pool_put (abf_itf_attach_pool, aia);
+ 
+   return (0);
++}
++
++/*
++ * An interface going away takes its attachments with it. The feature arcs
++ * forget the interface's features on deletion, so an attachment left behind
++ * would claim an interface created later with the same index while that
++ * interface has no abf-input feature: its packets skip ABF, and a client
++ * that checks the attachment never attaches the policy again.
++ */
++static clib_error_t *
++abf_itf_add_del (vnet_main_t * vnm, u32 sw_if_index, u32 is_add)
++{
++  fib_protocol_t fproto;
++  u32 *aiais, *aiai;
++
++  if (is_add)
++    return (NULL);
++
++  FOR_EACH_FIB_IP_PROTOCOL (fproto)
++  {
++    if (sw_if_index >= vec_len (abf_per_itf[fproto]))
++      continue;
++
++    /* abf_itf_detach removes from this vector, walk a copy */
++    aiais = vec_dup (abf_per_itf[fproto][sw_if_index]);
++    vec_foreach (aiai, aiais)
++      {
++	abf_itf_attach_t *aia = abf_itf_attach_get (*aiai);
++	abf_policy_t *ap = abf_policy_get (aia->aia_abf);
++
++	abf_itf_detach (fproto, ap->ap_id, sw_if_index);
++      }
++    vec_free (aiais);
++  }
++
++  return (NULL);
+ }
+ 
++VNET_SW_INTERFACE_ADD_DEL_FUNCTION (abf_itf_add_del);
++
+ static u8 *
+ format_abf_intf_attach (u8 * s, va_list * args)
+ {

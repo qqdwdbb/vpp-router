@@ -96,11 +96,33 @@ def reconcile(config, saved, cli):
             existing = None
         if not existing:
             cli(f'abf policy add id {ident} acl {index} via {path}')
+        family = 'ip6' if ':' in policy['via'] else 'ip4'
         for name in attached:
-            if not re.search(rf'policy:{ident}\b', cli(f'show abf attach {name}')):
-                cli(f'abf attach {"ip6" if ":" in policy["via"] else "ip4"} policy {ident} {name}')
+            listed = re.search(rf'policy:{ident}\b', cli(f'show abf attach {name}'))
+            # Without VPP 0052 ABF keeps a deleted interface's attachments, and an
+            # interface created later with the same index shows them with no
+            # abf-input feature: detach the stale record and attach again.
+            if listed and f'abf-input-{family}' not in cli(f'show interface features {name}'):
+                cli(f'abf attach {family} del policy {ident} {name}')
+                listed = None
+            if not listed:
+                cli(f'abf attach {family} policy {ident} {name}')
         result[str(ident)] = {'rules': fingerprint, 'path': path, 'interfaces': attached}
     return result
+
+def poll(config, text, current, cli):
+    """What a reconcile depends on, read cheaply every poll.
+
+    Interfaces appearing and LAN prefixes changing (IPv6-PD) both show up in
+    the address list. The attachments of the policy interfaces catch an
+    interface deleted and created again between two polls: VPP 0052 drops its
+    attachments with it. "show abf attach" is mp-safe and stops no worker."""
+    addresses = cli('show interface address')
+    present = set(re.findall(r'^(\S+) \((?:up|dn)\):', addresses, re.M))
+    names = sorted({name for policy in config.get('policies', [])
+                    for name in policy.get('interfaces', [])
+                    if NAME.fullmatch(name) and name in present})
+    return text, current, addresses, tuple(cli(f'show abf attach {name}') for name in names)
 
 class Watcher:
     """Decide when a full reconcile is due.
@@ -151,11 +173,10 @@ def main():
                     if record.get('generation') == list(current):
                         saved = record['policies']
             cli = lambda text: command(socket, text)
-            # Interfaces appearing and LAN prefixes changing (IPv6-PD) both
-            # show up here; this one command is the whole idle poll.
-            inputs = text, current, cli('show interface address')
+            inputs = poll(config, text, current, cli)
             if watcher.due(inputs):
                 saved = reconcile(config, saved, cli)
+                inputs = poll(config, text, current, cli)
                 state_path.parent.mkdir(parents=True, exist_ok=True)
                 temporary = state_path.with_suffix('.tmp')
                 temporary.write_text(json.dumps({'generation': current, 'policies': saved})+'\n')
