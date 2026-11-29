@@ -137,6 +137,8 @@ func setPDSyncWAN(path, from, to string) (bool, error) {
 		return false, err
 	}
 	changed := append(append(append([]byte{}, data[:match[4]]...), to...), data[match[5]:]...)
+	pd := regexp.MustCompile(`("pppoe_pd"\s*:\s*)(true|false)`)
+	changed = pd.ReplaceAll(changed, []byte("${1}"+fmt.Sprint(strings.HasPrefix(to, "pppoe"))))
 	return true, writeFileAtomic(path, changed, info.Mode().Perm())
 }
 

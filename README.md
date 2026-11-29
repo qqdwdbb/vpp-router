@@ -180,6 +180,23 @@ sudo deploy/install/vpp-router-install.sh  # 检测、选网卡、编译、安�
 
 ### 重新配置与卸载
 
+面板新建或删除 PPPoE 接口后，后台同步器根据 VPP 实际 IPv4 默认路由同步防火墙、
+端口转发、WireGuard 源接口和 IPsec 地址。它与 IPv6-PD 同步同属 `vpp-router-sync` 服务（`deploy/sync/`），
+共用轮询、地址快照、VPP 重启检测和重试机制，不依赖面板调用；关闭 IPv6-PD 时仍可运行 WAN 同步。
+WireGuard 需升级到支持 `source_interface` 的版本。只有旧主 WAN 的配置跟随切换，
+其他出口保持原配置。固定 Gate 出口的下一跳仍需手动调整。
+
+WAN 地址跟随覆盖 DHCP 换址和 PPPoE 重拨；IPsec 地址同步在关闭 IPv6-PD 时仍运行。
+PD 同步服务停止时保留 `/run` 中的前缀记录，以便切换后继续废弃旧前缀，整机重启仍会清空。
+切换会中断现有连接，客户端需要重连。光猫拨号且给 VPP 分配私网 IPv4 时，外网 VPN 和
+端口转发仍需在光猫上配置转发；LAN 公网 IPv6 仍要求上游提供 DHCPv6-PD。
+
+`tests/integration/integration_wan_switch.py` 在独立网络命名空间运行真实 PPPoE 服务端、
+DHCP 服务端、VPP 和 WireGuard 客户端，验证双向切换、DHCP 换址、NAT、端口转发及
+IPsec 命名空间的地址同步和 UDP 500/4500 回包。该测试的 IKE 端口使用 UDP 应答器，
+不验证 IPsec 认证或 ESP 数据面；不改动测试机的物理接口和已安装服务。加 `--ipv6` 运行 PPPoE 上的 IPv6-PD 场景：
+LAN SLAAC 与转发、服务端断线重拨后重绑 DHCPv6-PD、前缀更换后旧前缀在客户端被废弃。
+
 以下命令按需单独执行。在仓库目录中重新配置网卡和地址（不编译，会重新生成接口配置）：
 
 ```sh

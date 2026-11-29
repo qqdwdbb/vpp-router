@@ -1,19 +1,61 @@
-import importlib.util
 import json
+import logging
 from pathlib import Path
 import signal
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
-spec = importlib.util.spec_from_file_location('vrouter_pd', Path(__file__).parents[2] / 'deploy/ipv6/pd-sync.py')
-m = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m)
+SYNC = Path(__file__).parents[2] / 'deploy/sync'
+sys.path.insert(0, str(SYNC))
+from routersync import config as configuration, daemon, ipv6, vpnpool  # noqa: E402
+from routersync.snapshot import Snapshot  # noqa: E402
+
+LOG = logging.getLogger('vpp-router-sync')
+
+
+def make(config, cli):
+    """A daemon from the flat pd-sync form most tests were written in."""
+    return daemon.Daemon(configuration.convert(config), cli)
+
+
+def snapshot(cli, prefixes='', generation=None):
+    def read(command):
+        return prefixes if command == 'show ip6 prefixes' else cli(command)
+    return Snapshot(read, generation)
 
 
 class PrefixPublisherTests(unittest.TestCase):
+    def test_ipv4_wan_address_sync_without_ipv6_pd(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sock = root / 'cli.sock'
+            sock.touch()
+            config = dict(vpp_socket=str(sock), state_file='/run/pd-test/state.json',
+                          wan_interface='wan0.100', ipv6_pd=False,
+                          ipsec_update_command=['vpp-router-ctl', 'ipsec'])
+            address = ['']
+            def cli(command):
+                self.assertEqual(command, 'show interface address')
+                return 'wan0.100 (up):\n' + address[0]
+            publisher = make(config, cli)
+            publisher.state_path = root / 'state.json'
+            with patch.object(subprocess, 'run') as run:
+                run.side_effect = subprocess.CalledProcessError(1, config['ipsec_update_command'])
+                with self.assertLogs(LOG, level='WARNING'):
+                    status = publisher.sync(0)
+                self.assertEqual(status['wan']['ipsec']['status'], 'retrying')
+                address[0] = ' L3 192.0.2.2/24\n'
+                run.side_effect = None
+                publisher.sync(1)
+                publisher.sync(2)
+                self.assertEqual(run.call_count, 2)
+                address[0] = ' L3 192.0.2.3/24\n'
+                publisher.sync(3)
+                self.assertEqual(run.call_count, 3)
+
     def test_pppoe_pd_waits_for_ipv6cp_and_rebinds_once_per_session(self):
         config = dict(state_file='/run/pd-test/state.json', pppoe_pd=True,
                       wan_interface='uplink', prefix_group='wan-pd')
@@ -24,26 +66,34 @@ class PrefixPublisherTests(unittest.TestCase):
                 return detail[0]
             commands.append(command)
             return ''
-        publisher = m.Publisher(config, cli)
-        self.assertFalse(publisher.sync_pppoe_pd(''))
+        publisher = make(config, cli)
+        self.assertFalse(publisher.prefixes.sync_pppoe_pd(snapshot(cli, '')))
         self.assertEqual(commands, [])
         detail[0] += (' runtime session-state PPPOE_CLIENT_SESSION session-id 10\n'
                       ' runtime ipv6cp-link-local local fe80::1 peer fe80::2\n')
-        self.assertTrue(publisher.sync_pppoe_pd(''))
+        self.assertTrue(publisher.prefixes.sync_pppoe_pd(snapshot(cli, '')))
         self.assertEqual(commands, ['dhcp6 pd client uplink disable',
                                     'dhcp6 pd client uplink prefix group wan-pd'])
-        self.assertFalse(publisher.sync_pppoe_pd(''))
+        self.assertFalse(publisher.prefixes.sync_pppoe_pd(snapshot(cli, '')))
         self.assertEqual(len(commands), 2)
         lease = 'prefix: 2001:db8::/60, prefix group: wan-pd, preferred lifetime: 120'
-        restarted = m.Publisher(config, cli)
-        self.assertFalse(restarted.sync_pppoe_pd(lease))
+        restarted = make(config, cli)
+        self.assertFalse(restarted.prefixes.sync_pppoe_pd(snapshot(cli, lease)))
         self.assertEqual(len(commands), 2)
         detail[0] = detail[0].replace('session-id 10', 'session-id 11')
-        self.assertTrue(restarted.sync_pppoe_pd(lease))
+        self.assertTrue(restarted.prefixes.sync_pppoe_pd(snapshot(cli, lease)))
         self.assertEqual(len(commands), 4)
-        self.assertFalse(restarted.sync_pppoe_pd(lease))
-        restarted.generation = 123
-        self.assertTrue(restarted.sync_pppoe_pd(''))
+        self.assertFalse(restarted.prefixes.sync_pppoe_pd(snapshot(cli, lease)))
+        # Redial seen by this daemon while VPP keeps the old lease: still rebinds.
+        up = detail[0]
+        detail[0] = '[0] access-interface wan0\n runtime pppox-interface uplink sw-if-index 6\n'
+        self.assertFalse(restarted.prefixes.sync_pppoe_pd(snapshot(cli, lease)))
+        detail[0] = up.replace('session-id 11', 'session-id 12').replace('local fe80::1', 'local fe80::3')
+        self.assertTrue(restarted.prefixes.sync_pppoe_pd(snapshot(cli, lease)))
+        self.assertEqual(len(commands), 6)
+        commands[4:] = []
+        restarted.prefixes.generation = 123
+        self.assertTrue(restarted.prefixes.sync_pppoe_pd(snapshot(cli, '')))
         self.assertEqual(len(commands), 6)
 
     def test_pppoe_pd_failed_enable_is_retried(self):
@@ -59,31 +109,29 @@ class PrefixPublisherTests(unittest.TestCase):
             if 'prefix group' in command and failed[0]:
                 raise RuntimeError('VPP unavailable')
             return ''
-        publisher = m.Publisher(config, cli)
+        publisher = make(config, cli)
         with self.assertRaises(RuntimeError):
-            publisher.sync_pppoe_pd('')
-        self.assertIsNone(publisher.pppoe_pd_identity)
+            publisher.prefixes.sync_pppoe_pd(snapshot(cli, ''))
+        self.assertIsNone(publisher.prefixes.pppoe_pd_identity)
         failed[0] = False
-        self.assertTrue(publisher.sync_pppoe_pd(''))
+        self.assertTrue(publisher.prefixes.sync_pppoe_pd(snapshot(cli, '')))
 
     def test_shutdown_interrupts_long_poll_interval(self):
         # Exercise real signals while main() waits between reconciliations.
         child = '''
-import importlib.util, os, signal, sys, threading
-spec = importlib.util.spec_from_file_location('pd', sys.argv[1])
-m = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m)
+import os, sys, threading
+sys.path.insert(0, sys.argv[1])
+from routersync import daemon
 signum = int(sys.argv[3])
-class Publisher:
+class Daemon:
     def __init__(self, config, cli):
         pass
     def sync(self):
         timer = threading.Timer(0.1, lambda: os.kill(os.getpid(), signum))
         timer.daemon = True
         timer.start()
-m.Publisher = Publisher
-sys.argv = ['pd-sync', '--config', sys.argv[2]]
-m.main()
+daemon.Daemon = Daemon
+daemon.main(['--config', sys.argv[2]])
 '''
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -95,7 +143,7 @@ m.main()
             for signum in (signal.SIGTERM, signal.SIGINT):
                 with self.subTest(signal=signum):
                     result = subprocess.run(
-                        [sys.executable, '-c', child, str(spec.origin), str(config), str(int(signum))],
+                        [sys.executable, '-c', child, str(SYNC), str(config), str(int(signum))],
                         capture_output=True, text=True, timeout=3)
                     self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -114,29 +162,30 @@ m.main()
                 if command == 'show ip6 fib ::/0': return 'ipv6 via fe80::1 wan0.100: mtu:1500'
                 return ''
             def path(value): return root/'state.json' if str(value)==config['state_file'] else Path(value)
-            with patch.object(m, 'Path', side_effect=path), patch.object(m.subprocess, 'run') as run:
-                publisher=m.Publisher(config,cli)
+            with patch.object(daemon, 'Path', side_effect=path), patch.object(subprocess, 'run') as run:
+                publisher=make(config,cli)
                 publisher.sync(0); publisher.sync(6)
-                self.assertEqual(publisher.host_address,'2001:db8:1::2/128')
+                self.assertEqual(publisher.pool.host_address,'2001:db8:1::2/128')
                 self.assertEqual(run.call_args.args[0], ['ip','-6','addr','replace','2001:db8:1::2/128','dev','vpp-host','nodad'])
                 active[0]=False; publisher.sync(7)
-                self.assertIsNone(publisher.host_address)
+                self.assertIsNone(publisher.pool.host_address)
                 self.assertEqual(run.call_args.args[0], ['ip','-6','addr','del','2001:db8:1::2/128','dev','vpp-host'])
 
     def test_ra_only_does_not_require_ipsec_tools(self):
         config = dict(state_file='/run/pd-test/state.json')
-        with patch.object(m, '_shared_tool', side_effect=AssertionError('unexpected IPsec dependency')):
-            publisher = m.Publisher(config, lambda command: '')
-        self.assertIsNone(publisher.pools)
+        config.update(lan_interface='loop0', wan_interface='wan0', prefix_group='wan-pd')
+        with patch.object(vpnpool, 'shared_tool', side_effect=AssertionError('unexpected IPsec dependency')):
+            publisher = make(config, lambda command: '')
+        self.assertIsNone(publisher.pool.pools)
 
     def test_only_consumed_live_prefixes_and_deprecated_lifetimes(self):
         text = ('opaque_data: 4, prefix: 2001:db8:1::/64, prefix group: wan-pd, '
                 'preferred lifetime: 100, valid lifetime: 200 (80.0 remaining)')
         addresses = 'loop200 (up):\n L3 2001:db8:1::1/64\nwan100 (up):\n L3 2001:db8:9::1/64\n'
-        self.assertEqual(m.consumed(text, addresses, 'loop200', 'wan-pd'), {'2001:db8:1::/64': (80, 0)})
-        self.assertFalse(m.consumed(text.replace('wan-pd', 'other'), addresses, 'loop200', 'wan-pd'))
-        self.assertFalse(m.consumed(text.replace('80.0', '0.0'), addresses, 'loop200', 'wan-pd'))
-        self.assertFalse(m.consumed(text, addresses, 'missing', 'wan-pd'))
+        self.assertEqual(ipv6.consumed(text, addresses, 'loop200', 'wan-pd'), {'2001:db8:1::/64': (80, 0)})
+        self.assertFalse(ipv6.consumed(text.replace('wan-pd', 'other'), addresses, 'loop200', 'wan-pd'))
+        self.assertFalse(ipv6.consumed(text.replace('80.0', '0.0'), addresses, 'loop200', 'wan-pd'))
+        self.assertFalse(ipv6.consumed(text, addresses, 'missing', 'wan-pd'))
 
     def test_pool_lifecycle_restart_and_failed_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -167,8 +216,8 @@ m.main()
                 return ''
             def path(value):
                 return root/'state.json' if str(value) == config['state_file'] else Path(value)
-            with patch.object(m, 'Path', side_effect=path), patch.object(m.subprocess, 'run') as execute:
-                publisher = m.Publisher(config, cli)
+            with patch.object(daemon, 'Path', side_effect=path), patch.object(subprocess, 'run') as execute:
+                publisher = make(config, cli)
                 self.assertIsNone(publisher.sync(0)['pool_prefix'])
                 self.assertEqual(publisher.sync(6)['pool_prefix'], '2001:db8:1::/64')
                 self.assertIn('2001:db8:1::100-2001:db8:1::200', pool.read_text())
@@ -187,7 +236,7 @@ m.main()
                 self.assertEqual([c.args[0] for c in execute.call_args_list].count(host_route), 1)
                 self.assertEqual(pool.stat().st_mtime_ns, stamp)
                 self.assertEqual(len([c for c in commands if c.startswith('ip route')]), route_count)
-                restarted = m.Publisher(config, cli)
+                restarted = make(config, cli)
                 self.assertEqual(restarted.sync(8)['pool_prefix'], '2001:db8:1::/64')
                 self.assertEqual([c.args[0] for c in execute.call_args_list].count(host_route), 2)
                 self.assertEqual(pool.stat().st_mtime_ns, stamp)
@@ -197,8 +246,9 @@ m.main()
                 self.assertIn('ip route del 2001:db8:1::100/120 via fe80::1 wan100', commands)
                 self.assertEqual(pool.stat().st_mtime_ns, stamp)
                 snapshot['fail'] = True
-                with self.assertRaises(RuntimeError):
+                with self.assertLogs(LOG, level='WARNING'):
                     restarted.sync(9)
+                self.assertIsInstance(restarted.failures[0], RuntimeError)
                 self.assertEqual(pool.stat().st_mtime_ns, stamp)
                 snapshot.update(fail=False, default=False)
                 self.assertIsNone(restarted.sync(10)['pool_prefix'])
@@ -239,7 +289,7 @@ class WithdrawalTests(unittest.TestCase):
                            withdraw_seconds=5, deprecate_seconds=100, deprecate_refresh_seconds=30)
         self.network = '2001:db8:1::'
         self.commands = []
-        path = patch.object(m, 'Path', side_effect=lambda value: self.root/'state.json'
+        path = patch.object(daemon, 'Path', side_effect=lambda value: self.root/'state.json'
                             if str(value) == self.config['state_file'] else Path(value))
         path.start()
         self.addCleanup(path.stop)
@@ -256,11 +306,28 @@ class WithdrawalTests(unittest.TestCase):
         self.commands.append(command)
         return ''
 
+    def test_wan_retry_uses_shared_snapshot_without_blocking_prefix_publication(self):
+        queries = []
+        def cli(command):
+            queries.append(command)
+            return self.cli(command)
+        publisher = make(self.config, cli)
+        publisher.wan = Mock(state={})
+        publisher.wan.sync.side_effect = RuntimeError('temporary WAN failure')
+        with self.assertLogs(LOG, level='WARNING'):
+            publisher.sync(0)
+            status = publisher.sync(6)
+        self.assertEqual(status['pool_prefix'], '2001:db8:1::/64')
+        self.assertEqual(status['wan']['follow']['status'], 'retrying')
+        self.assertEqual(queries.count('show interface address'), 2)
+        self.assertEqual(publisher.wan.sync.call_count, 2)
+        self.assertEqual(publisher.wan.sync.call_args.args[0].addresses, self.cli('show interface address'))
+
     def old(self):
         return [c for c in self.commands if '2001:db8:1::/64' in c]
 
     def published(self):
-        publisher = m.Publisher(self.config, self.cli)
+        publisher = make(self.config, self.cli)
         publisher.sync(0)
         publisher.sync(6)  # cleared, then published with preferred lifetime 119
         self.assertIn('ip6 nd loop0 prefix 2001:db8:1::/64 179 119 off-link', self.commands)
@@ -273,7 +340,7 @@ class WithdrawalTests(unittest.TestCase):
         publisher.sync(10)
         # Preferred until 125, beyond deprecate_seconds' 110: valid 115 left plus a margin.
         self.assertEqual(self.old(), ['ip6 nd loop0 prefix 2001:db8:1::/64 125 0'])
-        self.assertEqual(publisher.managed['2001:db8:1::/64']['until'], 125)
+        self.assertEqual(publisher.prefixes.managed['2001:db8:1::/64']['until'], 125)
         publisher.sync(20)
         self.assertEqual(len(self.old()), 1)
         publisher.sync(40)
@@ -282,14 +349,14 @@ class WithdrawalTests(unittest.TestCase):
         self.assertNotIn('ip6 nd loop0 no prefix 2001:db8:1::/64', self.commands)
         publisher.sync(125)
         self.assertEqual(self.old()[-1], 'ip6 nd loop0 no prefix 2001:db8:1::/64')
-        self.assertNotIn('2001:db8:1::/64', publisher.managed)
+        self.assertNotIn('2001:db8:1::/64', publisher.prefixes.managed)
 
     def test_at_least_deprecate_seconds_and_never_valid_zero(self):
         self.config.update(deprecate_seconds=1000, deprecate_refresh_seconds=300)
         publisher = self.published()
         self.network = None
         publisher.sync(10)
-        self.assertEqual(publisher.managed['2001:db8:1::/64']['until'], 1010)
+        self.assertEqual(publisher.prefixes.managed['2001:db8:1::/64']['until'], 1010)
         for now in range(10, 1010, 7):
             publisher.sync(now)
         lifetimes = [int(c.split()[-2]) for c in self.old() if c.endswith(' 0') and 'no prefix' not in c]
@@ -303,7 +370,7 @@ class WithdrawalTests(unittest.TestCase):
         publisher = self.published()
         self.network = None
         publisher.sync(10)
-        self.assertEqual(publisher.managed['2001:db8:1::/64']['until'], 30)
+        self.assertEqual(publisher.prefixes.managed['2001:db8:1::/64']['until'], 30)
 
     def test_vpp_restart_announces_it_again_and_keeps_the_end(self):
         publisher = self.published()
@@ -314,14 +381,14 @@ class WithdrawalTests(unittest.TestCase):
         replacement.replace(self.socket)
         publisher.sync(12)
         self.assertEqual(self.old()[-1], 'ip6 nd loop0 prefix 2001:db8:1::/64 123 0')
-        self.assertEqual(publisher.managed['2001:db8:1::/64']['until'], 125)
-        self.assertEqual(publisher.managed['2001:db8:1::/64']['phase'], 'withdrawing')
+        self.assertEqual(publisher.prefixes.managed['2001:db8:1::/64']['until'], 125)
+        self.assertEqual(publisher.prefixes.managed['2001:db8:1::/64']['phase'], 'withdrawing')
 
     def test_pd_sync_restart_continues(self):
         publisher = self.published()
         self.network = None
         publisher.sync(10)
-        restarted = m.Publisher(self.config, self.cli)
+        restarted = make(self.config, self.cli)
         restarted.sync(20)
         self.assertEqual(len(self.old()), 1)  # same VPP: still configured, not yet due
         restarted.sync(41)
@@ -337,18 +404,18 @@ class WithdrawalTests(unittest.TestCase):
         replacement = self.root / 'replacement.sock'
         replacement.touch()
         replacement.replace(self.socket)
-        restarted = m.Publisher(self.config, self.cli)
+        restarted = make(self.config, self.cli)
         restarted.sync(10)
         self.assertEqual(self.old(), ['ip6 nd loop0 prefix 2001:db8:1::/64 125 0'])
-        self.assertEqual(restarted.managed['2001:db8:1::/64']['until'], 125)
+        self.assertEqual(restarted.prefixes.managed['2001:db8:1::/64']['until'], 125)
 
     def test_withdrawal_from_an_older_version_gets_an_end(self):
         (self.root/'state.json').write_text(json.dumps({'managed': {'2001:db8:9::/64': {'phase': 'withdrawing', 'since': 3}},
                                                           'vpp_generation': self.socket.stat().st_ino}))
-        publisher = m.Publisher(self.config, self.cli)
+        publisher = make(self.config, self.cli)
         publisher.sync(10)
         self.assertIn('ip6 nd loop0 prefix 2001:db8:9::/64 110 0', self.commands)
-        self.assertEqual(publisher.managed['2001:db8:9::/64']['until'], 110)
+        self.assertEqual(publisher.prefixes.managed['2001:db8:9::/64']['until'], 110)
 
 
 if __name__ == '__main__':

@@ -178,7 +178,7 @@ func (a *Service) WireGuard() (*WireGuardState, error) {
 			DNS:  c.DNS,
 			Name: c.Name, Interface: c.iface(), Enabled: c.Enabled, Running: c.Enabled && running[c.iface()],
 			Addresses: c.Addresses, ListenPort: c.ListenPort, PublicKey: wgPublicKey(c.PrivateKey),
-			Source: c.Source, Peers: len(c.Peers), Commands: len(c.AfterUp), Error: a.wgErrors[c.iface()],
+			Source: c.Source, SourceInterface: c.SourceInterface, Peers: len(c.Peers), Commands: len(c.AfterUp), Error: a.wgErrors[c.iface()],
 		})
 	}
 	for _, iface := range config.interfaces {

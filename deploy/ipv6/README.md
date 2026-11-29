@@ -6,9 +6,15 @@
 `/opt/vpp-vrouter-migration/source/scripts/vrouter/ipv6/`，没有改变生产 nic0、dhcpcd、
 dnsmasq 或 strongSwan。
 
+## 同步器
+
+代码在 `deploy/sync/`（服务 `vpp-router-sync`，结构和配置见 `deploy/sync/README.md`）。
+本目录的 `pd-sync.py` 只是旧入口，转到 `deploy/sync/router-sync.py`，旧的平铺配置在载入时转换。
+下文描述其中 IPv6-PD 部分（`routersync/ipv6.py`、`routersync/vpnpool.py`）的行为。
+
 ## 自动同步
 
-`pd-sync.py --config FILE` 读取 VPP `wan-pd` 租约及 LAN BVI 实际消费的 /64，
+同步器读取 VPP `wan-pd` 租约及 LAN BVI 实际消费的 /64，
 确认指定 WAN 有 IPv6 默认路由后发布 PIO：
 
 - 获取前缀时先发 L=1/A=0、短 valid lifetime 且 preferred lifetime=0 的 PIO，清除客户端可能缓存的 on-link
@@ -39,6 +45,9 @@ PPPoE WAN 设置 `pppoe_pd: true`（安装器自动生成）。同步器等待 I
 链路本地地址就绪；没有租约时重新初始化 DHCPv6-PD，之后在 PPP 会话或本地地址变化时
 再次初始化。VPP 的 DHCPv6 重传缓冲区缓存源地址，若在 IPv6CP 完成前启动，可能一直
 使用协商前的地址而无法取得前缀。同步服务自身重启时保留已有租约，不重复初始化。
+会话断开期间保留上一个会话标识：重拨后即使 VPP 里旧租约还没过期，也会重新初始化（与 VyOS
+PPPoE `ipv6-up` 每次重启 dhcp6c 相同，T4391）。以前断线时把标识清空，重拨被当成同步器
+重启，旧租约在时不重绑，DHCPv6 继续用旧链路本地地址续租，前缀可能一直拿不回来。
 
 可选 `ipsec_config` 使用现有 `tools/ipsec/ipsec-prefix-sync.py` 的池计算与
 原子写入函数，更新两个 `rightsourceip`，保留 IPv4、认证及其他配置。

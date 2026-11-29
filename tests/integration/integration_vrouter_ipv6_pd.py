@@ -28,8 +28,8 @@ def options(data):
     return result
 
 
-def serve(root):
-    index = socket.if_nametoindex('mgmt0')
+def serve(root, interface='mgmt0', advertise=True):
+    index = socket.if_nametoindex(interface)
     identity = bytes.fromhex('00030001020000003952')
     def router_advertisements():
         with socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6) as raw:
@@ -41,7 +41,8 @@ def serve(root):
             while True:
                 raw.sendto(header + prefix, ('ff02::1', 0, 0, index))
                 time.sleep(1)
-    threading.Thread(target=router_advertisements, daemon=True).start()
+    if advertise:
+        threading.Thread(target=router_advertisements, daemon=True).start()
     with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(('::', 547))
@@ -265,5 +266,9 @@ def check(root, names, nsrun, cli, spawn, wait_for, nat66=None, runtime=None, pr
 
 
 if __name__ == '__main__':
-    assert sys.argv[1] in ('--serve', '--capture')
-    (serve if sys.argv[1] == '--serve' else capture)(Path(sys.argv[2]))
+    assert sys.argv[1] in ('--serve', '--serve-on', '--capture')
+    if sys.argv[1] == '--serve-on':
+        # PD only, on a given interface (a PPP link carries no RAs from us).
+        serve(Path(sys.argv[2]), sys.argv[3], advertise=False)
+    else:
+        (serve if sys.argv[1] == '--serve' else capture)(Path(sys.argv[2]))
