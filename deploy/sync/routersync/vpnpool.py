@@ -68,9 +68,15 @@ class VpnPool:
                                check=True, capture_output=True, timeout=10)
         for prefix, path in self.host_pool_routes.items():
             if desired.get(prefix) != path:
-                subprocess.run(['ip', '-6', 'route', 'del', prefix, 'via', path[0],
-                                'dev', path[1], 'metric', '100'],
-                               check=True, capture_output=True, timeout=10)
+                try:
+                    subprocess.run(['ip', '-6', 'route', 'del', prefix, 'via', path[0],
+                                    'dev', path[1], 'metric', '100'],
+                                   check=True, capture_output=True, timeout=10)
+                except subprocess.CalledProcessError as exc:
+                    # Already gone, e.g. VPP restarted and recreated the host interface.
+                    # Retrying would fail the same way and hold back the whole pool.
+                    if b'No such process' not in (exc.stderr or b''):
+                        raise
         self.host_pool_routes = desired
         self.host_pool_installed = True
 
