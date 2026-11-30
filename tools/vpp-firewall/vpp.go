@@ -45,6 +45,7 @@ type mapping struct {
 	ExternalIP   netip.Addr
 	LocalIP      netip.Addr
 	LocalPort    uint16
+	VRF          uint32
 	Tag          string
 }
 
@@ -62,8 +63,10 @@ type vppState struct {
 	Interfaces []iface
 	// NATOutside are the interfaces NAT44 translates traffic leaving by (output feature).
 	NATOutside []uint32
-	NAT        bool // the NAT44-EI or NAT44-ED API is there
-	ACL        bool // the ACL API is there
+	// NATTables are the inside tables selected by managed EI exits' output contexts.
+	NATTables map[uint32]uint32
+	NAT       bool // the NAT44-EI or NAT44-ED API is there
+	ACL       bool // the ACL API is there
 	// Statics says Mappings has the static mappings too, not only the identity mappings.
 	Statics  bool
 	Mappings []mapping
@@ -524,7 +527,7 @@ func (v *realVPP) mappings(withStatics bool) ([]mapping, error) {
 	}
 	for _, d := range statics {
 		m := mapping{Proto: d.Protocol, ExternalPort: d.ExternalPort, ExternalIf: uint32(d.ExternalSwIfIndex),
-			LocalIP: netip.AddrFrom4(d.LocalIPAddress), LocalPort: d.LocalPort, Tag: strings.TrimRight(d.Tag, "\x00")}
+			LocalIP: netip.AddrFrom4(d.LocalIPAddress), LocalPort: d.LocalPort, VRF: d.VrfID, Tag: strings.TrimRight(d.Tag, "\x00")}
 		if m.ExternalIf == noIndex {
 			m.ExternalIP = netip.AddrFrom4(d.ExternalIPAddress)
 		}
@@ -575,9 +578,13 @@ func (v *realVPP) Mapping(m mapping, add bool) error {
 		return checkRetval("NAT identity mapping", reply.Retval, err)
 	}
 	reply := &nat44_ei.Nat44EiAddDelStaticMappingReply{}
+	vrf := m.VRF
+	if add && vrf == 0 {
+		vrf = noIndex // Preserve EI's configured default inside table for ordinary exits.
+	}
 	err := v.ch.SendRequest(&nat44_ei.Nat44EiAddDelStaticMapping{IsAdd: add, LocalIPAddress: ip4(m.LocalIP), Protocol: m.Proto,
 		LocalPort: m.LocalPort, ExternalPort: m.ExternalPort, ExternalSwIfIndex: interface_types.InterfaceIndex(m.ExternalIf),
-		VrfID: noIndex, Tag: m.Tag}).ReceiveReply(reply)
+		VrfID: vrf, Tag: m.Tag}).ReceiveReply(reply)
 	// GoVPP reports a non-zero retval as err too, so test the reply itself.
 	if add && reply.Retval == retvalNoSuchEntry {
 		// nat44_ei_reserve_port: the external port is taken, by a dynamic session's translation
