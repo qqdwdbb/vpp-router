@@ -34,8 +34,7 @@ def main():
     spec = importlib.util.spec_from_file_location('fakeip_prepare', HERE / 'prepare.py')
     prepare = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(prepare)
-    frontend = prepare.frontend(prepare.trojan_outbound(json.loads(args.trojan_config.read_text())),
-                                prepare.wireguard_domains())
+    frontend = prepare.frontend(prepare.trojan_outbound(json.loads(args.trojan_config.read_text())))
     gate = Path('/usr/local/lib/vpp-vrouter/scripts/dns-route-gate.py')
     sync = gate.with_name('nftset-route-sync.py')
     for path, expected in ((gate, args.expected_gate_sha), (sync, args.expected_sync_sha)):
