@@ -44,6 +44,15 @@ class SingBoxEntryTests(unittest.TestCase):
         dns = next(i for i in document['inbounds'] if i['tag'] == 'fake-dns')
         self.assertEqual((dns['listen'], dns['listen_port']), ('127.0.0.1', 5354))
 
+    def test_other_query_types_go_through_the_proxy_not_back_to_gate(self):
+        # The system resolver is dnsmasq, which asks Gate, whose Fake-IP rule asks this DNS again.
+        module = generator()
+        dns = module.entry({}, '10.61.30.2', '/tmp/c.db')['dns']
+        final = next(s for s in dns['servers'] if s['tag'] == dns['final'])
+        self.assertEqual((final['type'], final['server'], final['detour']), ('tcp', '8.8.8.8', 'proxy'))
+        dns = module.entry({}, '10.61.30.2', '/tmp/c.db', remote_dns='1.1.1.1')['dns']
+        self.assertEqual(next(s for s in dns['servers'] if s['tag'] == dns['final'])['server'], '1.1.1.1')
+
     def test_ports_given_are_used_without_a_gate_rule(self):
         module = generator()
         document = module.entry({}, '10.61.30.2', '/tmp/c.db', socks_port=11080, tproxy=12082, fake_dns_port=15354)
