@@ -40,51 +40,20 @@ func TestUDPAndTCPWithholdUntilAckAndFailClosed(t *testing.T) {
 		for _, failure := range []bool{false, true} {
 			tcp, failure := tcp, failure
 			t.Run(fmt.Sprintf("tcp=%v failure=%v", tcp, failure), func(t *testing.T) {
-				network := "udp"
-				if tcp {
-					network = "tcp"
+				// The upstream answers over UDP only: a client's TCP is not passed on.
+				pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
 				}
-				ln, err := net.Listen(network, "127.0.0.1:0")
-				var pc net.PacketConn
-				var addr net.Addr
-				if tcp {
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer ln.Close()
-					addr = ln.Addr()
-				} else {
-					pc, err = net.ListenPacket("udp", "127.0.0.1:0")
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer pc.Close()
-					addr = pc.LocalAddr()
-				}
+				defer pc.Close()
+				addr := pc.LocalAddr()
 				go func() {
-					query := queryPacket()
-					reply := replyPacket(60)
-					if tcp {
-						conn, err := ln.Accept()
-						if err != nil {
-							return
-						}
-						defer conn.Close()
-						if _, err := readPrefixed(conn); err != nil {
-							return
-						}
-						var hdr [2]byte
-						binary.BigEndian.PutUint16(hdr[:], uint16(len(reply)))
-						_, _ = conn.Write(append(hdr[:], reply...))
-					} else {
-						buf := make([]byte, 4096)
-						_, peer, err := pc.ReadFrom(buf)
-						if err != nil {
-							return
-						}
-						_, _ = pc.WriteTo(reply, peer)
-						_ = query
+					buf := make([]byte, 4096)
+					_, peer, err := pc.ReadFrom(buf)
+					if err != nil {
+						return
 					}
+					_, _ = pc.WriteTo(replyPacket(60), peer)
 				}()
 				host, portStr, _ := net.SplitHostPort(addr.String())
 				var port int
@@ -130,7 +99,7 @@ func TestServeDrainsInFlight(t *testing.T) {
 	for _, tcp := range []bool{false, true} {
 		tcp := tcp
 		t.Run(fmt.Sprintf("tcp=%v", tcp), func(t *testing.T) {
-			upHost, upPort, stopUp := startTestUpstream(t, tcp)
+			upHost, upPort, stopUp := startTestUpstream(t)
 			defer stopUp()
 			mock := &mockResolver{ready: make(chan struct{}), release: make(chan struct{})}
 			g := NewGate(mock, Upstream{upHost, upPort})
@@ -182,7 +151,7 @@ func TestServeDrainsInFlight(t *testing.T) {
 }
 
 func TestServeTCPStopUnblocksStuckExchange(t *testing.T) {
-	upHost, upPort, stopUp := startTestUpstream(t, true)
+	upHost, upPort, stopUp := startTestUpstream(t)
 	defer stopUp()
 	hang := &hangResolver{started: make(chan struct{})}
 	g := NewGate(hang, Upstream{upHost, upPort})
@@ -272,7 +241,7 @@ func TestServeTCPStopDoesNotApplyAfterReturn(t *testing.T) {
 	defer store.Exit()
 	h.backend.HangApply = true
 	h.backend.ApplyStarted = make(chan struct{})
-	upHost, upPort, stopUp := startTestUpstream(t, true)
+	upHost, upPort, stopUp := startTestUpstream(t)
 	defer stopUp()
 	g := NewGate(h.controller, Upstream{upHost, upPort})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -332,30 +301,9 @@ func TestServeTCPIdleDoesNotBlockStop(t *testing.T) {
 	}
 }
 
-func startTestUpstream(t *testing.T, tcp bool) (host string, port int, stop func()) {
+// startTestUpstream answers one query over UDP, which Gate uses whichever way the client asked.
+func startTestUpstream(t *testing.T) (host string, port int, stop func()) {
 	t.Helper()
-	if tcp {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		host, port = splitHostPort(t, ln.Addr().String())
-		go func() {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			defer conn.Close()
-			if _, err := readPrefixed(conn); err != nil {
-				return
-			}
-			reply := replyPacket(60)
-			var hdr [2]byte
-			binary.BigEndian.PutUint16(hdr[:], uint16(len(reply)))
-			_, _ = conn.Write(append(hdr[:], reply...))
-		}()
-		return host, port, func() { ln.Close() }
-	}
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

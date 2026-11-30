@@ -103,7 +103,9 @@ func (g *Gate) Exchange(query []byte, tcp bool) []byte {
 	if selected != nil {
 		upstream = *selected
 	}
-	answer, err := g.queryUpstream(query, upstream, mark, tcp)
+	// UDP first whichever way the client asked: some resolvers answer only over UDP, and a
+	// client's TCP says nothing about the upstream. TCP only for an answer that did not fit.
+	answer, err := g.queryUpstream(query, upstream, mark, false)
 	if err != nil {
 		return fail(err)
 	}
@@ -115,9 +117,6 @@ func (g *Gate) Exchange(query []byte, tcp bool) []byte {
 		return fail(errors.New("upstream answer mismatch"))
 	}
 	if reply.Flags&0x0200 != 0 {
-		if tcp {
-			return fail(errors.New("truncated TCP DNS reply"))
-		}
 		answer, err = g.queryUpstream(query, upstream, mark, true)
 		if err != nil {
 			return fail(err)
