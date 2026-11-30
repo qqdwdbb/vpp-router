@@ -46,13 +46,17 @@ def frontend(outbound, *, legacy_listeners=True):
             'servers': [{'type': 'fakeip', 'tag': 'fake',
                          'inet4_range': POOL4, 'inet6_range': POOL6},
                         {'type': 'udp', 'tag': 'auxiliary',
-                         'server': '10.61.20.2', 'server_port': 53}],
+                         'server': '10.61.20.2', 'server_port': 53},
+                        # Other query types through the proxy: the host's DNS asks Gate,
+                        # whose Fake-IP rule would send them straight back here.
+                        {'type': 'tcp', 'tag': 'remote', 'server': '8.8.8.8',
+                         'detour': outbound['tag']}],
             'rules': [
                 {'query_type': ['A', 'AAAA'], 'action': 'route', 'server': 'fake'},
                 # No real HTTPS/SVCB hints or ECH lookup can escape the mapping.
                 {'query_type': ['HTTPS', 'SVCB', 'ANY'],
                  'action': 'predefined', 'rcode': 'NOERROR'}],
-            'final': 'auxiliary'},
+            'final': 'remote'},
         'inbounds': [
             {'type': 'direct', 'tag': 'fake-dns', 'listen': '127.0.0.1',
              'listen_port': DNS_PORT},

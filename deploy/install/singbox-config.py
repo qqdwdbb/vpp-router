@@ -27,6 +27,10 @@ FAKE_DNS = ['127.0.0.1', 5354]
 TPROXY = 2082
 LAN_SOCKS = 1080
 TAG = 'proxy'
+# Real answers for the query types Fake-IP cannot answer (MX, SRV, TXT, ...), asked through the
+# proxy over TCP. Never the system resolver: on the router that is dnsmasq, which asks Gate,
+# whose Fake-IP rule sends the query straight back here.
+REMOTE_DNS = '8.8.8.8'
 PROXIED = ['tproxy', 'lan-socks']
 # Types that are endpoints rather than outbounds in sing-box 1.11 and later.
 ENDPOINT_TYPES = {'wireguard', 'tailscale'}
@@ -60,7 +64,8 @@ def port_number(text):
     return value
 
 
-def entry(rule, lan_address, cache, ipv6=False, socks_port=LAN_SOCKS, tproxy=TPROXY, fake_dns_port=FAKE_DNS[1]):
+def entry(rule, lan_address, cache, ipv6=False, socks_port=LAN_SOCKS, tproxy=TPROXY, fake_dns_port=FAKE_DNS[1],
+          remote_dns=REMOTE_DNS):
     """ipv6: the LAN has IPv6, so Fake-IP hands out IPv6 addresses too, even where Gate's rule
     was made before it did; the panel's rules then offer that pool."""
     pools, fake_dns, tproxy_listen, tproxy_port = endpoints(rule, tproxy, fake_dns_port)
@@ -77,12 +82,13 @@ def entry(rule, lan_address, cache, ipv6=False, socks_port=LAN_SOCKS, tproxy=TPR
     return {
         'log': {'level': 'error', 'timestamp': True},
         'dns': {
-            'servers': [fake, {'type': 'local', 'tag': 'system'}],
+            'servers': [fake, {'type': 'local', 'tag': 'system'},
+                        {'type': 'tcp', 'tag': 'remote', 'server': remote_dns, 'detour': TAG}],
             'rules': [
                 {'query_type': ['A', 'AAAA'], 'action': 'route', 'server': 'fake'},
                 # No real HTTPS/SVCB hints or ECH lookup can escape the mapping.
                 {'query_type': ['HTTPS', 'SVCB', 'ANY'], 'action': 'predefined', 'rcode': 'NOERROR'}],
-            'final': 'system'},
+            'final': 'remote'},
         'inbounds': [
             {'type': 'direct', 'tag': 'fake-dns', 'listen': fake_dns[0], 'listen_port': fake_dns[1]},
             {'type': 'tproxy', 'tag': 'tproxy', 'listen': tproxy_listen, 'listen_port': tproxy_port},
@@ -171,6 +177,8 @@ def main():
     e.add_argument('--cache', default='/var/lib/vpp-router-sing-box/cache.db')
     e.add_argument('--ipv6', action='store_true', help='the LAN has IPv6: add an IPv6 Fake-IP pool when the rule has none')
     e.add_argument('--socks-port', type=port_number, default=LAN_SOCKS, help='port of the LAN SOCKS5 inbound')
+    e.add_argument('--remote-dns', type=ipaddress.ip_address, default=REMOTE_DNS,
+                   help='DNS server asked through the proxy, over TCP, for query types other than A and AAAA')
     u = commands.add_parser('upstream', help='write upstream.json')
     u.add_argument('--dir', required=True, type=Path)
     u.add_argument('--type', required=True, choices=['none', 'socks', 'trojan', 'file'])
@@ -198,7 +206,8 @@ def main():
         args.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         ipaddress.ip_address(args.lan_address)
         write_private(args.dir / 'entry.json', entry(proxy_rule(args.gate_config), args.lan_address, args.cache, args.ipv6,
-                                                     args.socks_port, args.tproxy_port, args.fake_dns_port))
+                                                     args.socks_port, args.tproxy_port, args.fake_dns_port,
+                                                     str(args.remote_dns)))
     else:
         args.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         password = sys.stdin.readline().rstrip('\n') if args.password_stdin else ''
