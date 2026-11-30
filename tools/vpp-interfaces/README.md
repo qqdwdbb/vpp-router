@@ -77,7 +77,7 @@ sudo systemctl enable --now vpp-interfaces
 
 ## NAT 回流
 
-“开启回流”在局域网一侧的接口（通常是网桥的网关 `loop0`，在网桥表里开关）上开 hairpinning：局域网里的设备用出口的外部地址访问本网的端口转发（或其他 NAT 映射）时，包按从外部进来的方式转换后送回局域网，服务端看到的来源是出口地址。命令要 VPP 补丁 0043/0044，VPP 的 NAT 插件没有这条命令时不能开（读的是 `show nat44 [ei] hairpinning interfaces`）。
+“开启回流”在局域网一侧的接口（通常是网桥的网关 `loop0`，在网桥表里开关）上开 hairpinning：局域网里的设备用出口的外部地址访问本网的端口转发（或其他 NAT 映射）时，包按从外部进来的方式转换后送回局域网，服务端看到的来源是出口地址。命令要 VPP 补丁 0043/0044，VPP 的 NAT 插件没有这条命令时不能开（先从 `show cli` 确认命令存在，再读 `show nat44 [ei] hairpinning interfaces`，避免旧版 VPP 每次读取状态都报 `unknown input`）。
 
 - 有代价，默认关：这个接口收到的每个 IPv4 包都多一次分片重组查表和目的地址检查，约 75 个时钟周期，满负荷时 NAT 吞吐约降低 8%（`docs/nat44-offload-hairpin.md`）。
 - 立即生效，写一行，放在启用插件和出口的 NAT 行之后；关闭时删这一行。
