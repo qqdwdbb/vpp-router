@@ -147,8 +147,18 @@ func (s *Service) read(all bool) (vppAPI, *vppState, error) {
 	return v, st, nil
 }
 
-// note keeps the primary WAN sticky across readings.
+// note keeps the primary WAN sticky and selects the managed exits' inside NAT tables.
 func (s *Service) note(st *vppState) {
+	if s.exits != nil && s.exits.view.Status != "not-ei" {
+		if run, err := s.stamp(s.opts.APISocket); err == nil && run == s.exits.run {
+			st.NATTables = map[uint32]uint32{}
+			for name, o := range s.exits.owned {
+				if in := st.byName(name); in != nil && o.Context {
+					st.NATTables[in.Index] = o.Table
+				}
+			}
+		}
+	}
 	st.Previous = s.primary
 	if in := st.primary(); in != nil {
 		s.primary = in.Name

@@ -231,6 +231,46 @@ func savedConfig(t *testing.T, s *Service) *Config {
 	return cfg
 }
 
+func TestForwardsFollowExitNATTable(t *testing.T) {
+	f := newFake()
+	s := newTestService(t, f)
+	add := func(port int) {
+		t.Helper()
+		if _, err := s.AddForward(Forward{Protocol: "tcp", Interface: "port0.100", ExternalPort: port,
+			InternalIP: "10.61.30.10", InternalPort: port}, "admin"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(20266)
+	if f.ours()[0].VRF != 0 {
+		t.Fatal("unmanaged exit should use the default table")
+	}
+	s.exits.run, _ = s.stamp(s.opts.APISocket)
+	s.exits.owned["port0.100"] = &ownedExit{Table: 100, Context: true}
+	if err := s.reconcileNow(false); err != nil {
+		t.Fatal(err)
+	}
+	if ours := f.ours(); len(ours) != 1 || ours[0].VRF != 100 {
+		t.Fatalf("old mapping not migrated: %+v", ours)
+	}
+	before := f.calls
+	if err := s.reconcileNow(false); err != nil || f.calls != before {
+		t.Fatalf("settled mappings changed: %v (%d -> %d)", err, before, f.calls)
+	}
+	add(20267)
+	for _, m := range f.ours() {
+		if m.VRF != 100 {
+			t.Fatalf("new mapping has wrong table: %+v", m)
+		}
+	}
+	if _, err := s.Delete(s.cfg.Forwards[0].ID, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if ours := f.ours(); len(ours) != 1 || ours[0].ExternalPort != 20267 {
+		t.Fatalf("deleting migrated mapping: %+v", ours)
+	}
+}
+
 func TestForwardAddsTaggedMappingsAndDeletes(t *testing.T) {
 	f := newFake()
 	s := newTestService(t, f)

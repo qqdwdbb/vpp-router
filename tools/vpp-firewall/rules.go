@@ -1,11 +1,11 @@
 package main
 
 import (
-	"path/filepath"
 	"errors"
 	"fmt"
 	"log"
 	"net/netip"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -118,10 +118,15 @@ type natKey struct {
 	sw        uint32
 	localIP   netip.Addr
 	localPort uint16
+	vrf       uint32
 }
 
 func keyOf(m mapping) natKey {
-	return natKey{m.Identity, m.Proto, m.ExternalPort, m.ExternalIf, m.LocalIP, m.LocalPort}
+	vrf := m.VRF
+	if m.Identity || vrf == noIndex {
+		vrf = 0
+	}
+	return natKey{m.Identity, m.Proto, m.ExternalPort, m.ExternalIf, m.LocalIP, m.LocalPort, vrf}
 }
 
 // desiredMappings are the NAT mappings the configuration asks for, with a problem for each
@@ -142,7 +147,7 @@ func desiredMappings(cfg *Config, st *vppState) ([]mapping, map[int]string) {
 		for _, proto := range protos {
 			for i := 0; i < count; i++ {
 				out = append(out, mapping{Proto: proto, ExternalPort: uint16(f.ExternalPort + i), ExternalIf: in.Index,
-					LocalIP: local, LocalPort: uint16(f.InternalPort + i), Tag: natTag})
+					LocalIP: local, LocalPort: uint16(f.InternalPort + i), VRF: st.NATTables[in.Index], Tag: natTag})
 			}
 		}
 	}

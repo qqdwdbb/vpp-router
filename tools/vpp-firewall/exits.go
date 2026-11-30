@@ -292,6 +292,11 @@ func (r *exitsReconciler) sync(v exitsVPP, run fileStamp, names map[uint32]strin
 			}
 		}
 	}
+	rebound, err := w.rebindMappings(r.owned)
+	changed = changed || rebound
+	if err != nil {
+		errs = append(errs, err)
+	}
 	r.save()
 	r.view = ExitsView{Status: "single", Unmanaged: unmanaged, Exits: map[string]ExitView{}}
 	if len(r.owned) > 0 {
@@ -548,6 +553,49 @@ func (w *exitsWork) add(m natMap, addr netip.Addr) error {
 	return w.v.SetNATMap(m, true)
 }
 
+// rebindMappings puts resolved forwards in the table their exit selects before EI's
+// in2out lookup. Otherwise an inbound session in table 0 and its reply in table N are
+// different sessions, and the reply takes a dynamic source port. Identity mappings
+// belong to the router itself and keep their original table.
+func (w *exitsWork) rebindMappings(owned map[string]*ownedExit) (bool, error) {
+	if len(owned) == 0 {
+		return false, nil
+	}
+	maps, err := w.v.NATMaps()
+	if err != nil {
+		return false, err
+	}
+	changed := false
+	for _, m := range maps {
+		if m.Identity || m.ExternalIf != noIndex {
+			continue
+		}
+		for _, o := range owned {
+			if !o.Context || !o.Address.IsValid() || m.ExternalIP != o.Address || m.VRF == o.Table {
+				continue
+			}
+			if err := w.rebindMapping(m, o.Table); err != nil {
+				return changed, err
+			}
+			changed = true
+			break
+		}
+	}
+	return changed, nil
+}
+
+func (w *exitsWork) rebindMapping(m natMap, table uint32) error {
+	if err := w.v.SetNATMap(m, false); err != nil {
+		return err
+	}
+	next := m
+	next.VRF = table
+	if err := w.add(next, m.ExternalIP); err != nil {
+		return errors.Join(err, w.add(m, m.ExternalIP))
+	}
+	return nil
+}
+
 // release takes a former exit's context, pool, loopback and table away. EI refuses to delete a
 // pool address mappings still use, except when an interface's registration goes: so the
 // interface is registered for a moment, which deletes the address with the mappings on it.
@@ -558,6 +606,21 @@ func (w *exitsWork) add(m natMap, addr netip.Addr) error {
 func (w *exitsWork) release(name string, o *ownedExit, stillExit bool) error {
 	n, loop := o.Table, w.loop(o.Table)
 	sw, exists := w.byName[name]
+	if exists {
+		// Requests made by the firewall use the owned table too. Put them back in
+		// the default table before removing that table, whether the exit stays or goes.
+		maps, err := w.v.NATMaps()
+		if err != nil {
+			return err
+		}
+		for _, m := range maps {
+			if !m.Identity && m.ExternalIf == sw && m.VRF == n {
+				if err := w.rebindMapping(m, 0); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	if exists && o.Context {
 		if err := cliDo(w.v, fmt.Sprintf("nat44 ei context %s %s del", name, loop)); err != nil {
 			return err
@@ -573,6 +636,11 @@ func (w *exitsWork) release(name string, o *ownedExit, stillExit bool) error {
 					return err
 				}
 				literal = writtenWithAddress(maps, sw, o.Address)
+				for i := range literal {
+					if !literal[i].Identity && literal[i].VRF == n {
+						literal[i].VRF = 0
+					}
+				}
 			}
 			if err := w.v.Register(sw, true); err != nil {
 				return err

@@ -30,6 +30,8 @@ while True:
 '''
 CLIENT = '''import socket, sys
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind((sys.argv[1], 0)); s.settimeout(1.5)
+if len(sys.argv) > 3:
+    s.connect((sys.argv[2], 40000))
 for _ in range(2):
     s.sendto(b"x", (sys.argv[2], 40000))
     try:
@@ -148,6 +150,14 @@ plugin acl_plugin.so {{ enable }}
                 run('ip', '-n', name, 'address', 'add', server + '/32', 'dev', 'lo')
                 servers.append(subprocess.Popen(['ip', 'netns', 'exec', name, 'python3', '-c', ECHO]))
             servers.append(subprocess.Popen(['ip', 'netns', 'exec', 'nx-lan', 'python3', '-c', ECHO.replace('40000', '5000')]))
+            servers.append(subprocess.Popen(['ip', 'netns', 'exec', 'nx-lan', 'python3', '-c', '''import socket
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("0.0.0.0", 5001)); s.listen()
+while True:
+    c, _ = s.accept()
+    with c:
+        c.sendall(c.recv(64))
+''']))
             time.sleep(.5)
             own = {'nx-wan1': '10.250.1.1', 'nx-wan2': '10.250.2.1'}
 
@@ -159,6 +169,10 @@ plugin acl_plugin.so {{ enable }}
 
             # vpp-firewall without --vpp-unit applies 30 seconds after VPP's socket appeared.
             sock = root / 'firewall.sock'
+            (root / 'firewall.json').write_text(json.dumps({'forwards': [{
+                'id': 1, 'name': 'TCP echo', 'protocol': 'tcp', 'interface': 'tap3201',
+                'external_port': 5001, 'internal_ip': '10.1.2.1', 'internal_port': 5001}],
+                'next_id': 2}))
             fw = subprocess.Popen([args.firewall, '--socket', str(sock), '--config', str(root / 'firewall.json'),
                                    '--api-socket', str(RUNTIME / 'api.sock'), '--routes-file', '',
                                    '--exits-state', str(root / 'exits.json')], stdout=log, stderr=log)
@@ -189,8 +203,16 @@ plugin acl_plugin.so {{ enable }}
             assert 'udp local 10.1.2.1:5000 external 10.250.1.1:5000' in mappings, mappings
             assert 'identity mapping udp 10.250.2.1:500' in mappings, mappings
             forward = json.loads(run('ip', 'netns', 'exec', 'nx-wan1', 'python3', '-c', CLIENT.replace('40000', '5000'),
-                                     '10.250.1.2', '10.250.1.1'))
+                                     '10.250.1.2', '10.250.1.1', 'connected'))
             assert forward == '10.250.1.2', forward
+            # Connected UDP rejects a reply from a dynamically rewritten source port;
+            # TCP must also finish its handshake and exchange data through a panel forward.
+            tcp = run('ip', 'netns', 'exec', 'nx-wan1', 'python3', '-c', '''import socket
+with socket.create_connection(("10.250.1.1", 5001), timeout=3) as s:
+    s.sendall(b"static-forward")
+    print(s.recv(64).decode())
+''')
+            assert tcp.strip() == 'static-forward', tcp
             # Settled: the next passes change nothing.
             settled = vpp('show nat44 ei static mappings') + vpp('show nat44 ei addresses')
             time.sleep(5)

@@ -415,6 +415,22 @@ func TestExitsGetPoolsAndKeepTheirMappings(t *testing.T) {
 	if got := f.resolvedOn("192.0.2.2"); fmt.Sprint(got) != "[false 8080 true 500]" {
 		t.Fatalf("on wan0: %v", got)
 	}
+	maps, _ := f.NATMaps()
+	for _, m := range maps {
+		if m.ExternalIf != noIndex {
+			continue
+		}
+		want := uint32(100)
+		if m.ExternalIP == netip.MustParseAddr("192.0.2.2") {
+			want = 101
+		}
+		if m.Identity {
+			want = 0
+		}
+		if m.VRF != want {
+			t.Fatalf("mapping uses table %d, want %d: %+v", m.VRF, want, m)
+		}
+	}
 	// Settled: nothing more, within the check interval or after it.
 	f.calls = nil
 	if f.sync(t, r, run, now.Add(2*time.Second)) || f.sync(t, r, run, now.Add(40*time.Second)) || len(f.calls) != 0 {
@@ -450,6 +466,40 @@ func TestExitsGetPoolsAndKeepTheirMappings(t *testing.T) {
 	}
 	if got := f.resolvedOn("198.51.100.9"); fmt.Sprint(got) != "[true 500]" {
 		t.Fatalf("after the owner deleted the forward: %v", got)
+	}
+}
+
+func TestExitReleaseRestoresForwardTable(t *testing.T) {
+	for _, excluded := range []bool{false, true} {
+		t.Run(fmt.Sprint("excluded=", excluded), func(t *testing.T) {
+			f, r := twoExits(), reconciler(t)
+			run, now := fileStamp{Ino: 1}, time.Unix(1000, 0)
+			f.sync(t, r, run, now)
+			// A forward created after the exit was managed has its request in table 100.
+			m := forward(2, 2222, "10.0.0.5")
+			if err := f.SetNATMap(m, false); err != nil {
+				t.Fatal(err)
+			}
+			m.VRF = 100
+			if err := f.SetNATMap(m, true); err != nil {
+				t.Fatal(err)
+			}
+			if excluded {
+				r.exclude = []string{"pppoe0"}
+			} else {
+				f.outside = []uint32{1}
+			}
+			f.sync(t, r, run, now.Add(40*time.Second))
+			maps, _ := f.NATMaps()
+			for _, m := range maps {
+				if m.VRF == 100 {
+					t.Fatalf("mapping still references removed table: %+v", m)
+				}
+			}
+			if slices.Contains(f.tables, uint32(100)) {
+				t.Fatal("table 100 left behind")
+			}
+		})
 	}
 }
 
