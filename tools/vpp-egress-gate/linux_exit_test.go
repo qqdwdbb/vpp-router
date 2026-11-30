@@ -1060,6 +1060,13 @@ func TestDNSQueryUsesExitMark(t *testing.T) {
 	if got := seen(); len(got) != 2 || got[0] != 101 || got[1] != 101 {
 		t.Fatalf("retry marks %v", got)
 	}
+	// A TCP client is asked for over UDP too, and over TCP only once that answer is truncated.
+	if answer := NewGate(&markResolver{startRepeatingUpstream(t, true), 101}, Upstream{"127.0.0.1", 1}).Exchange(query, true); isFailure(answer) {
+		t.Fatal("TCP client retry failed")
+	}
+	if got := seen(); len(got) != 2 || got[0] != 101 || got[1] != 101 {
+		t.Fatalf("TCP client retry marks %v", got)
+	}
 
 	// No mark means no query at all, instead of a leak through the main table.
 	failure = errors.New("operation not permitted")
