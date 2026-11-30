@@ -155,11 +155,26 @@ func readPPPoE(ch api.Channel, byIndex map[uint32]*liveInterface) bool {
 	return true
 }
 
-// readHairpin asks the NAT plugin which interfaces hairpin. A plugin without the patches does not
-// know the command.
+// readHairpin asks the NAT plugin which interfaces hairpin. Check the command list first:
+// probing an unpatched plugin with the command itself makes VPP log an error on every read.
 func readHairpin(ch api.Channel, mode natMode) (bool, map[string]bool) {
+	command := "show nat44 " + mode.word() + "hairpinning interfaces"
+	commands := &vlib.CliInbandReply{}
+	if ch.SendRequest(&vlib.CliInband{Cmd: "show cli"}).ReceiveReply(commands) != nil || commands.Retval != 0 || cliError.MatchString(commands.Reply) {
+		return false, nil
+	}
+	found := false
+	for _, line := range strings.Split(commands.Reply, "\n") {
+		if strings.TrimSpace(line) == command {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return false, nil
+	}
 	reply := &vlib.CliInbandReply{}
-	if ch.SendRequest(&vlib.CliInband{Cmd: "show nat44 " + mode.word() + "hairpinning interfaces"}).ReceiveReply(reply) != nil || reply.Retval != 0 || cliError.MatchString(reply.Reply) {
+	if ch.SendRequest(&vlib.CliInband{Cmd: command}).ReceiveReply(reply) != nil || reply.Retval != 0 || cliError.MatchString(reply.Reply) {
 		return false, nil
 	}
 	on := map[string]bool{}
