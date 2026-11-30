@@ -187,6 +187,27 @@ daemon.main(['--config', sys.argv[2]])
         self.assertFalse(ipv6.consumed(text.replace('80.0', '0.0'), addresses, 'loop200', 'wan-pd'))
         self.assertFalse(ipv6.consumed(text, addresses, 'missing', 'wan-pd'))
 
+    def test_host_route_already_gone_counts_as_deleted(self):
+        # VPP restarted: the host interface came back without the saved route.
+        def pool():
+            return vpnpool.VpnPool({'ipsec_host_gateway': 'fd42::1', 'host_interface': 'vpp-host'}, None,
+                                   {'ipsec_host_routes': {'2001:db8:2::100/120': ['fd42::1', 'vpp-host']}})
+        def run(stderr):
+            def execute(args, **kwargs):
+                if args[3] == 'del':
+                    raise subprocess.CalledProcessError(2, args, b'', stderr)
+                return Mock(returncode=0)
+            return execute
+        gone = pool()
+        with patch.object(subprocess, 'run', side_effect=run(b'RTNETLINK answers: No such process\n')):
+            gone.sync_host_pool_routes(['2001:db8:1::100/120'])
+        self.assertEqual(gone.host_pool_routes, {'2001:db8:1::100/120': ['fd42::1', 'vpp-host']})
+        failed = pool()
+        with patch.object(subprocess, 'run', side_effect=run(b'RTNETLINK answers: Operation not permitted\n')):
+            with self.assertRaises(subprocess.CalledProcessError):
+                failed.sync_host_pool_routes(['2001:db8:1::100/120'])
+        self.assertIn('2001:db8:2::100/120', failed.host_pool_routes)
+
     def test_pool_lifecycle_restart_and_failed_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
