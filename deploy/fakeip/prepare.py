@@ -5,26 +5,12 @@ import copy
 import ipaddress
 import json
 from pathlib import Path
-import re
 
 POOL4 = '198.18.0.0/15'
 POOL6 = '2001:2::/48'
 FAKEIP_FILES = {4: 'fakeip.ipv4', 6: 'fakeip.ipv6'}
 DNS_PORT = 5354
 TPROXY_PORT = 2082
-
-
-def wireguard_domains(directory=Path('/etc/wireguard')):
-    """VPP WireGuard endpoints consume real IPs, even when their domain matches PLIST."""
-    domains = set()
-    for path in directory.glob('*.conf'):
-        for endpoint in re.findall(r'(?im)^\s*Endpoint\s*=\s*([^\s#]+)', path.read_text()):
-            host = endpoint.rsplit(':', 1)[0].strip('[]')
-            try:
-                ipaddress.ip_address(host)
-            except ValueError:
-                domains.add(host.lower().rstrip('.'))
-    return sorted(domains)
 
 
 def trojan_outbound(config):
@@ -53,7 +39,7 @@ def trojan_outbound(config):
             'tcp_fast_open': config.get('tcp', {}).get('fast_open', False)}
 
 
-def frontend(outbound, real_dns_domains=(), *, legacy_listeners=True):
+def frontend(outbound, *, legacy_listeners=True):
     return {
         'log': {'level': 'error', 'timestamp': True},
         'dns': {
@@ -61,8 +47,7 @@ def frontend(outbound, real_dns_domains=(), *, legacy_listeners=True):
                          'inet4_range': POOL4, 'inet6_range': POOL6},
                         {'type': 'udp', 'tag': 'auxiliary',
                          'server': '10.61.20.2', 'server_port': 53}],
-            'rules': ([{'domain': list(real_dns_domains), 'action': 'route',
-                        'server': 'auxiliary'}] if real_dns_domains else []) + [
+            'rules': [
                 {'query_type': ['A', 'AAAA'], 'action': 'route', 'server': 'fake'},
                 # No real HTTPS/SVCB hints or ECH lookup can escape the mapping.
                 {'query_type': ['HTTPS', 'SVCB', 'ANY'],
@@ -152,7 +137,7 @@ def main():
     for name, data in [('dns-route-domains.json', domains),
                        ('nftset-route-sync.json', routes),
                        ('sing-box.json', frontend(trojan_outbound(json.loads(
-                           args.trojan_config.read_text())), wireguard_domains()))]:
+                           args.trojan_config.read_text()))))]:
         (args.output / name).write_text(json.dumps(data, indent=2) + '\n')
     for name in FAKEIP_FILES.values():
         (args.output / name).write_text((Path(__file__).with_name(name)).read_text())

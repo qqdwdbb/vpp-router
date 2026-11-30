@@ -1,6 +1,5 @@
 import copy
 import importlib.util
-import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -23,7 +22,7 @@ class FakeIPTests(unittest.TestCase):
     def test_migration_preserves_dns_cache_and_unrelated_supervisor_settings(self):
         native = self.native_module()
         original = m.frontend({'type': 'socks', 'tag': 'old-out',
-            'server': '127.0.0.1', 'server_port': 1080}, ['wg.example.com'],
+            'server': '127.0.0.1', 'server_port': 1080},
             legacy_listeners=False)
         trojan = {'run_type': 'client', 'local_addr': '0.0.0.0', 'local_port': 1080,
                   'remote_addr': '127.0.0.1', 'remote_port': 1443, 'password': 'test',
@@ -41,17 +40,12 @@ class FakeIPTests(unittest.TestCase):
         self.assertIn('autostart=false\nautorestart=false', disabled)
         self.assertTrue(disabled.endswith('[program:other]\nautostart=true\n'))
 
-    def test_infrastructure_endpoints_are_extracted_without_keys(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / 'wg2.conf').write_text('[Interface]\nPrivateKey = secret\n'
-                '[Peer]\nEndpoint = uk.example.com:51820 # endpoint\n'
-                'Endpoint = 127.0.0.1:44441\nEndpoint = [2001:db8::1]:1234\n')
-            domains = m.wireguard_domains(root)
-            self.assertEqual(domains, ['uk.example.com'])
-            cfg = m.frontend({'type': 'trojan', 'tag': 'test-out'}, domains)
-            self.assertEqual(cfg['dns']['rules'][0], {
-                'domain': domains, 'action': 'route', 'server': 'auxiliary'})
+    def test_frontend_has_no_domain_exceptions(self):
+        cfg = m.frontend({'type': 'trojan', 'tag': 'test-out'})
+        self.assertEqual(cfg['dns']['rules'], [
+            {'query_type': ['A', 'AAAA'], 'action': 'route', 'server': 'fake'},
+            {'query_type': ['HTTPS', 'SVCB', 'ANY'],
+             'action': 'predefined', 'rcode': 'NOERROR'}])
 
     def test_native_trojan_import_and_listener_migration(self):
         config = {'run_type': 'client', 'remote_addr': '127.0.0.1', 'remote_port': 1443,
