@@ -49,3 +49,4 @@
 0050-dpdk-clamp-frame-size-to-max-mtu.patch
 0051-interface-rename-no-output-class.patch
 0052-abf-detach-on-interface-delete.patch
+0054-dhcp6-pd-skip-non-ra-interfaces.patch

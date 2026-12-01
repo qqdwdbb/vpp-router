@@ -252,6 +252,14 @@ context_exit (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
       CONTEXT_RX_THREAD (b) = 0;
       u32 next, discarded, tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
       local[n_local] = from[i];
+      /* EI's output edges are redirected globally. An interface whose context
+       * has not been enabled yet still finishes EI here, without an exit entry
+       * in its feature string. Its pending value is a node index, not our edge. */
+      if (!vnet_feature_is_enabled ("ip4-output", "nat-ei-context-exit", tx))
+        {
+          nexts[n_local++] = 1; /* EI's original interface-output destination. */
+          continue;
+        }
       if (tx < vec_len (contexts) && contexts[tx] != ~0)
         vnet_buffer (b)->sw_if_index[VLIB_RX] = vnet_buffer2 (b)->unused[0];
       /* Without handoff, EI jumps here without advancing the cursor. */
@@ -319,7 +327,7 @@ VLIB_REGISTER_NODE (ei_context_exit_node) = {
   .function = context_exit, .name = "nat-ei-context-exit",
   .vector_size = sizeof (u32), .type = VLIB_NODE_TYPE_INTERNAL,
   .n_errors = CONTEXT_N_ERROR, .error_strings = context_error_strings,
-  .n_next_nodes = 1, .next_nodes = { [0] = "error-drop" },
+  .n_next_nodes = 2, .next_nodes = { [0] = "error-drop", [1] = "interface-output" },
   .runtime_data_bytes = sizeof (context_runtime_t), .runtime_data = &context_runtime,
 };
 VLIB_REGISTER_NODE (ei_out2in_return_node) = {

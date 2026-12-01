@@ -66,6 +66,12 @@ func (f *fakeSystem) vppCLI(command string) (string, error) {
 		}
 		return f.natSummary, nil
 	}
+	if command == "show plugins" {
+		if f.natSummary != "" {
+			return "nat_plugin.so", nil
+		}
+		return "nat44_ei_plugin.so", nil
+	}
 	if command == "show interface" {
 		return f.ifaces, f.ifacesErr
 	}

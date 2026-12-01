@@ -2360,7 +2360,7 @@ gen_router_vpp() {
 		l3=$PPPOE_IF
 		echo "# PPPoE 拨号：$wan 承载 PPPoE，拨通后 $l3 得到 IPv4 地址和默认路由（MTU 1492，插件自己修正 TCP MSS）"
 		# IPv6 的默认路由也由插件装，经 IPv6CP 对端的链路本地地址：PPPoX 接口收不到 RA（见下面 IPv6 一段）
-		echo "create pppoe client $wan host-uniq 1 name $l3 username $PPPOE_USER password $PPPOE_PASS use-peer-dns add-default-route4$([ "${IPV6_PD:-0}" = 1 ] && echo " add-default-route6")"
+		echo "create pppoe client $wan host-uniq 1 name $l3 linux-ifname ${N_IF[WAN_NIC]} username $PPPOE_USER password $PPPOE_PASS use-peer-dns add-default-route4$([ "${IPV6_PD:-0}" = 1 ] && echo " add-default-route6")"
 	elif [ "$WAN_MODE" = dhcp ]; then
 		echo "set dhcp client intfc $wan hostname $(hostname -s)"
 	else

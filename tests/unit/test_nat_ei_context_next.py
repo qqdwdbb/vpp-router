@@ -30,7 +30,7 @@ class ContextNextTests(unittest.TestCase):
             raise RuntimeError(result.stdout + result.stderr)
 
     def test_invalid_next_handling(self):
-        for case in ('full-frame', 'mixed', 'no-truncation',
+        for case in ('exit-not-enabled', 'full-frame', 'mixed', 'no-truncation',
                      'cursor-and-context', 'cursor-mismatch-valid-next',
                      'cursor-match', 'enter', 'no-worker-invalid',
                      'unmanaged-exit', 'rate-limit',

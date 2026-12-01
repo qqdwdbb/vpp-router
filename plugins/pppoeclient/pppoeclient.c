@@ -2798,9 +2798,11 @@ consume_pppoe_discovery_pkt (u32 bi, vlib_buffer_t *b, pppoe_header_t *pppoe)
 
       /* Zero old cookie/relay tag before reuse to avoid leaking stale bytes
        * and to keep the PADR echo tied to the PADO we are parsing now. */
-      clib_memset (c->cookie_value, 0, vec_len (c->cookie_value));
+      if (c->cookie_value)
+	clib_memset (c->cookie_value, 0, vec_len (c->cookie_value));
       vec_reset_length (c->cookie_value);
-      clib_memset (c->relay_session_id, 0, vec_len (c->relay_session_id));
+      if (c->relay_session_id)
+	clib_memset (c->relay_session_id, 0, vec_len (c->relay_session_id));
       vec_reset_length (c->relay_session_id);
       vec_free (c->ac_name);
       c->discovery_error = 0;
@@ -4212,9 +4214,12 @@ pppoeclient_add_del_internal (vnet_pppoeclient_add_del_args_t *a, u32 *pppox_sw_
 	  }
       }
 
-      /* Cache the Linux interface name while the NIC device is active. */
-      (void) pppoeclient_get_linux_ifname (vnm, c->sw_if_index, c->linux_ifname,
-					   sizeof (c->linux_ifname), 0);
+      /* DPDK-bound devices need the original Linux name supplied by the installer. */
+      if (a->linux_ifname)
+	snprintf (c->linux_ifname, sizeof (c->linux_ifname), "%s", a->linux_ifname);
+      else
+	(void) pppoeclient_get_linux_ifname (vnm, c->sw_if_index, c->linux_ifname,
+					     sizeof (c->linux_ifname), 0);
       pppoeclient_load_stale_session (c);
 
       /* Cache the session-data L2 encap; the AC MAC is filled in when the
@@ -4441,6 +4446,7 @@ pppoeclient_add_del_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_c
   u8 host_uniq_set = 0;
   u8 sw_if_index_set = 0;
   u8 *custom_ifname = 0;
+  u8 *linux_ifname = 0;
   u8 *ac_name = 0;
   u8 *service_name = 0;
   u8 *username = 0;
@@ -4476,6 +4482,8 @@ pppoeclient_add_del_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_c
 	  sw_if_index_set = 1;
 	}
       else if (unformat (line_input, "name %s", &custom_ifname))
+	;
+      else if (unformat (line_input, "linux-ifname %s", &linux_ifname))
 	;
       else if (unformat (line_input, "ac-name %s", &ac_name))
 	;
@@ -4524,6 +4532,12 @@ pppoeclient_add_del_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_c
     }
 
   pppoeclient_cli_trim_c_string (&custom_ifname);
+  pppoeclient_cli_trim_c_string (&linux_ifname);
+  if (vec_len (linux_ifname) >= IFNAMSIZ)
+    {
+      error = clib_error_return (0, "linux-ifname must fit in IFNAMSIZ");
+      goto done;
+    }
   pppoeclient_cli_trim_c_string (&ac_name);
   pppoeclient_cli_trim_c_string (&service_name);
   pppoeclient_cli_trim_c_string (&username);
@@ -4555,6 +4569,7 @@ pppoeclient_add_del_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_c
   foreach_copy_field;
 #undef _
   a->custom_ifname = custom_ifname;
+  a->linux_ifname = linux_ifname;
   a->ac_name_filter = ac_name;
   a->service_name = service_name;
   a->username = username;
@@ -4589,6 +4604,7 @@ pppoeclient_add_del_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_c
 done:
   unformat_free (line_input);
   vec_free (custom_ifname);
+  vec_free (linux_ifname);
   vec_free (ac_name);
   vec_free (service_name);
   vec_free (username);
@@ -4611,7 +4627,7 @@ done:
 VLIB_CLI_COMMAND (create_pppoeclient_command, static) = {
   .path = "create pppoe client",
   .short_help = "create pppoe client <interface>|sw-if-index <nn> host-uniq <nn> "
-		"[name <ifname>] [ac-name <name>] [service-name <name>] "
+		"[name <ifname>] [linux-ifname <ifname>] [ac-name <name>] [service-name <name>] "
 		"[username <user>] [password <pass>] [mtu <n>] [mru <n>] [timeout <n>] "
 		"[use-peer-dns] [add-default-route | add-default-route4 | add-default-route6] "
 		"[del]",

@@ -187,6 +187,11 @@ device under `history/context-next-guard-20261103T053937Z-c0522f`.
 
 ### Stale feature cursors
 
+EI's output edges are redirected globally, including interfaces whose context
+has not been configured yet during startup. On those interfaces, context-exit
+returns directly to EI's original `interface-output` destination; it must not
+interpret the terminal node index as an index into its own next-node table.
+
 With worker handoff, packets can wait in a frame queue while a feature change,
 such as attaching an SPD when an IPsec client connects, rebuilds the egress
 config string. The barrier does not drain that queue, so those packets reach

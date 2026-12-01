@@ -51,12 +51,15 @@ typedef struct
   const char *name;
   u32 vector_size, type, n_errors, n_next_nodes, runtime_data_bytes;
   char **error_strings;
-  const char *next_nodes[1];
+  const char *next_nodes[2];
   void *runtime_data;
 } node_registration_t;
 #define VLIB_REGISTER_NODE(name) static node_registration_t name
 
 static u32 workers, warnings, dropped, queued[VLIB_FRAME_SIZE];
+static int exit_enabled = 1;
+static int vnet_feature_is_enabled (const char *arc, const char *feature, u32 tx)
+{ (void) arc; (void) feature; (void) tx; return exit_enabled; }
 static u32 logged_next, logged_config, expected_cursor = ~0u, mismatches;
 static u32 context_exit_cursor (u32 tx, u32 node_index)
 { (void) tx; (void) node_index; return expected_cursor; }
@@ -155,7 +158,7 @@ static void init (vlib_main_t *vm, vlib_node_runtime_t *node,
   memset (vm, 0, sizeof (*vm));
   memset (node, 0, sizeof (*node));
   memset (frame, 0, sizeof (*frame));
-  assert (reg->n_next_nodes == 1);
+  assert (reg->n_next_nodes == (reg->function == context_exit ? 2 : 1));
   assert (!strcmp (reg->next_nodes[0], reg->function == out2in_return ? "ip4-lookup" : "error-drop"));
   assert (reg->n_errors == 4);
   assert (!strcmp (reg->error_strings[2], "returned-to-rx-thread"));
@@ -198,7 +201,16 @@ int main (int argc, char **argv)
   vlib_node_runtime_t node;
   vlib_frame_t frame;
   workers = 1;
-  if (!strcmp (argv[1], "full-frame"))
+  if (!strcmp (argv[1], "exit-not-enabled"))
+    {
+      init (&vm, &node, &frame, &ei_context_exit_node, 1);
+      exit_enabled = 0;
+      vm.buffers[0].feature_next[0] = 495;
+      context_exit (&vm, &node, &frame);
+      assert (queued[0] == 1 && !dropped && !warnings);
+      assert (vm.buffers[0].consumed == 0);
+    }
+  else if (!strcmp (argv[1], "full-frame"))
     {
       init (&vm, &node, &frame, &ei_context_exit_node, VLIB_FRAME_SIZE);
       for (u32 i = 0; i < VLIB_FRAME_SIZE; i++) vm.buffers[i].feature_next[0] = 5;
