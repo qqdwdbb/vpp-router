@@ -661,6 +661,8 @@ typedef struct
   /* Optional operator-supplied name for the PPPoX virtual interface
    * (e.g. "wan0", "ppp0"). Empty / NULL falls back to "pppoxN". */
   u8 *custom_ifname;
+  /* Original Linux name, retained while DPDK owns the PCI device. */
+  u8 *linux_ifname;
   /* Optional single-step creation auth/options. Caller retains ownership. */
   u8 *username;
   u8 *password;

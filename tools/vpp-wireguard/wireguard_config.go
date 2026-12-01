@@ -480,10 +480,9 @@ func (a *Service) wgNATLine(c *wgStored, suffix string) string {
 	return fmt.Sprintf("nat44 %sadd identity mapping external %s udp %d%s", a.natWord(), outside, c.ListenPort, suffix)
 }
 
-// natWord is "ei " when VPP runs NAT44-EI and nothing for NAT44-ED, whose commands lack the
-// word. Only NAT44-ED has "show nat44 summary".
+// natWord uses the loaded plugin list so detection does not execute unsupported CLI commands.
 func (a *Service) natWord() string {
-	if output, err := a.sys.vppCLI("show nat44 summary"); err == nil && strings.Contains(output, "translations") {
+	if output, err := a.sys.vppCLI("show plugins"); err == nil && strings.Contains(output, "nat_plugin.so") {
 		return ""
 	}
 	return "ei "

@@ -1,0 +1,15 @@
+dhcp6-pd: publish RA prefixes only on interfaces with RA state
+
+The PPP address derived from a PD group can live on an interface without
+router advertisements (for example PPPoE). Keep its address publication,
+but do not attempt an RA prefix update on that interface.
+
+--- a/src/plugins/dhcp/dhcp6_pd_client_cp.c
++++ b/src/plugins/dhcp/dhcp6_pd_client_cp.c
+@@ -789,3 +789,6 @@ cp_ip6_advertise_prefix (prefix_info_t * prefix_info,
+   u32 prefix_index;
+   ip6_address_t addr;
+   int rv;
++  if (!ip6_ra_get_itf (address_info->sw_if_index))
++    return;
++
