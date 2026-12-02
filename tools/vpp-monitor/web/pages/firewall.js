@@ -28,7 +28,7 @@ async function load() {
 
 async function apply(path, body, description) {
   if (page.busy) return false;
-  if (description && !confirm(`${description}\n\n立即生效，VPP 重启后自动恢复。`)) return false;
+  if (description && !confirm(`${description}\n\n设置立即生效，无需重启 VPP。`)) return false;
   page.busy = true;
   message('正在应用…');
   try {
@@ -81,7 +81,7 @@ function renderSwitches() {
   const rows = [
     {
       name: 'WAN 上的 ping', state: s.allow_ping ? '响应' : '不响应', action: s.allow_ping ? '不响应' : '响应',
-      help: '关闭后不回应从 WAN 来的 ping（IPv4 和 IPv6，包括局域网主机的 IPv6 地址）。',
+      help: '仅控制从 WAN 进入的 IPv4/IPv6 ping，不影响局域网发起的 ping。关闭后，外部也无法 ping 局域网主机的 IPv6 地址。',
       toggle: () => apply('ping', { allow: !s.allow_ping }, s.allow_ping ? '不再响应 WAN 上的 ping' : '恢复响应 WAN 上的 ping'),
     },
     {
