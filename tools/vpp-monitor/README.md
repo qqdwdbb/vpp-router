@@ -158,7 +158,7 @@ Gate 只在启动时读配置，所以每次修改都会：备份涉及的文件
 
 “防火墙”页面管理从 WAN 进来的流量：IPv4 端口转发（WAN 端口转给局域网主机，可以是端口段）、开放给路由器本机的端口（同时列出 WireGuard、IPsec 已经开放的）、WAN 上是否响应 ping，以及有状态的 IPv6 入站防火墙和它的放行规则。WAN 接口默认是接口页设为出口（NAT）的接口。这些操作由 `vpp-firewall` 执行（见 `tools/vpp-firewall/README.md`），面板通过 `--firewall-socket` 转发，它没运行时这个页面显示不可用。
 
-修改立即生效并写入 `/etc/vpp/firewall.json`，VPP 重启后由 `vpp-firewall` 装回，没有 60 秒确认：规则只作用在 WAN 上，改错了也不会断开局域网上的面板。开启 IPv6 防火墙或关闭 ping 会在 WAN 上挂 ACL，WAN 进来的每个 IPv4 包也要多查一次，N1 上约 0.36 微秒。局域网里用 WAN 地址访问转发的端口不通，要用内部地址。
+修改立即生效并写入 `/etc/vpp/firewall.json`，VPP 重启后由 `vpp-firewall` 装回，没有 60 秒确认：规则只作用在 WAN 上，改错了也不会断开局域网上的面板。开启 IPv6 防火墙或关闭 ping 会在 WAN 上挂 ACL，WAN 进来的每个 IPv4 包也要多查一次。局域网里用 WAN 地址访问转发的端口不通，要用内部地址。
 
 ## 系统
 
