@@ -49,6 +49,29 @@ func TestCoarseTierAveragesItsSlot(t *testing.T) {
 	}
 }
 
+func TestExactRetentionUsesAllCommittedSlots(t *testing.T) {
+	s := testStore()
+	a := s.Handle("a", 0)
+	for ts := int64(1000); ts <= 1020; ts++ {
+		record(s, ts, a, float64(ts))
+	}
+	r := s.Query([]string{"a"}, 10)
+	if r.Step != 1 || r.Count != 10 || r.Start != 1010 {
+		t.Fatalf("exact retention window = %+v", r)
+	}
+	for i, v := range r.Values["a"] {
+		if v != float32(1010+i) {
+			t.Fatalf("slot %d = %v: committed slot was overwritten", i, v)
+		}
+	}
+	s = NewStore(tiersFor(1, 10))
+	for _, tc := range []struct{ seconds, step int64 }{{900, 1}, {10800, 10}, {86400, 60}, {604800, 300}} {
+		if r := s.Query(nil, tc.seconds); r.Step != tc.step {
+			t.Errorf("range %d: step = %d, want %d", tc.seconds, r.Step, tc.step)
+		}
+	}
+}
+
 func TestMissingSamplesBecomeGaps(t *testing.T) {
 	s := testStore()
 	a := s.Handle("a", 0)

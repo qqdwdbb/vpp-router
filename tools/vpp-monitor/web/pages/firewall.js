@@ -86,7 +86,7 @@ function renderSwitches() {
     },
     {
       name: 'IPv6 入站防火墙', state: s.ipv6_firewall ? (s.acl_applied ? '开启' : '开启（未生效）') : '关闭', action: s.ipv6_firewall ? '关闭' : '开启',
-      help: '开启后从 WAN 进来的 IPv6 只放行：局域网主动发起连接的回程、必需的 ICMPv6、DHCPv6、路由器本机端口和下面的放行规则。WAN 上的 IPv4 包也要多查一次 ACL（N1 上每包约 0.36 微秒）。',
+      help: '开启后从 WAN 进来的 IPv6 只放行：局域网主动发起连接的回程、必需的 ICMPv6、DHCPv6、路由器本机端口和下面的放行规则。WAN 上的 IPv4 包也要多查一次 ACL。',
       toggle: () => apply('ipv6', { enable: !s.ipv6_firewall }, s.ipv6_firewall
         ? '关闭 IPv6 入站防火墙：WAN 上的任何主机都能直接连到局域网主机的 IPv6 地址'
         : '开启 IPv6 入站防火墙：WAN 上不请自来的 IPv6 连接都被丢弃'),

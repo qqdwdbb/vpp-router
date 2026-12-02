@@ -199,7 +199,7 @@ func (s *Store) Query(keys []string, rangeSeconds int64) Result {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	t := 0
-	for t < len(s.tiers)-1 && s.tiers[t].Step*int64(s.tiers[t].Size-1) < rangeSeconds {
+	for t < len(s.tiers)-1 && s.tiers[t].Step*int64(s.tiers[t].Size) < rangeSeconds {
 		t++
 	}
 	for _, key := range keys {
@@ -209,8 +209,9 @@ func (s *Store) Query(keys []string, rangeSeconds int64) Result {
 	}
 	tier := s.tiers[t]
 	count := int(rangeSeconds / tier.Step)
-	if count > tier.Size-1 {
-		count = tier.Size - 1
+	// The open slot lives in the accumulators, so all ring slots are committed history.
+	if count > tier.Size {
+		count = tier.Size
 	}
 	if count < 1 {
 		count = 1
