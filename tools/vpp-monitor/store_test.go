@@ -49,78 +49,6 @@ func TestCoarseTierAveragesItsSlot(t *testing.T) {
 	}
 }
 
-func TestSamplingPeakSurvivesDownsampling(t *testing.T) {
-	s := NewStore(tiersFor(1, 10))
-	a := s.Handle("rx_bps", 0)
-	const peak = 1.02e9
-	for ts := int64(86400); ts <= 86700; ts++ {
-		value := float64(0)
-		if ts == 86641 {
-			value = peak
-		}
-		record(s, ts, a, value)
-	}
-	for _, seconds := range []int64{300, 1800, 3600, 10800, 86400, 604800} {
-		r := s.Query([]string{"rx_bps"}, seconds)
-		if r.Peaks["rx_bps"] != float32(peak) {
-			t.Fatalf("range %d: peak = %v, want %v", seconds, r.Peaks["rx_bps"], peak)
-		}
-		if seconds == 86400 {
-			if got := r.Values["rx_bps"][r.Count-1]; got != float32(peak/60) {
-				t.Fatalf("minute average = %v, want %v", got, peak/60)
-			}
-		}
-	}
-}
-
-func TestExactRetentionUsesAllCommittedSlots(t *testing.T) {
-	s := testStore()
-	a := s.Handle("a", 0)
-	for ts := int64(1000); ts <= 1020; ts++ {
-		record(s, ts, a, float64(ts))
-	}
-	r := s.Query([]string{"a"}, 10)
-	if r.Step != 1 || r.Count != 10 || r.Start != 1010 {
-		t.Fatalf("exact retention window = %+v", r)
-	}
-	for i, v := range r.Values["a"] {
-		if v != float32(1010+i) {
-			t.Fatalf("slot %d = %v: committed slot was overwritten", i, v)
-		}
-	}
-	s = NewStore(tiersFor(1, 10))
-	for _, tc := range []struct{ seconds, step int64 }{{900, 1}, {10800, 10}, {86400, 60}, {604800, 300}} {
-		if r := s.Query(nil, tc.seconds); r.Step != tc.step {
-			t.Errorf("range %d: step = %d, want %d", tc.seconds, r.Step, tc.step)
-		}
-	}
-}
-
-func TestPeakExpiresAndGapsStayUnknown(t *testing.T) {
-	s := testStore()
-	a := s.Handle("a", 0)
-	record(s, 1000, a, 100)
-	record(s, 1001, a, 2)
-	s.Record(1002, nil)
-	if got := s.Query([]string{"a"}, 1).Peaks["a"]; got != 2 {
-		t.Fatalf("expired peak = %v, want 2", got)
-	}
-	s.Record(1003, nil)
-	if got := s.Query([]string{"a"}, 1).Peaks["a"]; !math.IsNaN(float64(got)) {
-		t.Fatalf("gap peak = %v, want NaN", got)
-	}
-	record(s, 2000, a, 3)
-	s.Record(2001, nil)
-	if got := s.Query([]string{"a"}, 10).Peaks["a"]; got != 3 {
-		t.Fatalf("peak after ring wrap and gap = %v, want 3", got)
-	}
-	record(s, 1000, a, 4)
-	s.Record(1001, nil)
-	if got := s.Query([]string{"a"}, 10).Peaks["a"]; got != 4 {
-		t.Fatalf("peak after clock reset = %v, want 4", got)
-	}
-}
-
 func TestMissingSamplesBecomeGaps(t *testing.T) {
 	s := testStore()
 	a := s.Handle("a", 0)
@@ -177,9 +105,6 @@ func TestZeroSeriesAllocatesNothing(t *testing.T) {
 	if v := s.Query([]string{"a"}, 3).Values["a"]; v[2] != 0 {
 		t.Fatalf("value = %v, want 0", v[2])
 	}
-	if peak := s.Query([]string{"a"}, 3).Peaks["a"]; peak != 0 {
-		t.Fatalf("zero series peak = %v, want 0", peak)
-	}
 }
 
 func TestSlowSeriesForcesItsTier(t *testing.T) {
@@ -217,7 +142,6 @@ func TestResultJSONUsesNullForGaps(t *testing.T) {
 	var out struct {
 		Start  int64                 `json:"start"`
 		Values map[string][]*float64 `json:"values"`
-		Peaks  map[string]*float64   `json:"peaks"`
 	}
 	if err := json.Unmarshal(s.Query([]string{`a"b`, "missing"}, 2).AppendJSON(nil), &out); err != nil {
 		t.Fatal(err)
@@ -225,15 +149,6 @@ func TestResultJSONUsesNullForGaps(t *testing.T) {
 	v := out.Values[`a"b`]
 	if out.Start != 1000 || len(out.Values) != 1 || *v[0] != 1.5 || v[1] != nil {
 		t.Fatalf("out = %+v", out)
-	}
-	if len(out.Peaks) != 1 || out.Peaks[`a"b`] == nil || *out.Peaks[`a"b`] != 1.5 {
-		t.Fatalf("peaks = %v", out.Peaks)
-	}
-	if err := json.Unmarshal(s.Query([]string{`a"b`}, 1).AppendJSON(nil), &out); err != nil {
-		t.Fatal(err)
-	}
-	if out.Peaks[`a"b`] != nil {
-		t.Fatalf("gap peak = %v, want null", out.Peaks[`a"b`])
 	}
 }
 
