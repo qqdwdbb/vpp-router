@@ -35,8 +35,6 @@ type Series struct {
 	key       string
 	minTier   int
 	rings     [][]float32
-	peaks     [][]float32
-	max       []float64
 	sum       []float64
 	n         []uint32
 	firstSeen int64
@@ -85,8 +83,6 @@ func (s *Store) Handle(key string, minTier int) *Series {
 		key:     key,
 		minTier: minTier,
 		rings:   make([][]float32, len(s.tiers)),
-		peaks:   make([][]float32, len(s.tiers)),
-		max:     make([]float64, len(s.tiers)),
 		sum:     make([]float64, len(s.tiers)),
 		n:       make([]uint32, len(s.tiers)),
 	}
@@ -110,9 +106,6 @@ func (s *Store) Record(ts int64, samples []Sample) {
 		}
 		sample.S.lastSeen = ts
 		for t := sample.S.minTier; t < len(s.tiers); t++ {
-			if sample.S.n[t] == 0 || sample.V > sample.S.max[t] {
-				sample.S.max[t] = sample.V
-			}
 			sample.S.sum[t] += sample.V
 			sample.S.n[t]++
 		}
@@ -149,7 +142,7 @@ func (s *Store) advance(t int, slot int64) {
 	s.head[t] = slot
 }
 
-// commit writes each series' average and sampling peak, or gaps without samples.
+// commit writes each series' average for the slot, or a gap if it had no samples.
 func (s *Store) commit(t int, slot int64) {
 	size := s.tiers[t].Size
 	index := int(slot % int64(size))
@@ -157,21 +150,18 @@ func (s *Store) commit(t int, slot int64) {
 		if t < series.minTier {
 			continue
 		}
-		value, peak := float32(math.NaN()), float32(math.NaN())
+		value := float32(math.NaN())
 		if series.n[t] > 0 {
 			value = float32(series.sum[t] / float64(series.n[t]))
-			peak = float32(series.max[t])
 			series.sum[t], series.n[t] = 0, 0
 		}
 		if series.rings[t] == nil {
-			if (value == 0 && peak == 0) || value != value {
+			if value == 0 || value != value {
 				continue
 			}
 			series.rings[t] = make([]float32, size)
-			series.peaks[t] = make([]float32, size)
 		}
 		series.rings[t][index] = value
-		series.peaks[t][index] = peak
 	}
 }
 
@@ -188,8 +178,8 @@ func (s *Store) Usage() (series int, bytes int64) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, one := range s.series {
-		for t, ring := range one.rings {
-			bytes += int64(len(ring)+len(one.peaks[t])) * 4
+		for _, ring := range one.rings {
+			bytes += int64(len(ring)) * 4
 		}
 	}
 	return len(s.series), bytes
@@ -201,7 +191,6 @@ type Result struct {
 	Step   int64
 	Count  int
 	Values map[string][]float32
-	Peaks  map[string]float32
 }
 
 // Query returns the last rangeSeconds of the keys that exist, from the finest tier that
@@ -210,7 +199,7 @@ func (s *Store) Query(keys []string, rangeSeconds int64) Result {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	t := 0
-	for t < len(s.tiers)-1 && s.tiers[t].Step*int64(s.tiers[t].Size) < rangeSeconds {
+	for t < len(s.tiers)-1 && s.tiers[t].Step*int64(s.tiers[t].Size-1) < rangeSeconds {
 		t++
 	}
 	for _, key := range keys {
@@ -220,16 +209,15 @@ func (s *Store) Query(keys []string, rangeSeconds int64) Result {
 	}
 	tier := s.tiers[t]
 	count := int(rangeSeconds / tier.Step)
-	// The open slot lives in the accumulators, so all ring slots are committed history.
-	if count > tier.Size {
-		count = tier.Size
+	if count > tier.Size-1 {
+		count = tier.Size - 1
 	}
 	if count < 1 {
 		count = 1
 	}
 	end := s.head[t] - 1
 	start := end - int64(count) + 1
-	result := Result{Start: start * tier.Step, Step: tier.Step, Count: count, Values: make(map[string][]float32, len(keys)), Peaks: make(map[string]float32, len(keys))}
+	result := Result{Start: start * tier.Step, Step: tier.Step, Count: count, Values: make(map[string][]float32, len(keys))}
 	if s.head[t] == 0 {
 		result.Start, result.Count = 0, 0
 		return result
@@ -242,7 +230,6 @@ func (s *Store) Query(keys []string, rangeSeconds int64) Result {
 		}
 		values := make([]float32, count)
 		ring := series.rings[t]
-		peak := nan
 		for i := range values {
 			slot := start + int64(i)
 			switch {
@@ -252,17 +239,7 @@ func (s *Store) Query(keys []string, rangeSeconds int64) Result {
 			case ring != nil:
 				values[i] = ring[int(slot%int64(tier.Size))]
 			}
-			if values[i] == values[i] {
-				v := float32(0)
-				if ring != nil {
-					v = series.peaks[t][int(slot%int64(tier.Size))]
-				}
-				if peak != peak || v > peak {
-					peak = v
-				}
-			}
 		}
-		result.Peaks[key] = peak
 		result.Values[key] = values
 	}
 	return result
@@ -296,21 +273,6 @@ func (r Result) AppendJSON(out []byte) []byte {
 			}
 		}
 		out = append(out, ']')
-	}
-	out = append(out, `},"peaks":{`...)
-	first = true
-	for key, peak := range r.Peaks {
-		if !first {
-			out = append(out, ',')
-		}
-		first = false
-		out = strconv.AppendQuote(out, key)
-		out = append(out, ':')
-		if peak != peak {
-			out = append(out, "null"...)
-		} else {
-			out = strconv.AppendFloat(out, float64(peak), 'g', 6, 32)
-		}
 	}
 	return append(out, "}}"...)
 }

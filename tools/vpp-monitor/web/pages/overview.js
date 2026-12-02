@@ -78,11 +78,8 @@ function card(def) {
   const title = document.createElement('h2');
   const plot = document.createElement('div');
   plot.className = 'plot';
-  const peak = document.createElement('p');
-  peak.className = 'note';
-  peak.hidden = def.unit !== 'bps';
-  box.append(title, peak, plot);
-  return { box, title, peak, plot };
+  box.append(title, plot);
+  return { box, title, plot };
 }
 
 /* With no cursor on the chart, the legend shows the newest value. */
@@ -159,9 +156,6 @@ async function loadGroup(defs, group) {
     const chart = view.charts.get(def.id);
     if (!chart || !chart.plot) continue;
     chart.plot.setData([times, ...def.series.map(s => result.values[s.key] || times.map(() => null))]);
-    if (def.unit === 'bps') {
-      chart.parts.peak.textContent = `采样峰值：${def.series.map(s => `${s.label} ${FORMATS.bps(result.peaks[s.key])}`).join('，')}。曲线为每 ${result.step} 秒的平均速率。`;
-    }
   }
 }
 
