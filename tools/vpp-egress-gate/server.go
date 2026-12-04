@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/signal"
@@ -32,6 +33,10 @@ type Gate struct {
 	Upstream   Upstream
 	Timeout    time.Duration
 	slots      chan struct{}
+	flightMu   sync.Mutex
+	flights    map[string]*flight
+	rttMu      sync.Mutex
+	rtts       map[string]*rttEstimate
 	ctx        context.Context
 	cancel     context.CancelFunc
 }
@@ -42,7 +47,8 @@ func NewGate(controller Resolver, upstream Upstream) *Gate {
 		Controller: controller,
 		Upstream:   upstream,
 		Timeout:    5 * time.Second,
-		slots:      make(chan struct{}, 32),
+		slots:      make(chan struct{}, 64),
+		flights:    map[string]*flight{},
 		ctx:        ctx,
 		cancel:     cancel,
 	}
@@ -64,7 +70,60 @@ func (g *Gate) Shutdown() {
 	}
 }
 
+// flight is one upstream exchange shared by identical queries: a client that
+// retransmits while the first copy is still waiting on a lossy upstream joins it
+// instead of taking another slot and sending another upstream query.
+type flight struct {
+	done   chan struct{}
+	answer []byte
+}
+
+// slotWait bounds how long a query waits for a free exchange slot before SERVFAIL.
+var slotWait = time.Second
+
 func (g *Gate) Exchange(query []byte, tcp bool) []byte {
+	if len(query) < 12 {
+		return g.exchange(query, tcp)
+	}
+	// Everything but the ID: same question, flags and EDNS options get the same answer.
+	key := string(query[2:])
+	g.flightMu.Lock()
+	if g.flights == nil {
+		g.flights = map[string]*flight{}
+	}
+	if f, ok := g.flights[key]; ok {
+		g.flightMu.Unlock()
+		select {
+		case <-f.done:
+		case <-g.context().Done():
+			return Servfail(query)
+		}
+		return withID(f.answer, query)
+	}
+	f := &flight{done: make(chan struct{})}
+	g.flights[key] = f
+	g.flightMu.Unlock()
+	defer func() {
+		g.flightMu.Lock()
+		delete(g.flights, key)
+		g.flightMu.Unlock()
+		close(f.done)
+	}()
+	f.answer = g.exchange(query, tcp)
+	return f.answer
+}
+
+// withID returns answer carrying the ID of query.
+func withID(answer, query []byte) []byte {
+	if len(answer) < 2 || len(query) < 2 {
+		return answer
+	}
+	out := append([]byte{}, answer...)
+	copy(out, query[:2])
+	return out
+}
+
+func (g *Gate) exchange(query []byte, tcp bool) []byte {
 	g.reloadLock.RLock()
 	defer g.reloadLock.RUnlock()
 	if err := g.context().Err(); err != nil {
@@ -72,10 +131,19 @@ func (g *Gate) Exchange(query []byte, tcp bool) []byte {
 	}
 	select {
 	case g.slots <- struct{}{}:
-		defer func() { <-g.slots }()
 	default:
-		return Servfail(query)
+		timer := time.NewTimer(slotWait)
+		select {
+		case g.slots <- struct{}{}:
+			timer.Stop()
+		case <-timer.C:
+			return Servfail(query)
+		case <-g.context().Done():
+			timer.Stop()
+			return Servfail(query)
+		}
 	}
+	defer func() { <-g.slots }()
 	var question Question
 	decoded := false
 	fail := func(err error) []byte {
@@ -105,27 +173,16 @@ func (g *Gate) Exchange(query []byte, tcp bool) []byte {
 	}
 	// UDP first whichever way the client asked: some resolvers answer only over UDP, and a
 	// client's TCP says nothing about the upstream. TCP only for an answer that did not fit.
-	answer, err := g.queryUpstream(query, upstream, mark, false)
+	answer, reply, err := g.queryUpstream(query, msg, upstream, mark, false)
 	if err != nil {
 		return fail(err)
-	}
-	reply, err := Decode(answer)
-	if err != nil {
-		return fail(err)
-	}
-	if reply.ID != msg.ID || reply.Question != question || reply.Flags&0x8000 == 0 {
-		return fail(errors.New("upstream answer mismatch"))
 	}
 	if reply.Flags&0x0200 != 0 {
-		answer, err = g.queryUpstream(query, upstream, mark, true)
+		answer, reply, err = g.queryUpstream(query, msg, upstream, mark, true)
 		if err != nil {
 			return fail(err)
 		}
-		reply, err = Decode(answer)
-		if err != nil {
-			return fail(err)
-		}
-		if reply.ID != msg.ID || reply.Question != question || reply.Flags&0x8000 == 0 || reply.Flags&0x0200 != 0 {
+		if reply.Flags&0x0200 != 0 {
 			return fail(errors.New("invalid TCP retry answer"))
 		}
 	}
@@ -161,7 +218,59 @@ func markedDialControl(mark uint32) func(string, string, syscall.RawConn) error 
 	}
 }
 
-func (g *Gate) queryUpstream(query []byte, upstream Upstream, mark uint32, tcp bool) ([]byte, error) {
+// UDP retransmission. The first resend waits the upstream's measured retransmit
+// timeout, SRTT + 4*RTTVAR as in TCP (RFC 6298), within [udpRTOMin, udpRTOMax];
+// udpRTOMax is also the wait before anything was measured, as 0.3 s covers a round
+// trip across half the globe. Each later gap doubles, capped at udpRetryMax, until
+// Timeout. A slow recursive answer only draws a duplicate query.
+var (
+	udpRTOMin   = 20 * time.Millisecond
+	udpRTOMax   = 300 * time.Millisecond
+	udpRetryMax = time.Second
+)
+
+// rttEstimate is the smoothed answer time of one upstream, as seen through one mark.
+type rttEstimate struct {
+	srtt, rttvar time.Duration
+}
+
+func rttKey(addr string, mark uint32) string { return fmt.Sprintf("%s/%d", addr, mark) }
+
+func (g *Gate) rto(key string) time.Duration {
+	g.rttMu.Lock()
+	defer g.rttMu.Unlock()
+	e := g.rtts[key]
+	if e == nil {
+		return udpRTOMax
+	}
+	return min(max(e.srtt+4*e.rttvar, udpRTOMin), udpRTOMax)
+}
+
+func (g *Gate) sampleRTT(key string, r time.Duration) {
+	g.rttMu.Lock()
+	defer g.rttMu.Unlock()
+	if g.rtts == nil {
+		g.rtts = map[string]*rttEstimate{}
+	}
+	e := g.rtts[key]
+	if e == nil {
+		g.rtts[key] = &rttEstimate{srtt: r, rttvar: r / 2}
+		return
+	}
+	d := e.srtt - r
+	if d < 0 {
+		d = -d
+	}
+	e.rttvar = (3*e.rttvar + d) / 4
+	e.srtt = (7*e.srtt + r) / 8
+}
+
+// matches reports whether reply answers msg.
+func matches(reply, msg Message) bool {
+	return reply.ID == msg.ID && reply.Question == msg.Question && reply.Flags&0x8000 != 0
+}
+
+func (g *Gate) queryUpstream(query []byte, msg Message, upstream Upstream, mark uint32, tcp bool) ([]byte, Message, error) {
 	network := "udp"
 	if tcp {
 		network = "tcp"
@@ -170,33 +279,95 @@ func (g *Gate) queryUpstream(query []byte, upstream Upstream, mark uint32, tcp b
 		network += "6"
 	}
 	addr := net.JoinHostPort(upstream.Host, fmt.Sprintf("%d", upstream.Port))
-	dialer := net.Dialer{Timeout: g.Timeout}
+	deadline := time.Now().Add(g.Timeout)
+	dialer := net.Dialer{Deadline: deadline}
 	if mark != 0 {
 		dialer.Control = markedDialControl(mark)
 	}
 	conn, err := dialer.DialContext(g.context(), network, addr)
 	if err != nil {
-		return nil, err
+		return nil, Message{}, err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(g.Timeout))
+	stop := context.AfterFunc(g.context(), func() { _ = conn.SetDeadline(time.Now()) })
+	defer stop()
 	if tcp {
+		_ = conn.SetDeadline(deadline)
 		var hdr [2]byte
 		binary.BigEndian.PutUint16(hdr[:], uint16(len(query)))
 		if _, err := conn.Write(append(hdr[:], query...)); err != nil {
-			return nil, err
+			return nil, Message{}, err
 		}
-		return readPrefixed(conn)
+		answer, err := readPrefixed(conn)
+		if err != nil {
+			return nil, Message{}, err
+		}
+		reply, err := Decode(answer)
+		if err != nil {
+			return nil, Message{}, err
+		}
+		if !matches(reply, msg) {
+			return nil, Message{}, errors.New("upstream answer mismatch")
+		}
+		return answer, reply, nil
 	}
-	if _, err := conn.Write(query); err != nil {
-		return nil, err
-	}
+	// Each copy carries its own random ID, so an answer tells which send it
+	// answers: the RTT sample stays exact after a resend (no Karn ambiguity),
+	// and the client's ID is put back before the answer leaves.
+	key := rttKey(addr, mark)
+	sent := map[uint16]time.Time{}
+	copyQuery := append([]byte{}, query...)
 	buf := make([]byte, 65535)
-	n, err := conn.Read(buf)
-	if err != nil {
-		return nil, err
+	gap := g.rto(key)
+	var lastErr error
+	for {
+		id := uint16(rand.Uint32())
+		for _, used := sent[id]; used; _, used = sent[id] {
+			id++
+		}
+		binary.BigEndian.PutUint16(copyQuery, id)
+		sent[id] = time.Now()
+		if _, err := conn.Write(copyQuery); err != nil {
+			return nil, Message{}, err
+		}
+		resend := time.Now().Add(gap)
+		if resend.After(deadline) {
+			resend = deadline
+		}
+		_ = conn.SetReadDeadline(resend)
+		for {
+			n, err := conn.Read(buf)
+			if err != nil {
+				if ne, ok := err.(net.Error); ok && ne.Timeout() && g.context().Err() == nil {
+					break
+				}
+				return nil, Message{}, err
+			}
+			// A stray or late datagram is skipped rather than failing the query.
+			reply, err := Decode(buf[:n])
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			at, ok := sent[reply.ID]
+			if !ok || reply.Question != msg.Question || reply.Flags&0x8000 == 0 {
+				lastErr = errors.New("upstream answer mismatch")
+				continue
+			}
+			g.sampleRTT(key, time.Since(at))
+			answer := append([]byte{}, buf[:n]...)
+			binary.BigEndian.PutUint16(answer, msg.ID)
+			reply.ID = msg.ID
+			return answer, reply, nil
+		}
+		if !time.Now().Before(deadline) {
+			if lastErr != nil {
+				return nil, Message{}, fmt.Errorf("no valid answer from %s within %s: %w", addr, g.Timeout, lastErr)
+			}
+			return nil, Message{}, fmt.Errorf("no answer from %s within %s", addr, g.Timeout)
+		}
+		gap = min(2*gap, udpRetryMax)
 	}
-	return buf[:n], nil
 }
 
 func ReadExact(r io.Reader, length int) ([]byte, error) {
