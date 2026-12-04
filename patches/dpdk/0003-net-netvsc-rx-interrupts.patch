@@ -1,0 +1,407 @@
+net/netvsc: single-channel RX interrupts with UIO to eventfd relay
+
+Support one synthetic RX/TX queue, without an SR-IOV VF. Keep the raw
+32-bit UIO interrupt on the EAL thread and expose a separate 64-bit VDEV
+eventfd to applications. Mask and notify once per arm; after unmask use
+a full barrier and recheck both the VMBus ring and software RX ring.
+TX cleanup also notifies after publishing received packets, covering the
+hardware-to-software transfer gap. Stop unregisters callbacks synchronously
+before freeing the eventfd. Polling and unsupported configurations remain
+explicitly separate.
+
+Applies to DPDK 26.03.
+
+
+--- a/drivers/net/netvsc/hn_ethdev.c
++++ b/drivers/net/netvsc/hn_ethdev.c
+@@ -790,6 +790,12 @@
+ 	bool device_unmapped = false;
+ 
+ 	PMD_INIT_FUNC_TRACE();
++	if (dev_conf->intr_conf.rxq &&
++	    (dev->data->nb_rx_queues != 1 || dev->data->nb_tx_queues != 1 ||
++	     hv->vf_ctx.vf_attached || hv->vf_ctx.vf_vsp_reported ||
++	     rte_atomic_load_explicit(&netvsc_shared_data->secondary_cnt,
++				      rte_memory_order_acquire)))
++		return -ENOTSUP;
+ 
+ 	if (dev_conf->rxmode.mq_mode & RTE_ETH_MQ_RX_RSS_FLAG)
+ 		dev_conf->rxmode.offloads |= RTE_ETH_RX_OFFLOAD_RSS_HASH;
+@@ -1210,11 +1216,16 @@
+ 
+ 	PMD_INIT_FUNC_TRACE();
+ 
++	error = hn_rx_intr_setup(dev);
++	if (error)
++		return error;
++
+ 	/* Register to monitor hot plug events */
+ 	error = rte_dev_event_callback_register(NULL, netvsc_hotadd_callback,
+ 						hv);
+ 	if (error) {
+ 		PMD_DRV_LOG(ERR, "failed to register device event callback");
++		hn_rx_intr_teardown(dev);
+ 		return error;
+ 	}
+ 
+@@ -1225,12 +1236,14 @@
+ 	if (error) {
+ 		rte_dev_event_callback_unregister(NULL,
+ 						  netvsc_hotadd_callback, hv);
++		hn_rx_intr_teardown(dev);
+ 		return error;
+ 	}
+ 
+ 	error = hn_vf_start(dev);
+ 	if (error) {
+ 		hn_rndis_set_rxfilter(hv, 0);
++		hn_rx_intr_teardown(dev);
+ 		rte_dev_event_callback_unregister(NULL,
+ 						  netvsc_hotadd_callback, hv);
+ 		return error;
+@@ -1256,6 +1269,7 @@
+ 
+ 	PMD_INIT_FUNC_TRACE();
+ 	dev->data->dev_started = 0;
++	hn_rx_intr_teardown(dev);
+ 
+ 	rte_dev_event_callback_unregister(NULL, netvsc_hotadd_callback, hv);
+ 	hn_rndis_set_rxfilter(hv, 0);
+@@ -1303,6 +1317,7 @@
+ 	if (rte_eal_process_type() != RTE_PROC_PRIMARY)
+ 		return 0;
+ 
++	hn_rx_intr_teardown(dev);
+ 	rte_spinlock_lock(&hv->hotadd_lock);
+ 	while (!LIST_EMPTY(&hv->hotadd_list)) {
+ 		hot_ctx = LIST_FIRST(&hv->hotadd_list);
+@@ -1513,6 +1528,8 @@
+ 	.tx_done_cleanup        = hn_dev_tx_done_cleanup,
+ 	.rx_queue_setup		= hn_dev_rx_queue_setup,
+ 	.rx_queue_release	= hn_dev_rx_queue_release,
++	.rx_queue_intr_enable = hn_rx_intr_enable,
++	.rx_queue_intr_disable = hn_rx_intr_disable,
+ 	.link_update		= hn_dev_link_update,
+ 	.stats_get		= hn_dev_stats_get,
+ 	.stats_reset            = hn_dev_stats_reset,
+@@ -1532,6 +1549,9 @@
+ 	int err, max_chan;
+ 
+ 	PMD_INIT_FUNC_TRACE();
++	if (rte_eal_process_type() != RTE_PROC_PRIMARY &&
++	    eth_dev->data->dev_conf.intr_conf.rxq)
++		return -ENOTSUP;
+ 
+ 	rte_spinlock_init(&hv->hotadd_lock);
+ 	LIST_INIT(&hv->hotadd_list);
+@@ -1551,6 +1571,9 @@
+ 	if (rte_eal_process_type() != RTE_PROC_PRIMARY)
+ 		return 0;
+ 
++	rte_spinlock_init(&hv->rx_intr_lock);
++	hv->rx_intr_efd = -1;
++
+ 	eth_dev->data->dev_flags |= RTE_ETH_DEV_AUTOFILL_QUEUE_XSTATS;
+ 
+ 	/* Since Hyper-V only supports one MAC address */
+--- a/drivers/net/netvsc/hn_intr.c
++++ b/drivers/net/netvsc/hn_intr.c
+@@ -0,0 +1,237 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include <sys/eventfd.h>
++
++#include <rte_ethdev.h>
++#include <rte_bus_vmbus.h>
++#include <bus_vmbus_driver.h>
++#include <rte_ring.h>
++#include <rte_spinlock.h>
++#include <rte_memory.h>
++
++#include "hn_logs.h"
++#include "hn_var.h"
++
++/* Use the UIO ABI explicitly: 0 masks, 1 unmasks, and reads are 32 bits.
++ * The existing vmbus irq_mask/unmask wrappers have these values reversed.
++ */
++static int
++hn_rx_irq_control(struct hn_data *hv, int32_t enable)
++{
++	ssize_t n;
++
++	do {
++		n = write(rte_intr_fd_get(hv->vmbus->intr_handle), &enable,
++			  sizeof(enable));
++	} while (n < 0 && errno == EINTR);
++	return n == sizeof(enable) ? 0 : (n < 0 ? -errno : -EIO);
++}
++
++static bool
++hn_rx_pending(struct hn_data *hv)
++{
++	struct hn_rx_queue *rxq = hv->primary;
++
++	return (rxq->rx_ring && !rte_ring_empty(rxq->rx_ring)) ||
++		!rte_vmbus_chan_rx_empty(rxq->chan);
++}
++
++/* Called with rx_intr_lock held. No ring_lock is taken on this path. */
++static void
++hn_rx_intr_notify(struct hn_data *hv)
++{
++	uint64_t one = 1;
++	ssize_t n;
++
++	hn_rx_irq_control(hv, 0);
++	hv->rx_intr_armed = false;
++	do {
++		n = write(hv->rx_intr_efd, &one, sizeof(one));
++	} while (n < 0 && errno == EINTR);
++	/* EAGAIN means the counter is already readable, hence no lost wakeup. */
++	if (n < 0 && errno != EAGAIN)
++		PMD_DRV_LOG(ERR, "RX eventfd write: %s", strerror(errno));
++}
++
++static void
++hn_rx_intr_callback(void *arg)
++{
++	struct hn_data *hv = arg;
++	uint32_t count;
++	ssize_t n;
++
++	/* EXT handles are not read by EAL. Only this callback consumes UIO. */
++	do {
++		n = read(rte_intr_fd_get(hv->vmbus->intr_handle), &count,
++			 sizeof(count));
++	} while (n < 0 && errno == EINTR);
++	if (n != sizeof(count))
++		return;
++	rte_spinlock_lock(&hv->rx_intr_lock);
++	if (hv->rx_intr_on && hv->rx_intr_armed)
++		hn_rx_intr_notify(hv);
++	rte_spinlock_unlock(&hv->rx_intr_lock);
++}
++
++void
++hn_rx_intr_pending(struct hn_data *hv)
++{
++	/* Interrupt handles and fd numbers belong to the primary process. */
++	if (rte_eal_process_type() != RTE_PROC_PRIMARY)
++		return;
++	rte_spinlock_lock(&hv->rx_intr_lock);
++	if (hv->rx_intr_on && hv->rx_intr_armed && hn_rx_pending(hv))
++		hn_rx_intr_notify(hv);
++	rte_spinlock_unlock(&hv->rx_intr_lock);
++}
++
++int
++hn_rx_intr_enable(struct rte_eth_dev *dev, uint16_t queue_id)
++{
++	struct hn_data *hv = dev->data->dev_private;
++	int ret = -ENOTSUP;
++
++	if (rte_eal_process_type() != RTE_PROC_PRIMARY)
++		return -ENOTSUP;
++	if (queue_id != 0)
++		return -EINVAL;
++	rte_spinlock_lock(&hv->rx_intr_lock);
++	if (hv->rx_intr_on) {
++		hv->rx_intr_armed = true;
++		ret = hn_rx_irq_control(hv, 1);
++		if (ret) {
++			hv->rx_intr_armed = false;
++		} else {
++			/* Publish unmask before checking BOTH queues. A host write
++			 * before unmask need not signal; a later write must signal.
++			 * TX cleanup publishes software RX data before taking this
++			 * lock, closing the hardware-to-software transfer race.
++			 */
++			rte_smp_mb();
++			if (hn_rx_pending(hv))
++				hn_rx_intr_notify(hv);
++		}
++	}
++	rte_spinlock_unlock(&hv->rx_intr_lock);
++	return ret;
++}
++
++int
++hn_rx_intr_disable(struct rte_eth_dev *dev, uint16_t queue_id)
++{
++	struct hn_data *hv = dev->data->dev_private;
++	int ret = -ENOTSUP;
++
++	if (rte_eal_process_type() != RTE_PROC_PRIMARY)
++		return -ENOTSUP;
++	if (queue_id != 0)
++		return -EINVAL;
++	rte_spinlock_lock(&hv->rx_intr_lock);
++	if (hv->rx_intr_on) {
++		hv->rx_intr_armed = false;
++		ret = hn_rx_irq_control(hv, 0);
++	}
++	rte_spinlock_unlock(&hv->rx_intr_lock);
++	return ret;
++}
++
++int
++hn_rx_intr_setup(struct rte_eth_dev *dev)
++{
++	struct hn_data *hv = dev->data->dev_private;
++	struct rte_intr_handle *intr;
++	int fd, raw_fd, flags, ret;
++
++	if (!dev->data->dev_conf.intr_conf.rxq)
++		return 0;
++	if (rte_eal_process_type() != RTE_PROC_PRIMARY)
++		return -ENOTSUP;
++	if (dev->data->nb_rx_queues != 1 || dev->data->nb_tx_queues != 1 ||
++	    hv->vf_ctx.vf_attached || hv->vf_ctx.vf_vsp_reported)
++		return -ENOTSUP;
++	if (hv->rx_intr_on)
++		return 0;
++	/* MTU reinitialization remaps UIO and resets its type to UIO_INTX.
++	 * EAL would then consume the 32-bit count before calling us, losing
++	 * the notification on our second read. Reassert sole read ownership.
++	 */
++	ret = rte_intr_type_set(hv->vmbus->intr_handle, RTE_INTR_HANDLE_EXT);
++	if (ret)
++		return ret;
++	raw_fd = rte_intr_fd_get(hv->vmbus->intr_handle);
++	flags = fcntl(raw_fd, F_GETFL);
++	if (flags < 0 || fcntl(raw_fd, F_SETFL, flags | O_NONBLOCK) < 0)
++		return -errno;
++	ret = hn_rx_irq_control(hv, 0);
++	if (ret)
++		return ret;
++	fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
++	if (fd < 0)
++		return -errno;
++	intr = rte_intr_instance_alloc(RTE_INTR_INSTANCE_F_PRIVATE);
++	if (!intr) {
++		close(fd);
++		return -ENOMEM;
++	}
++	if (rte_intr_type_set(intr, RTE_INTR_HANDLE_VDEV) ||
++	    rte_intr_fd_set(intr, fd) ||
++	    rte_intr_efd_counter_size_set(intr, sizeof(uint64_t)) ||
++	    rte_intr_vec_list_alloc(intr, "netvsc_rxq", 1) ||
++	    rte_intr_vec_list_index_set(intr, 0, RTE_INTR_VEC_RXTX_OFFSET) ||
++	    rte_intr_efds_index_set(intr, 0, fd) ||
++	    rte_intr_nb_efd_set(intr, 1)) {
++		ret = -ENOMEM;
++		goto fail;
++	}
++	ret = rte_intr_callback_register(hv->vmbus->intr_handle,
++					 hn_rx_intr_callback, hv);
++	if (ret)
++		goto fail;
++	rte_spinlock_lock(&hv->rx_intr_lock);
++	hv->rx_intr_handle = intr;
++	hv->rx_intr_efd = fd;
++	hv->rx_intr_on = true;
++	hv->rx_intr_armed = false;
++	dev->intr_handle = intr;
++	rte_spinlock_unlock(&hv->rx_intr_lock);
++	return 0;
++fail:
++	rte_intr_vec_list_free(intr);
++	rte_intr_instance_free(intr);
++	close(fd);
++	return ret;
++}
++
++void
++hn_rx_intr_teardown(struct rte_eth_dev *dev)
++{
++	struct hn_data *hv = dev->data->dev_private;
++	struct rte_intr_handle *intr;
++	int fd;
++
++	if (rte_eal_process_type() != RTE_PROC_PRIMARY)
++		return;
++	rte_spinlock_lock(&hv->rx_intr_lock);
++	if (!hv->rx_intr_on) {
++		rte_spinlock_unlock(&hv->rx_intr_lock);
++		return;
++	}
++	hv->rx_intr_on = false;
++	hv->rx_intr_armed = false;
++	hn_rx_irq_control(hv, 0);
++	intr = hv->rx_intr_handle;
++	fd = hv->rx_intr_efd;
++	rte_spinlock_unlock(&hv->rx_intr_lock);
++	/* Never wait for a callback while holding the lock it needs. */
++	rte_intr_callback_unregister_sync(hv->vmbus->intr_handle,
++					 hn_rx_intr_callback, hv);
++	dev->intr_handle = hv->vmbus->intr_handle;
++	hv->rx_intr_handle = NULL;
++	hv->rx_intr_efd = -1;
++	rte_intr_vec_list_free(intr);
++	rte_intr_instance_free(intr);
++	close(fd);
++}
+--- a/drivers/net/netvsc/hn_rxtx.c
++++ b/drivers/net/netvsc/hn_rxtx.c
+@@ -1180,6 +1180,8 @@
+ 
+ 	rte_spinlock_unlock(&rxq->ring_lock);
+ 
++	/* TX cleanup can move RX data into the software ring while RX sleeps. */
++	hn_rx_intr_pending(hv);
+ 	return tx_done;
+ }
+ 
+--- a/drivers/net/netvsc/hn_var.h
++++ b/drivers/net/netvsc/hn_var.h
+@@ -130,6 +130,11 @@
+ };
+ 
+ struct hn_data {
++	rte_spinlock_t rx_intr_lock;
++	struct rte_intr_handle *rx_intr_handle;
++	int rx_intr_efd;
++	bool rx_intr_on;
++	bool rx_intr_armed;
+ 	struct rte_vmbus_device *vmbus;
+ 	struct hn_rx_queue *primary;
+ 	rte_rwlock_t    vf_lock;
+@@ -191,6 +196,12 @@
+ uint32_t hn_process_events(struct hn_data *hv, uint16_t queue_id,
+ 		       uint32_t tx_limit);
+ 
++int hn_rx_intr_setup(struct rte_eth_dev *dev);
++void hn_rx_intr_teardown(struct rte_eth_dev *dev);
++int hn_rx_intr_enable(struct rte_eth_dev *dev, uint16_t queue_id);
++int hn_rx_intr_disable(struct rte_eth_dev *dev, uint16_t queue_id);
++void hn_rx_intr_pending(struct hn_data *hv);
++
+ uint16_t hn_xmit_pkts(void *tx_queue, struct rte_mbuf **tx_pkts,
+ 		      uint16_t nb_pkts);
+ uint16_t hn_recv_pkts(void *rx_queue, struct rte_mbuf **rx_pkts,
+--- a/drivers/net/netvsc/hn_vf.c
++++ b/drivers/net/netvsc/hn_vf.c
+@@ -263,6 +263,10 @@
+ 
+ 	if (!hv->vf_ctx.vf_vsp_reported || hv->vf_ctx.vf_vsc_switched)
+ 		goto exit;
++
++	/* A VF has its own wakeup source, not the synthetic UIO interrupt. */
++	if (dev->data->dev_conf.intr_conf.rxq)
++		return -ENOTSUP;
+ 
+ 	ret = hn_vf_attach(dev, hv);
+ 	if (ret && ret != -EEXIST)
+--- a/drivers/net/netvsc/meson.build
++++ b/drivers/net/netvsc/meson.build
+@@ -10,6 +10,7 @@
+ deps += 'bus_vmbus'
+ sources = files(
+         'hn_ethdev.c',
++        'hn_intr.c',
+         'hn_nvs.c',
+         'hn_rndis.c',
+         'hn_rxtx.c',

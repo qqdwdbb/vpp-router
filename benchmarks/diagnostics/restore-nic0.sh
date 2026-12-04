@@ -1,7 +1,7 @@
 #!/bin/sh
 # Restore nic0 (PCI 0000:01:00.0) to r8125 and rebuild wan/vps/lan.
 # Does not touch nic1 / 0000:02:00.0.
-# Restores the base link/VLAN topology only; see cutover/README.md for full recovery.
+# Restores the base link/VLAN topology only.
 #
 # Usage:
 #   restore-nic0.sh           # restore if unbound or on UIO

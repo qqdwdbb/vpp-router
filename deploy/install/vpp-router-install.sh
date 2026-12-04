@@ -4,7 +4,7 @@
 # 流程：检测架构和网卡 → 选择交给 VPP 的网卡并分配 WAN/LAN → 安装依赖、
 # 下载并打补丁、编译 DPDK 和 VPP，编译管理面板和它的服务 → 生成配置和 systemd 单元 → 可选启动，
 # 可选安装 Gate。
-# 非 PCI 网卡按 platforms/*/vpp-router.conf 匹配原生 PMD（例如 Phicomm N1），
+# Hyper-V VMBus 网卡使用 NetVSC PMD；其他非 PCI 网卡按 platforms/*/vpp-router.conf 匹配原生 PMD（例如 Phicomm N1），
 # 没有匹配的平台时用 AF_PACKET 接入。
 #
 #   sudo deploy/install/vpp-router-install.sh                # 完整安装
@@ -119,6 +119,8 @@ SINGBOX_DIR=$CONF/sing-box
 SINGBOX_UNIT=vpp-router-sing-box
 SINGBOX_GEN=$REPO/deploy/install/singbox-config.py
 WANT_SINGBOX=0
+# 不装 sing-box 时，本机另有代理客户端（TPROXY 入站和 Fake-IP DNS）接手 Gate 的代理规则
+OTHER_PROXY=0
 SB_TYPE= SB_SERVER= SB_PORT= SB_USER= SB_PASS= SB_SNI= SB_FILE=
 JOBS=
 REBUILD=0
@@ -543,6 +545,9 @@ detect_nics() {
 					if [ "$chip" = - ]; then flags+="[读不到芯片版本] "; else flags+="[$chip 小版本未知] "; fi ;;
 				esac
 			fi
+		elif [ "$sub" = vmbus ] && [ "$(cat "$dev/class_id" 2>/dev/null)" = '{f8615163-df3e-46c5-913f-f2d2f965ed0e}' ]; then
+			pci=${dev##*/} pcidrv=$drv pmd=netvsc
+			flags+='[Hyper-V VMBus] '
 		else
 			pmd=
 			plat=$(match_platform "$ifc" "$dev")
@@ -560,6 +565,7 @@ detect_nics() {
 		*) kind=afp rec=0 ;;
 		esac
 		[ -n "$plat" ] && kind=plat
+		[ "$pmd" = netvsc ] && kind=netvsc
 		master=
 		[ -e "$p/master" ] && master=$(basename "$(readlink -f "$p/master")")
 		[ -n "$master" ] && flags+="[属于 $master] "
@@ -580,7 +586,7 @@ detect_nics() {
 			N_LINK[i]=down
 		fi
 		N_ADDR[i]=$(ip -o -4 addr show dev "$ifc" 2>/dev/null | awk '{print $4}' | paste -sd, - || true)
-		if [ "$pci" != - ] && command -v lspci >/dev/null; then
+		if [ "$sub" = pci ] && command -v lspci >/dev/null; then
 			N_DESC[i]=$(lspci -s "$pci" 2>/dev/null | sed 's/^[^:]*: //; s/^[^:]*: //' | cut -c1-48 || true)
 		fi
 		if command -v ethtool >/dev/null; then
@@ -604,6 +610,15 @@ detect_nics() {
 			N_DESC[i]=$(lspci -s "$pci" 2>/dev/null | sed 's/^[^:]*: //; s/^[^:]*: //' | cut -c1-48 || true)
 		fi
 	done
+	for d in /sys/bus/vmbus/devices/*; do
+		[ "$(sysdrv "$d")" = uio_hv_generic ] || continue
+		[ "$(cat "$d/class_id" 2>/dev/null)" = '{f8615163-df3e-46c5-913f-f2d2f965ed0e}' ] || continue
+		pci=${d##*/} ifc=-
+		# Only reclaim UIO devices whose original state this installer recorded.
+		grep -qs "^$pci " "$STATE/nics.vmbus.orig" || continue
+		ifc=$(awk -v p="$pci" '$1 == p {print $3; exit}' "$STATE/nics.vmbus.orig")
+		add_nic "${ifc:--}" "$pci" hv_netvsc uio_hv_generic - netvsc netvsc 1 '[Hyper-V VMBus，已绑定 UIO] '
+	done
 	[ "$NIC_N" -gt 0 ] || die "没有找到物理网卡"
 }
 
@@ -614,12 +629,13 @@ show_nics() {
 	for i in $(seq 0 $((NIC_N - 1))); do [ "${N_REC[i]}" = 1 ] || ORDER+=("$i"); done
 	echo
 	# 中文表头每个字占两列，printf 按字节补齐会错位，直接写出对齐好的表头
-	printf '%s #   接口             PCI           驱动            DPDK       链路       IPv4%s\n' "$B" "$N"
+	printf '%s #   接口             PCI/UUID      驱动            DPDK       链路       IPv4%s\n' "$B" "$N"
 	local label color
 	for k in "${!ORDER[@]}"; do
 		i=${ORDER[k]}
 		case ${N_KIND[i]} in
 		mlx) label="${N_PMD[i]}*" color=$G ;;
+		netvsc) label=netvsc color=$G ;;
 		plat) label="${N_PMD[i]}#" color=$G ;;
 		dpdk) if [ "${N_REC[i]}" = 1 ]; then label=${N_PMD[i]} color=$G; else label="${N_PMD[i]}?" color=$Y; fi ;;
 		*) label=- color= ;;
@@ -667,7 +683,7 @@ choose_nics() {
 			ask_yn "仍然把 ${N_IF[i]} 交给 VPP？" n || { choose_nics; return; }
 		fi
 		[ "${N_KIND[i]}" = afp ] && note "${N_IF[i]} 将以 AF_PACKET 方式接入（DPDK 不支持该网卡）。"
-		if [ "${N_KIND[i]}" != dpdk ] && [ "${N_IF[i]}" != - ] &&
+		if [ "${N_KIND[i]}" != dpdk ] && [ "${N_KIND[i]}" != netvsc ] && [ "${N_IF[i]}" != - ] &&
 			grep -qsE "^[[:space:]]*(auto|allow-hotplug)[[:space:]].*\<${N_IF[i]}\>" /etc/network/interfaces /etc/network/interfaces.d/*; then
 			warn "${N_IF[i]} 在 /etc/network/interfaces 中开机自动启用，ifupdown 可能与 VPP 争用；请自行改为 manual。"
 		fi
@@ -997,7 +1013,7 @@ gen_systemd_cpu() {
 # 不分架构：aarch64 上的 RTL8125 和支持中断的平台 PMD 也可以选择。
 ask_rx_mode() {
 	RX_MODE=polling
-	has_kind dpdk mlx afp || { has_kind plat && [ "${PLAT_RX_INTERRUPTS:-0}" = 1 ]; } || return 0
+	has_kind dpdk mlx afp netvsc || { has_kind plat && [ "${PLAT_RX_INTERRUPTS:-0}" = 1 ]; } || return 0
 	local reply
 	echo
 	info "DPDK 收包方式"
@@ -1259,6 +1275,17 @@ ask_ipsec() {
 	return 0
 }
 
+# 不装 sing-box 时，新生成的 Gate 代理规则要由本机别的代理客户端接收：TPROXY 入站和 Fake-IP DNS。
+# 没有这样的客户端就不生成代理规则，否则规则里的域名 DNS 失败、连接超时
+ask_other_proxy() {
+	OTHER_PROXY=0
+	[ "$WANT_GATE" = 1 ] && [ ! -e "$GATE_CONFIG" ] || return 0
+	note "Gate 的代理规则要由本机的代理客户端接收：它要提供 TPROXY 入站和 Fake-IP DNS（比如 mihomo、xray）。"
+	note "只有 SOCKS5 这类代理服务器时请安装 sing-box、上游选 SOCKS5：代理服务器不能直接接收 TPROXY 流量。"
+	if ask_yn "本机有其他代理客户端提供 TPROXY 和 Fake-IP DNS？" n; then OTHER_PROXY=1; fi
+	return 0
+}
+
 # sing-box 是局域网的代理入口，和 RK3588 开发板一样：给 Gate 的 Fake-IP DNS 和 TPROXY、真实地址的 TPROXY、
 # 局域网的 SOCKS5。上游是 $SINGBOX_DIR/upstream.json 里标签为 proxy 的出站或 endpoint，任何类型都行；
 # 已经装过时保留上游，只重新生成入口
@@ -1273,7 +1300,10 @@ ask_singbox() {
 	info "代理入口 sing-box"
 	note "和 RK3588 开发板一样，sing-box 向局域网提供代理入口：SOCKS5 $(panel_listen):$SOCKS_PORT（不认证），以及给 Gate 代理规则用的"
 	note "TPROXY $TPROXY_PORT 和 Fake-IP DNS $FAKEDNS_PORT：真实地址和 Fake-IP 地址都进 TPROXY。流量经上游出去，上游可以是 sing-box 支持的任何协议。"
-	ask_yn "安装 sing-box？" n || return 0
+	if ! ask_yn "安装 sing-box？" y; then
+		ask_other_proxy
+		return 0
+	fi
 	WANT_SINGBOX=1
 	local reply text port host again
 	note "上游写在 $SINGBOX_DIR/upstream.json，以后可以换成任何 sing-box 出站或 endpoint（标签为 proxy）。"
@@ -1561,7 +1591,7 @@ summary() {
 	if [ "$WANT_SINGBOX" = 1 ]; then
 		local upstream
 		case $SB_TYPE in
-		socks) upstream="SOCKS5 $SB_SERVER:$SB_PORT$([ -n "$SB_USER" ] && echo "，用户 $SB_USER")" ;;
+		socks) upstream="SOCKS5 $SB_SERVER:$SB_PORT${SB_USER:+，用户 $SB_USER}" ;;
 		trojan) upstream="Trojan $SB_SERVER:$SB_PORT，SNI $SB_SNI" ;;
 		file) upstream="导入 $SB_FILE" ;;
 		none) upstream="稍后配置（之前拒绝代理流量）" ;;
@@ -1574,6 +1604,12 @@ summary() {
 		fi
 		[ "$WANT_GATE" = 1 ] && [ ! -e "$GATE_CONFIG" ] && note "Gate     DNS 端口 $GATE_DNS_PORT"
 
+	elif [ "$WANT_GATE" = 1 ] && [ ! -e "$GATE_CONFIG" ]; then
+		if [ "$OTHER_PROXY" = 1 ]; then
+			note "代理     Gate 的代理规则交给本机已有的代理客户端，安装 Gate 时填它的 TPROXY 和 Fake-IP DNS"
+		else
+			note "代理     没有 sing-box，也没有别的代理客户端：Gate 不生成代理规则"
+		fi
 	fi
 	[ "$RTL_PLATFORM" = 1 ] && note "补丁     另加 platforms/rtl8125-noncoherent"
 	if [ "${MLX4_RELOAD:-0}" = 1 ]; then note "mlx4     写入 ${MLX4_CONF}，安装时重新加载 mlx4 驱动"
@@ -1773,7 +1809,7 @@ build_key() {
 		echo "$ARCH $PREFIX $VPP_LIBDIR_REL $VPP_URL $VPP_SHA256 $DPDK_URL $DPDK_SHA256 ${PLAT:-} ${PLAT_PMD:-} $RTL_PLATFORM ${NEED_MLX:-0} ${EXTRA_PLUGINS:-}"
 		if [ "$MEM_MB" -lt 3000 ]; then
 			for i in "${SEL[@]}"; do
-				if [ "${N_KIND[i]}" = dpdk ]; then echo "pmd ${N_PMD[i]}"; fi
+				case ${N_KIND[i]} in dpdk|netvsc) echo "pmd ${N_PMD[i]}" ;; esac
 			done
 		fi
 		gcc --version | head -n 1
@@ -1819,7 +1855,7 @@ configure_dpdk() {
 build_dpdk() {
 	info "编译 DPDK $DPDK_VERSION"
 	local want=(ixgbe i40e iavf ice igc e1000 idpf virtio vmxnet3 ena gve bnxt enic hns3 nfp cxgbe
-		txgbe ngbe atlantic r8169 ionic)
+		txgbe ngbe atlantic r8169 ionic netvsc)
 	# VPP 的 dpdk 插件在 Linux 上总会引用 bus/vmbus 的头文件和符号
 	local drivers=(bus/pci bus/vdev bus/vmbus mempool/ring) d path missing log opts round
 	# 小内存开发板只编译所选网卡需要的 PMD，其余驱动要编译数小时
@@ -1827,7 +1863,7 @@ build_dpdk() {
 		local i
 		want=()
 		for i in "${SEL[@]}"; do
-			if [ "${N_KIND[i]}" = dpdk ] && [[ " ${want[*]} " != *" ${N_PMD[i]} "* ]]; then want+=("${N_PMD[i]}"); fi
+			if { [ "${N_KIND[i]}" = dpdk ] || [ "${N_KIND[i]}" = netvsc ]; } && [[ " ${want[*]} " != *" ${N_PMD[i]} "* ]]; then want+=("${N_PMD[i]}"); fi
 		done
 		note "内存较小，只编译所选网卡的 PMD：${want[*]:-无}${PLAT:+ $PLAT_PMD}"
 	fi
@@ -1850,6 +1886,9 @@ build_dpdk() {
 	ninja -C "$SRC/build-dpdk" -j "$JOBS"
 	rm -rf "$DEPS"
 	meson install -C "$SRC/build-dpdk" --quiet
+	if has_kind netvsc && [ ! -f "$DEPS/lib/librte_net_netvsc.a" ]; then
+		die "NetVSC PMD 没有编译，见 $log"
+	fi
 	if [ -n "$PLAT" ] && [ ! -f "$DEPS/lib/librte_net_$PLAT_PMD.a" ]; then
 		grep -i "$PLAT_PMD" "$log" | sed 's/^/    /' || true
 		die "平台 PMD net/$PLAT_PMD 没有编译，见 $log"
@@ -2152,6 +2191,15 @@ record_orig() {
 	touch "$STATE/nics.orig"
 	local i
 	for i in "${SEL[@]}"; do
+		if [ "${N_KIND[i]}" = netvsc ]; then
+			if ! grep -qs "^${N_PCI[i]} " "$STATE/nics.vmbus.orig"; then
+				local override
+				override=$(cat "/sys/bus/vmbus/devices/${N_PCI[i]}/driver_override")
+				[ "$override" != '(null)' ] || override=
+				printf '%s %s %s %s\n' "${N_PCI[i]}" hv_netvsc "${N_IF[i]}" "${override:--}" >>"$STATE/nics.vmbus.orig"
+			fi
+			continue
+		fi
 		[ "${N_PCI[i]}" = - ] && continue
 		# 只记录第一次见到的驱动，重复运行不会把 vfio-pci 当成原驱动
 		grep -q "^${N_PCI[i]} " "$STATE/nics.orig" && continue
@@ -2161,13 +2209,13 @@ record_orig() {
 }
 
 gen_startup() {
-	local plugins rxq i q a enabled=(tap ping "$([ "${NAT_MODE:-ei}" = ed ] && echo nat || echo nat44_ei)" dhcp acl abf mss_clamp wireguard vxlan gre af_packet pppoeclient nat_ei_context) has_pci=0 has_plat=0 heap extras=${EXTRA_PLUGINS:-}
+	local plugins rxq i q a enabled=(tap ping "$([ "${NAT_MODE:-ei}" = ed ] && echo nat || echo nat44_ei)" dhcp acl abf mss_clamp wireguard vxlan gre af_packet pppoeclient nat_ei_context) has_pci=0 has_plat=0 has_vmbus=0 heap extras=${EXTRA_PLUGINS:-}
 	for i in ${extras//,/ }; do enabled+=("$i"); done
 	plugins=$LIBDIR/vpp_plugins
 	for i in "${SEL[@]}"; do
-		case ${N_KIND[i]} in dpdk|mlx) has_pci=1 ;; plat) has_plat=1 ;; esac
+		case ${N_KIND[i]} in dpdk|mlx) has_pci=1 ;; plat) has_plat=1 ;; netvsc) has_vmbus=1 ;; esac
 	done
-	[ $has_pci = 1 ] || [ $has_plat = 1 ] && enabled+=(dpdk)
+	{ [ $has_pci = 1 ] || [ $has_plat = 1 ] || [ $has_vmbus = 1 ]; } && enabled+=(dpdk)
 	# af_packet 总是启用：面板可以把 Linux 网卡接进 VPP（AF_PACKET 接口）；pppoeclient 也是，
 	# 面板可以把接口的 IPv4 改成 PPPoE 拨号。没有客户端时它只有一个空闲的 process 节点
 	# nat_ei_context 也是：NAT44-EI 下面板设第二个出口时用它；NAT44-ED 下它的命令不可用，加载了也不影响，
@@ -2209,8 +2257,9 @@ gen_startup() {
 	for i in "${enabled[@]}"; do echo "  plugin ${i}_plugin.so { enable }"; done
 	echo "}"
 	# 没有 DPDK 网卡时不启用 dpdk 插件：没有 dev 列表时它会接管所有处于 down 状态的网卡
-	if [ $has_pci = 1 ] || [ $has_plat = 1 ]; then
+	if [ $has_pci = 1 ] || [ $has_plat = 1 ] || [ $has_vmbus = 1 ]; then
 		echo "dpdk {"
+		[ $has_vmbus = 0 ] || echo "  iova-mode pa"
 		# mlx4 开着 RX scatter 时每个接收描述符带多个分段，网卡收包上限从约 7.1 Mpps 降到 5.2 Mpps
 		# （ConnectX-3、64 字节、两个队列实测）；路由器各接口 MTU 都是 1500，用不到多段 buffer
 		local mseg=${RTL_PLATFORM:-0}
@@ -2248,6 +2297,12 @@ gen_startup() {
 				list+=${slot[n]:-}
 			done
 			echo "  dev $pci { name $list num-rx-queues ${port_q[$pci]} }"
+		done
+		for i in "${SEL[@]}"; do
+			[ "${N_KIND[i]}" = netvsc ] || continue
+			# Both directions use the primary channel. Extra VMBus channels need
+			# contiguous 4 MiB kernel allocations, unreliable after ballooning.
+			echo "  dev ${N_PCI[i]} { name ${V_NAME[i]} num-rx-queues 1 num-tx-queues 1 }"
 		done
 		if [ $has_plat = 1 ]; then
 			# vdev 不能单独配置，只能用 dev default 命名；PCI 网卡的 dev 块覆盖其中的同名参数
@@ -2297,8 +2352,9 @@ gen_router_vpp() {
 	for i in "${SEL[@]}"; do
 		[ "${N_KIND[i]}" = afp ] && echo "create host-interface name ${N_IF[i]}"
 	done
-	if [ "${N_KIND[WAN_NIC]}" != afp ]; then
+	if [ "${N_KIND[WAN_NIC]}" != afp ] && [ "${N_KIND[WAN_NIC]}" != netvsc ]; then
 		# 必须在 dhcp6 pd client 之前：DUID 在第一次启用 DHCPv6 客户端时取这个 MAC
+		# NetVSC 的 MAC 由 Hyper-V 固定，PMD 不支持设置（包括设置为相同值）。
 		echo "set interface mac address ${V_NAME[WAN_NIC]} $(wan_mac)"
 	fi
 	if [ "$SINGLE" = 1 ] || [ "${WAN_TRUNK:-0}" = 1 ]; then
@@ -2451,7 +2507,7 @@ gen_env() {
 	target_mb=512
 	[ "$MEM_MB" -lt 2000 ] && target_mb=256
 	pages=0
-	if [ "$HUGE_KB" -gt 0 ] && has_kind dpdk mlx; then pages=$(((target_mb * 1024 + HUGE_KB - 1) / HUGE_KB)); fi
+	if [ "$HUGE_KB" -gt 0 ] && has_kind dpdk mlx netvsc; then pages=$(((target_mb * 1024 + HUGE_KB - 1) / HUGE_KB)); fi
 	echo "# vpp-router-ctl 读取的设置，由 vpp-router-install.sh 生成"
 	echo "PREFIX=$PREFIX"
 	echo "KMOD_DIR_BASE=updates/vpp-router"
@@ -2476,7 +2532,7 @@ gen_env() {
 	echo "IPSEC_NS=$IPSEC_NS"
 	echo "IPSEC_WAN=$([ "$IPSEC" = 1 ] && ipsec_wan_name)"
 	echo "IPSEC_WAN6=$([ "$IPSEC" = 1 ] && ipsec_wan_name)"
-	echo "# 角色 PCI 内核接口名 接入方式 VPP接口名"
+	echo "# 角色 设备地址（PCI BDF 或 VMBus UUID） 内核接口名 接入方式 VPP接口名"
 	echo "NICS=("
 	for i in "${SEL[@]}"; do
 		kind=${N_KIND[i]}
@@ -2542,6 +2598,25 @@ bind() {
 	[ "$(pcidrv "$pci")" = "$drv" ] || { log "$pci 无法绑定到 $drv"; return 1; }
 }
 
+bind_vmbus() {
+	local uuid=$1 drv=$2 dev=/sys/bus/vmbus/devices/$1 cur old_override
+	cur=$(basename "$(readlink -f "$dev/driver")")
+	[ "$cur" = "$drv" ] && return 0
+	old_override=$(cat "$dev/driver_override")
+	[ "$old_override" != '(null)' ] || old_override=
+	echo "$drv" >"$dev/driver_override"
+	[ ! -e "$dev/driver" ] || echo "$uuid" >"$dev/driver/unbind"
+	if ! echo "$uuid" >"/sys/bus/vmbus/drivers/$drv/bind"; then
+		echo "$cur" >"$dev/driver_override"
+		if [ -e "/sys/bus/vmbus/drivers/$cur/bind" ]; then
+			echo "$uuid" >"/sys/bus/vmbus/drivers/$cur/bind" || log "$uuid 恢复 $cur 失败"
+		fi
+		printf '%s\n' "$old_override" >"$dev/driver_override"
+		return 1
+	fi
+	[ "$(basename "$(readlink -f "$dev/driver")")" = "$drv" ]
+}
+
 prep() {
 	# 在启动收包之前恢复最低频率保护，避免开机或重启后的第一个突发仍从过低频率起步
 	if [ -r "$CONF/system.json" ] && grep -q '"frequency_floors"' "$CONF/system.json"; then
@@ -2570,10 +2645,19 @@ prep() {
 		fi
 	fi
 	local line role pci ifc kind vname
+	if has_kind netvsc; then modprobe uio_hv_generic; fi
 	for line in "${NICS[@]}"; do
 		read -r role pci ifc kind vname <<<"$line"
 		case $kind in
 		dpdk) bind "$pci" "$UIO" ;;
+		netvsc)
+			local net
+			for net in /sys/bus/vmbus/devices/"$pci"/net/*; do
+				[ -e "$net" ] || continue
+				nm_managed "${net##*/}" no
+				ip link set dev "${net##*/}" down
+			done
+			bind_vmbus "$pci" uio_hv_generic ;;
 		mlx)
 			# mlx4/mlx5 PMD 经 ibverbs 使用网卡，需要 ib_uverbs 和对应的 IB 驱动
 			case $(pcidrv "$pci") in
@@ -2718,7 +2802,7 @@ set_interrupt() {
 	for line in "${NICS[@]}"; do
 		read -r role pci ifc kind vname <<<"$line"
 		[ -n "$vname" ] || continue
-		case $kind in dpdk|mlx|afp|plat) ;; *) continue ;; esac
+		case $kind in dpdk|mlx|afp|plat|netvsc) ;; *) continue ;; esac
 		# CLI may become available before startup-config brings the interface up.
 		for attempt in {1..20}; do
 			$VPPCTL set interface rx-mode "$vname" adaptive >/dev/null 2>&1 || true
@@ -2797,6 +2881,17 @@ restore() {
 		systemctl stop vpp-router.service || return 1
 	fi
 	release || return 1
+	if [ -r "$STATE/nics.vmbus.orig" ]; then
+		local uuid original name override
+		while read -r uuid original name override; do
+			[ -d "/sys/bus/vmbus/devices/$uuid" ] || continue
+			modprobe "$original"
+			bind_vmbus "$uuid" "$original"
+			[ "$override" != - ] || override=
+			printf '%s\n' "$override" >"/sys/bus/vmbus/devices/$uuid/driver_override"
+			nm_managed "$name" yes
+		done <"$STATE/nics.vmbus.orig"
+	fi
 	if command -v nmcli >/dev/null; then
 		local line role p name kind vname
 		for line in "${NICS[@]}"; do
@@ -3259,6 +3354,9 @@ install_gate() {
 		local dns port
 		read -r dns port < <(python3 -I "$SINGBOX_GEN" endpoints --tproxy-port "$TPROXY_PORT" --fake-dns-port "$FAKEDNS_PORT")
 		cmd+=(--tproxy "$port" --fake-dns "$dns")
+	elif [ ! -e "$GATE_CONFIG" ] && [ "$OTHER_PROXY" != 1 ]; then
+		# 没有接收 TPROXY 和 Fake-IP DNS 的程序，代理规则只会让这些域名解析失败
+		cmd+=(--no-proxy)
 	fi
 	if ! systemctl is-active --quiet "$SERVICE"; then
 		note "VPP 没有运行，没有安装 Gate。启动 VPP 后执行：$(printf '%q ' "${cmd[@]}")"
@@ -3273,6 +3371,10 @@ install_gate() {
 	fi
 	if [ -e "$UNIT_DIR/gate-admin.service" ]; then
 		systemctl enable --now gate-admin >/dev/null 2>&1 || warn "gate-admin 启动失败"
+	fi
+	if [[ " ${cmd[*]} " == *" --no-proxy "* ]]; then
+		note "Gate 没有代理规则。以后要代理：重新运行本脚本装 sing-box（或启动别的代理客户端），"
+		note "再在面板的路由页面添加 TPROXY 出口，填它的 TPROXY 端口、Fake-IP DNS 和地址池。"
 	fi
 	# install.py validates and activates dnsmasq -> Gate together. Leaving Gate
 	# stopped after switching the cache's upstream would break DNS on its next reload.

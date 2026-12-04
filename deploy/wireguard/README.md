@@ -8,6 +8,6 @@ vpp-wireguard import -name wg1 -file /etc/vpp/wg1.vpp -after-up wg1.after-up.vpp
 vpp-wireguard import -name sg  -file /etc/vpp/sg.vpp  -after-up wg8.after-up.vpp -before-down wg8.before-down.vpp -started
 ```
 
-和隧道无关的部分仍在启动流程里，比如 `loop101`、VRF 101 和 ABF 策略本身（`deploy/wg-proxy/egress-vrf.vpp.conf`、`deploy/cutover/runtime.py`）。
+和隧道无关的部分仍在启动流程里，比如 `loop101`、VRF 101 和 ABF 策略本身（`deploy/wg-proxy/egress-vrf.vpp.conf`）。
 
 `wg1` 的附加命令最后要执行 `nat44 ei pool receive`：EI 把 pool 的接收路由登记在最后加入的 outside 接口上，`wg1` 晚于启动流程出现，要重新固定到 `loop10`。

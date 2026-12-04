@@ -1,7 +1,6 @@
-"""Installed paths must not follow the repository layout."""
+"""stage-source.py renders the repository into the installed source layout."""
 import importlib.util
 from pathlib import Path
-import re
 import tempfile
 import unittest
 
@@ -12,18 +11,10 @@ spec.loader.exec_module(stage)
 
 
 class InstalledPaths(unittest.TestCase):
-    def test_runtime_references_use_installed_layout(self):
-        for name in ('recovery.py', 'activate.py'):
-            text = (ROOT / 'deploy/install' / name).read_text()
-            self.assertIsNone(re.search(r"(RUNTIME|HERE\.parent)/'deploy/", text), name)
-            self.assertIn("scripts/vrouter/", text, name)
-        self.assertIn("SOURCE.glob('scripts/**/*')", (ROOT / 'deploy/cutover/prepare.py').read_text())
-
     def test_stage_creates_installed_layout(self):
         with tempfile.TemporaryDirectory() as directory:
             output = stage.stage(Path(directory) / 'source')
-            self.assertTrue((output / 'scripts/vrouter/cutover/prepare.py').is_file())
-            self.assertTrue((output / 'scripts/vrouter/install/recovery.py').is_file())
+            self.assertTrue((output / 'scripts/vrouter/host-services/host-path.py').is_file())
             self.assertTrue((output / 'scripts/ipsec/ipsec-prefix-sync.py').is_file())
             self.assertTrue((output / 'plugins/nat-ei-context/nat_ei_context.c').is_file())
             with self.assertRaises(SystemExit):

@@ -1,5 +1,19 @@
 # Linux 主机服务入口（IPv4）
 
+这些是站点专用脚本，`vpp-router-install.sh` 不安装。它们让 LAN 访问网关地址的
+服务落到 Linux 主机，并给 coturn 这类需要固定 WAN 端口的服务一条专用 TAP 路径。
+目前 R6S 在用，装在 `/usr/local/libexec/vpp-router/site/`：
+
+| 单元 | 作用 |
+| --- | --- |
+| `vpp-site-links.service` | VPP 启动后运行 `host-path.py --apply`（nft 表 `vrouter_host_path`、ip rule 90–92 和表 2480），再运行 `host-links.py`（`/etc/vpp/host-links.json` 里的 Linux 链路和回程路由） |
+| `vpp-host-services.service` | `host-path.py --watch`，每两秒按 coturn 的 cgroup 刷新准入规则 |
+| `vpp-coturn.service` | 启动前再运行一次 `host-path.py --apply` |
+
+配置是 `/etc/vpp/host-services.json`（格式见 `services.json`）。VPP 侧的
+`tap2480`、`set punt tcp/udp all` 和 `ip punt redirect rx <LAN BVI> via <主机>`
+（`host-path.py --output` 生成的 `host-path.vpp`）写在站点自己的 VPP 启动配置里。
+
 ## Linux 客户端回程路由优先级
 
 `host-links.py` 的 JSON 配置中，`routes` 条目支持可选的整数 `metric`
@@ -41,8 +55,7 @@ LAN 与 Linux 主机共用 WAN 动态 NAT 地址 `10.61.10.2`，与上级光猫�
   VPN 网关 `10.62.10.1:53` 同样应转到 `.2.2:53`。
 - IPsec 解密后的入口为 `tap4061`，需要单独配置
   `ip punt redirect rx tap4061 via 10.61.20.2 loop200`，才能访问网关
-  `10.61.20.1` 的主机服务。该规则由 `cutover/runtime.py` 安装，
-  与 WAN 上的 IKE punt 转交规则分别配置。
+  `10.61.20.1` 的主机服务，与 WAN 上的 IKE punt 转交规则分别配置。
 - 普通主机服务的固定 WAN 端口直接由 VPP 映射到 `10.61.20.2`，回包经
   `br-mgmt` 返回。gost 的 TCP 端口由设备配置声明，需另行确认服务已监听。
 - **Nebula 不建立静态端口映射**。监听端口无论如何变化，都交给 VPP 动态 NAT，
@@ -55,21 +68,18 @@ LAN 与 Linux 主机共用 WAN 动态 NAT 地址 `10.61.10.2`，与上级光猫�
   内网路由优先，公网默认路由使用专用 TAP，并 SNAT 到 `10.63.20.2`。
   VPP 固定端口再转换到 `.0.2`，其余临时端口由同一 `.0.2` 动态池处理。
 - coturn UDP 入站及主动 SNAT 的 reply 方向逐包核对 socket 所属
-  `system.slice/vrouter-coturn.service`，同 UID 其他进程不能借旧 conntrack 接管端口。
+  `system.slice/<owner_unit>`（R6S 上是 `vpp-coturn.service`），同 UID 其他进程不能借旧 conntrack 接管端口。
   TCP 控制端口按固定端口准入。专用 TAP 默认丢弃未准入流量。
 - LAN 客户端可以使用与固定服务相同的本地源端口；VPP 为其分配其他外部端口，
   避开固定端口和 coturn 中继范围。WAN ACL 保留反欺骗，允许发往 `.0.2` 的
   TCP/UDP 进入 NAT 查表，以便已有 EI 动态映射接收其他远端的新报文。
   没有映射的报文不会因整地址 fallback 进入 Linux 主机。
-- VPP 原生 UDP identity 端口唯一来源为 `cutover/profile.json` 的
-  `wan_identity_udp_ports`；已有的固定 UDP 转发仍保留。wg1 的 VRF101 和
-  `10.62.30.2` 出口保持独立。
+- wg1 的 VRF101 和 `10.62.30.2` 出口保持独立。
 
 ## 生命周期与边界
 
-`runtime.reserve_host_ports` 在第一次启用 WAN outside 动态 NAT 前批量装入固定
-映射。`host-fixed-mappings.vpp/json` 是运行时生成记录，不是不可变部署配置。
-EI outside 接口全部配置后，用 `nat44 ei pool receive 10.61.10.2 nic0-dpdk.100`
+固定映射（`host-path.py` 的 `static_mappings()`/`mapping_commands()`）要在第一次
+启用 WAN outside 动态 NAT 前装入。EI outside 接口全部配置后，用 `nat44 ei pool receive 10.61.10.2 nic0-dpdk.100`
 固定池地址接收接口。候选插件只要求 `pool-receive-v1` 能力；共享池插件来自 `shared-port-candidate`，叠加
 `docs/history/patches/nat44-ei-static-port-byte-order.patch`：静态映射参数为网络字节序，
 端口占用 bitmap 必须使用主机字节序，添加/删除均需转换，防止动态分配占用 TURN 端口。
@@ -102,25 +112,6 @@ python3 tests/integration/integration_nat44_ei.py --workers 2 --wan-identity por
 `integration_vrouter_turn_admission.py` 检查 cgroup 生命周期及同 UID 接管阻断。
 这些使用隔离 namespace 和模拟服务，不等同于真实公网 TURN 分配/中继验收。
 
-2026-10-18 现场最终包为
-`/opt/vpp-vrouter-migration/shared-wan-release-20261018-v2`，源码为
-`/opt/vpp-vrouter-migration/shared-wan-source-20261018`。旧 `.4` 分池部署已撤回。
-该包从 Linux 基线重新 prepare/validate，包含不预留 Nebula 监听端口的生成器和
-静态端口字节序修正插件；旧包及其 manifest 保留原样。未更改开机启动方式，
-未进行整机重启或真实公网 TURN 中继验收。现有 PD 同步在启用后更新私有
-`config/ipsec.conf` 地址池，manifest 保留原值；下一次从 Linux 试切前须重新
-prepare/validate 新包，不用运行后的旧包绕过完整性检查。
-
-最终记录见 shared-wan-deployed-20261018.json（`artifacts/vrouter/shared-wan-deployed-20261018.json`，未入库）。
-
-### 后续固定目录安装
-
-同日服务已迁至 `/usr/local/lib/vpp-vrouter`，配置迁至 `/etc/vpp`，运行状态、生成的
-IPsec 池配置和回退快照迁至 `/var/lib/vpp-vrouter`，服务单元永久安装到
-`/etc/systemd/system`。上文 release/source 路径为前一阶段历史记录。
-主机与 LAN 共享 `.0.2`、Nebula 动态 NAT、coturn 专用路径的行为保持不变。
-详见 [安装说明](../install/README.md) 和
-现场安装记录（`artifacts/vrouter/fhs-deployed-20261018.json`，未入库）。
 # 当前 LAN DNS 前端
 
 网关 DNS 的首条 DNAT 与普通主机服务规则统一匹配

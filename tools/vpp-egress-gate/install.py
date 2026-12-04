@@ -315,6 +315,32 @@ def parse_fake_dns(text, listen):
     return [str(address), port]
 
 
+def proxy_rule(args, use_ipv6, listen, port):
+    """The rule that hands proxy.domains to the local proxy client over TPROXY and Fake-IP DNS."""
+    if args.tproxy is None or args.fake_dns is None:
+        say(tproxy_explanation(use_ipv6))
+    if args.tproxy is not None:
+        tproxy = parse_tproxy(args.tproxy, use_ipv6)
+    else:
+        both = '；要带 IPv6 时 IPv4 和 IPv6 各填一个，比如 127.0.0.1:7893, [::1]:7893' if use_ipv6 else ''
+        tproxy = ask(f'TPROXY 入站的监听地址和端口，比如 127.0.0.1:7893{both}；监听所有地址时只填端口；'
+                     f'直接回车使用 {DEFAULT_TPROXY_PORT}：', lambda text: parse_tproxy(text, use_ipv6))
+    if args.fake_dns is not None:
+        fake_dns = parse_fake_dns(args.fake_dns, listen)
+    else:
+        fake_dns = ask(f'Fake-IP DNS 的地址和端口，直接回车使用 {DEFAULT_FAKE_DNS[0]}:{DEFAULT_FAKE_DNS[1]}：',
+                       lambda text: parse_fake_dns(text, listen))
+    if fake_dns[1] == tproxy['port'] and (not tproxy['addresses'] or fake_dns[0] in tproxy['addresses']):
+        raise ValueError(f'Fake-IP DNS 和 TPROXY 入站不能用同一个端口 {fake_dns[1]}')
+    if tproxy['port'] == port and (not tproxy['addresses'] or any(host in tproxy['addresses'] for host, _ in listen)):
+        raise ValueError(f'TPROXY 入站和 Gate 的 DNS 不能用同一个端口 {port}')
+    proxy = dict(TPROXY_RULE, tproxy_port=tproxy['port'], ipv6=use_ipv6, dns_upstream=fake_dns,
+                 fakeip_range=[FAKE_POOL, FAKE_POOL6] if use_ipv6 else FAKE_POOL)
+    if tproxy['addresses']:
+        proxy['tproxy_address'] = tproxy['addresses'][0] if len(tproxy['addresses']) == 1 else tproxy['addresses']
+    return proxy
+
+
 def tproxy_explanation(use_ipv6):
     pools = f'{FAKE_POOL}、{FAKE_POOL6}' if use_ipv6 else FAKE_POOL
     return ('\n== 透明代理 ==\n'
@@ -530,23 +556,11 @@ def generate_config(args):
     port = getattr(args, 'listen_port', None) or DEFAULT_LISTEN_PORT
     local = [['127.0.0.1', port]]
     listen = local + [[address, port] for address in addresses] if hijack else local
-    if args.tproxy is None or args.fake_dns is None:
-        say(tproxy_explanation(use_ipv6))
-    if args.tproxy is not None:
-        tproxy = parse_tproxy(args.tproxy, use_ipv6)
-    else:
-        both = '；要带 IPv6 时 IPv4 和 IPv6 各填一个，比如 127.0.0.1:7893, [::1]:7893' if use_ipv6 else ''
-        tproxy = ask(f'TPROXY 入站的监听地址和端口，比如 127.0.0.1:7893{both}；监听所有地址时只填端口；'
-                     f'直接回车使用 {DEFAULT_TPROXY_PORT}：', lambda text: parse_tproxy(text, use_ipv6))
-    if args.fake_dns is not None:
-        fake_dns = parse_fake_dns(args.fake_dns, listen)
-    else:
-        fake_dns = ask(f'Fake-IP DNS 的地址和端口，直接回车使用 {DEFAULT_FAKE_DNS[0]}:{DEFAULT_FAKE_DNS[1]}：',
-                       lambda text: parse_fake_dns(text, listen))
-    if fake_dns[1] == tproxy['port'] and (not tproxy['addresses'] or fake_dns[0] in tproxy['addresses']):
-        raise ValueError(f'Fake-IP DNS 和 TPROXY 入站不能用同一个端口 {fake_dns[1]}')
-    if tproxy['port'] == port and (not tproxy['addresses'] or any(host in tproxy['addresses'] for host, _ in listen)):
-        raise ValueError(f'TPROXY 入站和 Gate 的 DNS 不能用同一个端口 {port}')
+    # Without a local proxy client (TPROXY inbound plus Fake-IP DNS) a proxy rule would send
+    # its domains to ports nobody listens on: their DNS fails and connections time out.
+    proxy = None
+    if not getattr(args, 'no_proxy', False):
+        proxy = proxy_rule(args, use_ipv6, listen, port)
     notes = []
     if address_output:
         attached = {lan for found in on_vpp.values() for lan in found}
@@ -562,12 +576,8 @@ def generate_config(args):
         config['listen'] = listen
     if 'api_socket' in startup:
         config['api_socket'] = startup['api_socket']
-    proxy = dict(TPROXY_RULE, tproxy_port=tproxy['port'], ipv6=use_ipv6, dns_upstream=fake_dns,
-                 fakeip_range=[FAKE_POOL, FAKE_POOL6] if use_ipv6 else FAKE_POOL)
-    if tproxy['addresses']:
-        proxy['tproxy_address'] = tproxy['addresses'][0] if len(tproxy['addresses']) == 1 else tproxy['addresses']
     config['routes'] = ([rule for name, stated in linux_exits for rule in linux_exit_rules(name, stated)]
-                        + [vpp_exit_rule(name, vias) for name, vias in vpp_exits] + [proxy])
+                        + [vpp_exit_rule(name, vias) for name, vias in vpp_exits] + ([proxy] if proxy else []))
     if public_dns:
         config['hijack_vpp'] = entries
         elsewhere = '客户端直接发给其他地址（比如公网 DNS）的查询不经过 Gate'
@@ -707,19 +717,23 @@ def main():
     parser.add_argument('--tproxy', metavar='[ADDRESS:]PORT[,...]',
                         help='where the proxy client takes TPROXY traffic, when generating; a port alone if it listens on every address')
     parser.add_argument('--fake-dns', metavar='ADDRESS:PORT', help="the proxy client's Fake-IP DNS, when generating")
+    parser.add_argument('--no-proxy', action='store_true',
+                        help='no local proxy client (TPROXY and Fake-IP DNS): generate no proxy rule, when generating')
     parser.add_argument('--listen-port', type=listen_port,
                         help=f'port Gate answers DNS on, when generating; default {DEFAULT_LISTEN_PORT}')
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
+    if args.no_proxy and (args.tproxy is not None or args.fake_dns is not None):
+        raise ValueError('--no-proxy 不能和 --tproxy、--fake-dns 一起用')
     if not args.binary.is_file():
         raise ValueError('binary must exist')
     config = args.config.resolve()
     generated = {}
     if config.exists():
         if args.vpp_service or args.lan_prefix or args.upstream or args.vpp_exit or args.linux_exit or args.hijack_public_dns is not None \
-                or args.tproxy is not None or args.fake_dns is not None or args.listen_port is not None:
+                or args.tproxy is not None or args.fake_dns is not None or args.no_proxy or args.listen_port is not None:
             raise ValueError(f'{config} exists, so edit it instead of using --vpp-service, --lan-prefix, --upstream, '
-                             '--vpp-exit, --linux-exit, --hijack-public-dns, --tproxy, --fake-dns or --listen-port')
+                             '--vpp-exit, --linux-exit, --hijack-public-dns, --tproxy, --fake-dns, --no-proxy or --listen-port')
     else:
         document, exits, vpp_exits, notes = generate_config(args)
         generated[config] = json.dumps(document, indent=2) + '\n'

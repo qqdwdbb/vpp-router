@@ -6,10 +6,13 @@ but do not attempt an RA prefix update on that interface.
 
 --- a/src/plugins/dhcp/dhcp6_pd_client_cp.c
 +++ b/src/plugins/dhcp/dhcp6_pd_client_cp.c
-@@ -789,3 +789,6 @@ cp_ip6_advertise_prefix (prefix_info_t * prefix_info,
-   u32 prefix_index;
+@@ -788,6 +788,9 @@ cp_ip6_advertise_prefix (prefix_info_t * prefix_info,
    ip6_address_t addr;
    int rv;
+ 
 +  if (!ip6_ra_get_itf (address_info->sw_if_index))
 +    return;
 +
+   prefix_index =
+     active_prefix_index_by_prefix_group_index_get
+     (address_info->prefix_group_index);

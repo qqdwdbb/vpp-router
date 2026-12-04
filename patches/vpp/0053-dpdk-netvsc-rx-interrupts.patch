@@ -1,0 +1,16 @@
+dpdk: enable native NetVSC RX interrupt probing
+
+The patched NetVSC PMD relays VMBus UIO notifications through a separate
+64-bit eventfd. VPP can use its normal eventfd acknowledgement path.
+Only one synthetic RX/TX queue is supported by this initial PMD change.
+
+--- a/src/plugins/dpdk/device/driver.c
++++ b/src/plugins/dpdk/device/driver.c
+@@ -111,6 +111,7 @@
+   {
+     .drivers = DPDK_DRIVERS ({ "net_netvsc", "Microsoft Hyper-V Netvsc" }),
+     .interface_name_prefix = "NetVSC",
++    .enable_rxq_int = 1,
+   },
+   {
+     .drivers = DPDK_DRIVERS ({ "net_ena", "AWS ENA VF" }),

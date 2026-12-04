@@ -315,6 +315,14 @@ class StatedConfigurationTests(unittest.TestCase):
         self.assertEqual({k: document['routes'][-1].get(k) for k in ('tproxy_port', 'tproxy_address', 'dns_upstream')},
                          {'tproxy_port': 2082, 'tproxy_address': None, 'dns_upstream': ['127.0.0.1', 5354]})
 
+    def test_no_proxy_generates_no_proxy_rule_and_asks_nothing_about_it(self):
+        (document, _, _, _), prompts = self.generate(['10.61.30.0/24', '10.61.20.2', '', ''], proxy=[], no_proxy=True)
+        self.assertFalse([r for r in document['routes'] if r.get('tproxy_exit')])
+        self.assertNotIn('TPROXY', ''.join(map(str, prompts)))
+        (document, _, _, _), _ = self.generate(None, lan_prefix=['10.61.30.0/24'], upstream='10.61.20.2',
+                                               vpp_exit=['loop10=10.61.50.1'], no_proxy=True)
+        self.assertEqual([r['name'] for r in document['routes']], ['vpp-loop10'])
+
     def test_public_dns_hijack_is_asked_explained_and_on_by_default(self):
         lan = [self.address('n1-lan', '10.61.30.2')]
         (document, _, _, _), prompts = self.generate(['10.61.30.0/24', '10.61.20.2', '', '', ''], lan)

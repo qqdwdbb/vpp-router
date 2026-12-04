@@ -1,0 +1,49 @@
+net/netvsc: preserve promiscuous RX filter when changing all-multicast
+
+VPP enables all-multicast after applying promiscuous mode at port start.
+NetVSC overwrote the host RNDIS filter with directed/broadcast/multicast,
+while ethdev still reported promiscuous enabled. DHCP broadcasts worked,
+but unicast to a bridge BVI or TAP MAC was filtered before reaching VPP.
+Preserve the promiscuous filter in both all-multicast operations and
+propagate host filter errors before updating the VF.
+
+Applies to DPDK 26.03 after 0003.
+
+--- a/drivers/net/netvsc/hn_ethdev.c
++++ b/drivers/net/netvsc/hn_ethdev.c
+@@ -526,10 +526,16 @@
+ hn_dev_allmulticast_enable(struct rte_eth_dev *dev)
+ {
+ 	struct hn_data *hv = dev->data->dev_private;
++	uint32_t filter;
++	int ret;
+ 
+-	hn_rndis_set_rxfilter(hv, NDIS_PACKET_TYPE_DIRECTED |
+-			      NDIS_PACKET_TYPE_ALL_MULTICAST |
+-			NDIS_PACKET_TYPE_BROADCAST);
++	/* All-multicast must not undo promiscuous mode (e.g. a bridged BVI). */
++	filter = dev->data->promiscuous ? NDIS_PACKET_TYPE_PROMISCUOUS :
++		 NDIS_PACKET_TYPE_DIRECTED | NDIS_PACKET_TYPE_ALL_MULTICAST |
++		 NDIS_PACKET_TYPE_BROADCAST;
++	ret = hn_rndis_set_rxfilter(hv, filter);
++	if (ret)
++		return ret;
+ 	return hn_vf_allmulticast_enable(dev);
+ }
+ 
+@@ -537,9 +543,14 @@
+ hn_dev_allmulticast_disable(struct rte_eth_dev *dev)
+ {
+ 	struct hn_data *hv = dev->data->dev_private;
++	uint32_t filter;
++	int ret;
+ 
+-	hn_rndis_set_rxfilter(hv, NDIS_PACKET_TYPE_DIRECTED |
+-			     NDIS_PACKET_TYPE_BROADCAST);
++	filter = dev->data->promiscuous ? NDIS_PACKET_TYPE_PROMISCUOUS :
++		 NDIS_PACKET_TYPE_DIRECTED | NDIS_PACKET_TYPE_BROADCAST;
++	ret = hn_rndis_set_rxfilter(hv, filter);
++	if (ret)
++		return ret;
+ 	return hn_vf_allmulticast_disable(dev);
+ }

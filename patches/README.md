@@ -228,6 +228,12 @@ DPDK 补丁：
 |---|---|---|
 | dpdk/0001 | r8169 PMD 收包中断（VPP 的 interrupt、adaptive 收包模式） | RTL8125/8126/8127、RTL8168 |
 | dpdk/0002 | 扩展到最多 4 个 RX 队列，各自使用 eventfd | RK3588 开发板的 RTL8125 四队列已实测 |
+| dpdk/0003 | NetVSC 单通道 RX 中断、UIO/eventfd 中继、MTU 重建和防丢唤醒握手 | Hyper-V 合成网卡，1 RX/1 TX，无 VF |
+| dpdk/0004 | NetVSC 全组播切换保留混杂接收，修复桥接 BVI/TAP 单播被过滤 | Hyper-V 内部交换机 LAN |
+
+VPP 0053 允许 NetVSC 探测 RX 中断，配合 DPDK 0003 使用原生 eventfd 确认路径。
+可控时序、MTU 重建、实机模式切换和 VPP 路由验证见
+[NetVSC 自适应收包](../docs/hyperv-netvsc-interrupts.md)。
 
 DPDK 26.03 的 r8169 PMD 只有链路中断。它沿用旧的中断映射，所有中断都走第一个向量，
 由 DPDK 中断线程读取，没有可以交给应用的队列向量。补丁给 RX 队列建一个 eventfd，

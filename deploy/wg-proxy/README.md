@@ -7,7 +7,7 @@
 现已部署至 `/usr/local/lib/vpp-vrouter` 和 `/etc/vpp`。VPP endpoint 保持
 `10.63.50.2:44441`，经 DNAT 接入 gost 的 `127.0.0.1:44441`。
 
-`cutover/runtime.py` 在加载 wg1 前完成 TAP、route_localnet 和 DNAT 准备，
+当时的 VROUTER 启动流程（cutover 工具，已删除）在加载 wg1 前完成 TAP、route_localnet 和 DNAT 准备，
 精确清理源 `10.63.50.1`、目的 `10.63.50.2`、UDP 目的端口 44441 的旧
 conntrack，避免握手抢先建立无转换会话。缺少 TAP 会中止启动；`host()` 不再
 重复准备该路径，`transport.nft` 本身也支持原子重复加载。

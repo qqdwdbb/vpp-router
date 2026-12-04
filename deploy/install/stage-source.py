@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Stage the repository into the source layout the installer and cutover expect.
+"""Stage the repository into the source layout the deployment modules expect.
 
-The repository keeps deploy/ and tools/ at the top level. Installed systems use
-scripts/ (from tools/) and scripts/vrouter/ (from deploy/); systemd units and the
-recovery tool refer to those paths. cutover/prepare.py must run from the staged
-tree, not directly from the repository.
+The repository keeps deploy/ and tools/ at the top level. Rendered trees use
+scripts/ (from tools/) and scripts/vrouter/ (from deploy/).
 
 --profile applies a device profile: {"replace": {"neutral name": "device value"}}
 to file contents and names. See deploy/profiles/example.profile.json.
