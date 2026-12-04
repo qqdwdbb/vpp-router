@@ -2,16 +2,14 @@
 
 ## 拓扑
 
-一个物理口（`nic0`）承载：不打标的 LAN、VLAN 100 的 WAN。VPP 持有 LAN 网关，Linux 通过 TAP 提供 DHCP、DNS 和控制面服务。独立的管理口（`mgmt0`）始终由 Linux 持有，切换前必须确认它可以独立登录。
+一个物理口（`nic0`）承载：不打标的 LAN、VLAN 100 的 WAN。VPP 持有 LAN 网关，Linux 通过 TAP 提供 DHCP、DNS 和控制面服务。独立的管理口（`mgmt0`）始终由 Linux 持有。
 
-## 步骤
+## 渲染部署模块
 
-1. 按 [rebuild.md](rebuild.md) 构建 VPP、DPDK 和插件，安装到 `/usr/local/lib/vpp-vrouter`。
-2. 将 `deploy/profiles/example.profile.json` 复制到仓库外。按设备配置填写 `replace`，包括接口名、PCI BDF、MAC、地址前缀、下一跳和业务端口。仓库中的值为合成示例。升级已有部署时，将示例值映射到目标设备当前使用的值。
-3. 用 `deploy/install/stage-source.py` 渲染源码目录。
-4. 从渲染后的目录运行 `scripts/vrouter/cutover/prepare.py` 生成配置，再用 `install/` 安装。说明见 `deploy/cutover/README.md` 和 `deploy/install/README.md`。
+新机器用 `deploy/install/vpp-router-install.sh` 安装，不需要下面的步骤。`deploy/` 下的模块是从一台单臂设备的实际部署整理出来的站点脚本，要用到其中某个模块时：
 
-切换会重绑网卡，请先准备好串口或独立管理口，并确认回退流程可用。
+1. 将 `deploy/profiles/example.profile.json` 复制到仓库外，按设备配置填写 `replace`，包括接口名、PCI BDF、MAC、地址前缀、下一跳和业务端口。仓库中的值为合成示例。
+2. 用 `deploy/install/stage-source.py OUTPUT --profile PROFILE` 渲染源码目录，再按模块自己的说明安装。
 
 需要压测脚本时，可在渲染时传入 `--with-benchmarks`。旧压测脚本中的 SSH 账号、目标地址、接口名和报文参数也使用示例值。按实验环境填写私有 profile 后，再从输出目录运行压测。打包会跳过本地 profile、密钥、符号链接、构建产物和抓包文件。
 

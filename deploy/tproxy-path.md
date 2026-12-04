@@ -14,8 +14,8 @@ fd42:1111:2222:30::1/64. It is routed, not part of either Linux bridge.
 The existing wg-proxy, hostsvc and IPsec TAPs retain their purposes.
 
 `tproxy-path.py` defines topology and idempotent Linux reply-policy setup.
-`cutover/prepare.py` includes the TAP in generated topologies;
-`cutover/runtime.py host` installs its Linux setup before consumers start.
+The (since removed) VROUTER cutover tooling included the TAP in generated
+topologies and installed its Linux setup before consumers started.
 Installed `/etc/vpp/topology.vpp` contains the same TAP creation commands.
 The deployed runtime was patched in place to preserve its bridge/DMA fixes.
 

@@ -66,14 +66,3 @@ This handles process exit and exhausted service restarts. It does not detect
 a live VPP process whose dataplane has hung. The 180-second start limit counts
 all starts in the window, including successful starts; it is not a session
 continuity guarantee.
-
-## Restore accepted deployment files
-
-The installed `install/recovery.py` snapshots the healthy current router and
-restores its binaries, PMD, configuration and service units. It does not restore
-the pre-migration Linux baseline. Use `recovery.py verify` to check the recovery
-point, `recovery.py restore` to repair files and restart VPP, and `recovery.py
-linux` for basic Linux IPv4 takeover. `resume` only switches ownership back to
-the installed VPP; it does not repair damaged files. The recovery point must
-be refreshed explicitly with `snapshot` after accepting a healthy new version.
-See [installed recovery instructions](../../install/README.md).

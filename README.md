@@ -151,8 +151,8 @@ VPP 在用户态轮询网卡，一次处理一批包（向量处理），按节�
   - 允许虚拟机使用别的 MAC 收发。局域网网关是 VPP 的 `loop0`，MAC 和虚拟网卡不同。PVE 的 Linux 网桥不用改，但虚拟机网卡开了防火墙时要关掉 MAC 过滤；ESXi 的端口组要允许混杂模式、MAC 地址更改和伪传输；Hyper-V 要打开 MAC 地址欺骗。
   - 打开多队列，队列数等于 worker 数（PVE 默认 1 个队列，在网卡上设 `queues=N`），否则这块网卡只有一个 worker 收包。
   - 可选：虚拟机内存用大页（PVE 的 `hugepages` 和 `numa: 1`）；给虚拟机加 vIOMMU（PVE q35 的 `viommu=intel`），安装器就会用正常的 vfio-pci，不用无 IOMMU 模式（后者会把内核标为 tainted）。
-  - Hyper-V 的合成网卡（NetVSC）在 VMBus 上，不是 PCI 设备，安装器只能以 AF_PACKET 接入，性能更低。
-  - 实测过的只有 PVE 的 virtio；vmxnet3 和 Hyper-V 是按安装器的处理和平台机制推断的。
+  - Hyper-V 的合成网卡（NetVSC）在 VMBus 上，不是 PCI 设备。安装器以原生 DPDK NetVSC PMD 接入，按 UUID 绑定 `uio_hv_generic`；项目补丁支持单 RX/TX 队列的中断和自适应收包，见 [NetVSC 自适应收包](docs/hyperv-netvsc-interrupts.md)。已完成双口部署及隔离客户端的 DHCP、DNS、NAT、HTTPS 验证，见 [Hyper-V 部署记录](docs/hyperv-netvsc.md)；外部 LAN 终端和性能仍待验收。
+  - 已实测 PVE virtio 和 Hyper-V NetVSC；vmxnet3 仍是按安装器的处理和平台机制推断的。
 - 不需要额外的管理网口。只有运行安装脚本时（包括之后的重新配置和升级），交给 VPP 的网口会被重新绑定，经过它的 SSH 会断开，这时要从屏幕、串口调试口或一个不交给 VPP 的网口操作。首次安装只能经这个网口 SSH 时，记得启用自动回退。
 
 ### 从源码安装

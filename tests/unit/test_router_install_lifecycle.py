@@ -16,6 +16,46 @@ def function(name):
 
 
 class RouterInstallLifecycleTests(unittest.TestCase):
+    def test_assignments_do_not_take_a_failing_condition_status(self):
+        # In an assignment the status of $([ ... ] && echo ...) becomes the assignment's;
+        # under set -E and the ERR trap a false condition aborts the installer
+        # (an unauthenticated SOCKS5 upstream once did). Use ${var:+...} instead.
+        import re
+        pattern = re.compile(r'\b[A-Za-z_][A-Za-z0-9_]*="[^"]*\$\(\[[^)]*\]\s*&&')
+        found = [f'{n}: {line.strip()}' for n, line in enumerate(SOURCE.splitlines(), 1) if pattern.search(line)]
+        self.assertEqual(found, [])
+
+    def test_singbox_is_installed_by_default(self):
+        self.assertIn('ask_yn "安装 sing-box？" y', SOURCE)
+
+    def test_gate_gets_no_proxy_rule_without_a_proxy_client(self):
+        # VPP is not running in the harness, so install_gate prints the Gate command instead.
+        setup = '''
+GATE_CONFIG="$CONF/egress-gate.json"; WANT_GATE=1; GATE_DNS_PORT=1053; LAN_CIDR=192.168.9.1/24; LAN_ULA=
+SINGBOX_DIR="$CONF/sing-box"; note(){ printf '%s\\n' "$*"; }
+'''
+        for other, expected in (('0', True), ('1', False)):
+            with self.subTest(other_proxy=other):
+                result = self.run_shell(['install_gate'], setup + f'OTHER_PROXY={other}\ninstall_gate\n')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual('--no-proxy' in result.stdout, expected, result.stdout)
+        # An existing Gate configuration keeps its rules: nothing is added to the command.
+        result = self.run_shell(['install_gate'], setup + 'mkdir -p "$CONF"; echo {} >"$GATE_CONFIG"\n'
+                                'gate_lan_ipv6(){ :; }\nOTHER_PROXY=0\ninstall_gate\n')
+        self.assertNotIn('--no-proxy', result.stdout)
+
+    def test_other_proxy_is_asked_only_for_a_new_gate(self):
+        body = '''
+GATE_CONFIG="$CONF/egress-gate.json"; asked=0
+ask_yn(){ asked=1; return 0; }
+WANT_GATE=0; ask_other_proxy; echo "nogate $asked $OTHER_PROXY"
+WANT_GATE=1; asked=0; ask_other_proxy; echo "new $asked $OTHER_PROXY"
+mkdir -p "$CONF"; echo {} >"$GATE_CONFIG"; asked=0; ask_other_proxy; echo "existing $asked $OTHER_PROXY"
+'''
+        result = self.run_shell(['ask_other_proxy'], body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split('\n')[:3], ['nogate 0 0', 'new 1 1', 'existing 0 0'])
+
     def test_ipv4_only_ipsec_keeps_wan_sync_service(self):
         result = self.run_shell(['retire_pd_sync_unit', 'write_units'], '''
 UNIT_DIR="$T/units"; LIBEXEC="$PREFIX/libexec/vpp-router"; CTL="$PREFIX/sbin/vpp-router-ctl"; RUN_DIR="$T/run"
@@ -165,6 +205,85 @@ gen_startup
                     self.assertIn('plugin default { disable }', result.stdout)
                     for plugin in ('acl', 'abf', 'nat_ei_context'):
                         self.assertIn(f'plugin {plugin}_plugin.so {{ enable }}', result.stdout)
+
+    def test_netvsc_startup_uses_vmbus_uuid_and_native_dpdk(self):
+        result = self.run_shell(['gen_startup'], '''
+SEL=(0); N_KIND=(netvsc); N_PCI=(00000000-0000-4000-8000-000000000001); V_NAME=(port0)
+WORKERS=2; MAIN_CORE=1; MEM_MB=567; CPUS=6; IPSEC=0; UIO=vfio-pci
+gen_startup
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('plugin dpdk_plugin.so { enable }', result.stdout)
+        self.assertIn('  no-pci\n', result.stdout)
+        self.assertIn('  iova-mode pa\n', result.stdout)
+        self.assertIn('dev 00000000-0000-4000-8000-000000000001 { name port0 num-rx-queues 1 num-tx-queues 1 }', result.stdout)
+        self.assertNotIn('uio-driver vfio-pci', result.stdout)
+        self.assertNotIn('host-eth', result.stdout)
+
+    def test_netvsc_offers_adaptive_with_patched_pmd(self):
+        result = self.run_shell(['has_kind', 'ask_rx_mode'], '''
+SEL=(0); N_KIND=(netvsc)
+ask(){ printf -v "$1" '%s' 2; }
+ask_rx_mode
+test "$RX_MODE" = interrupt
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_netvsc_reserves_hugepages(self):
+        result = self.run_shell(['has_kind', 'gen_env'], '''
+SEL=(0); N_KIND=(netvsc); N_PCI=(test-uuid); N_IF=(eth1); V_NAME=(port0)
+MEM_MB=567; HUGE_KB=2048; UIO=vfio-pci; NOIOMMU=0
+HOST_CIDR=; HOST_GW=; HOST_DEFAULT=0; WAN_NIC=0; WAN_VLAN=1; LAN_VLAN=1; LAN_GW=10.0.0.1
+IPSEC=0; IPSEC_NS=vpp-ipsec
+wan_l3(){ echo port0; }; system_cpus(){ :; }
+gen_env
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('HUGEPAGES=128', result.stdout)
+        self.assertIn('wan test-uuid eth1 netvsc port0', result.stdout)
+
+    def test_netvsc_post_applies_adaptive(self):
+        result = self.run_shell(['set_interrupt'], '''
+NICS=('wan test-uuid eth2 netvsc wan0'); VPPCTL=fake_vppctl
+log(){ :; }
+fake_vppctl(){
+ if [ "$1" = set ]; then printf '%s\\n' "$*" >>"$T/calls";
+ else printf '  wan0 queue 0 (adaptive)\\n'; fi
+}
+set_interrupt
+grep -x 'set interface rx-mode wan0 adaptive' "$T/calls"
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_netvsc_original_state_is_separate_and_not_overwritten(self):
+        result = self.run_shell(['record_orig'], '''
+SEL=(0); N_KIND=(netvsc); N_PCI=(test-uuid); N_IF=(eth1)
+cat(){ echo '(null)'; }
+record_orig
+cat(){ echo uio_hv_generic; }
+record_orig
+test ! -s "$STATE/nics.orig"
+grep -x 'test-uuid hv_netvsc eth1 -' "$STATE/nics.vmbus.orig"
+test "$(wc -l <"$STATE/nics.vmbus.orig")" -eq 1
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_netvsc_prep_uses_vmbus_not_pci_binding(self):
+        result = self.run_shell(['prep'], '''
+NICS=('wan test-uuid eth0 netvsc port0'); HUGEPAGES=0; IPSEC=0
+UIO=vfio-pci; NOIOMMU=1
+has_kind(){ [ "$1" = netvsc ]; }
+modprobe(){ echo "modprobe $*"; }
+ip(){ echo "ip $*"; }
+nm_managed(){ :; }
+bind(){ echo 'unexpected PCI bind' >&2; return 1; }
+bind_vmbus(){ echo "vmbus $*"; }
+prep
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('modprobe uio_hv_generic', result.stdout)
+        self.assertIn('vmbus test-uuid uio_hv_generic', result.stdout)
+        self.assertNotIn('modprobe vfio-pci', result.stdout)
 
     def test_optional_plugins_are_built_and_enabled(self):
         result = self.run_shell(['build_vpp', 'gen_startup'], '''
@@ -416,6 +535,10 @@ IPV6_PD=1; gen_router_vpp
                       run('aa:bb:cc:00:11:22', 'WAN_MAC=66:fd:34:28:ca:8e\n'))
         afp = self.run_shell(['wan_mac', 'gen_router_vpp'], body.replace('N_KIND=(dpdk); V_NAME=(port0)', 'N_KIND=(afp); N_IF=(eth0); V_NAME=(host-eth0)').replace('@MAC@', '-'))
         self.assertNotIn('set interface mac address', afp.stdout)
+        netvsc = self.run_shell(['wan_mac', 'gen_router_vpp'], body.replace('N_KIND=(dpdk)', 'N_KIND=(netvsc)').replace('@MAC@', '00:15:5d:02:c7:03'))
+        self.assertEqual(netvsc.returncode, 0, netvsc.stderr)
+        self.assertNotIn('set interface mac address port0', netvsc.stdout)
+        self.assertIn('set dhcp client intfc port0.100', netvsc.stdout)
 
     def test_pinned_wan_mac_reads_previous_router_vpp(self):
         result = self.run_shell(['pinned_wan_mac'], '''
