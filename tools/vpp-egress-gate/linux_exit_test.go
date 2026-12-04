@@ -994,7 +994,7 @@ func startRepeatingUpstream(t *testing.T, truncateUDP bool) *Upstream {
 			if truncateUDP {
 				reply[2] |= 0x02
 			}
-			_, _ = pc.WriteTo(reply, peer)
+			_, _ = pc.WriteTo(echoID(reply, buf), peer)
 		}
 	}()
 	go func() {

@@ -53,7 +53,7 @@ func TestUDPAndTCPWithholdUntilAckAndFailClosed(t *testing.T) {
 					if err != nil {
 						return
 					}
-					_, _ = pc.WriteTo(replyPacket(60), peer)
+					_, _ = pc.WriteTo(echoID(replyPacket(60), buf), peer)
 				}()
 				host, portStr, _ := net.SplitHostPort(addr.String())
 				var port int
@@ -215,7 +215,7 @@ func TestGateRewritesSignedHTTPSToH2(t *testing.T) {
 		if err != nil {
 			return
 		}
-		_, _ = pc.WriteTo(reply, peer)
+		_, _ = pc.WriteTo(echoID(reply, buf), peer)
 	}()
 	host, port := splitHostPort(t, pc.LocalAddr().String())
 	release := make(chan struct{})
@@ -315,7 +315,7 @@ func startTestUpstream(t *testing.T) (host string, port int, stop func()) {
 		if err != nil {
 			return
 		}
-		_, _ = pc.WriteTo(replyPacket(60), peer)
+		_, _ = pc.WriteTo(echoID(replyPacket(60), buf), peer)
 	}()
 	return host, port, func() { pc.Close() }
 }
@@ -358,4 +358,12 @@ func splitHostPort(t *testing.T, addr string) (string, int) {
 		t.Fatal(err)
 	}
 	return host, port
+}
+
+// echoID gives reply the ID of query, as a DNS server does: Gate sends each
+// upstream copy with its own ID.
+func echoID(reply, query []byte) []byte {
+	out := append([]byte{}, reply...)
+	copy(out[:2], query[:2])
+	return out
 }
