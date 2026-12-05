@@ -198,3 +198,84 @@ func TestUDPAnswerToEarlierCopyIsAccepted(t *testing.T) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }
+
+func TestEagerOnlyForRemoteRuleUpstreams(t *testing.T) {
+	for _, c := range []struct {
+		up   *Upstream
+		want bool
+	}{
+		{nil, false},
+		{&Upstream{"127.0.0.1", 5354}, false},
+		{&Upstream{"::1", 53}, false},
+		{&Upstream{"::ffff:127.0.0.1", 53}, false},
+		{&Upstream{"192.0.2.8", 53}, true},
+		{&Upstream{"2001:db8::8", 53}, true},
+	} {
+		if got := eagerUpstream(c.up); got != c.want {
+			t.Errorf("eagerUpstream(%v) = %v, want %v", c.up, got, c.want)
+		}
+	}
+}
+
+func eagerQuery(t *testing.T, g *Gate, up Upstream) ([]byte, error) {
+	t.Helper()
+	q := queryPacket()
+	msg, err := Decode(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, _, err := g.queryUpstream(q, msg, up, 0, false, true)
+	return answer, err
+}
+
+func TestEagerSendsTwoCopiesAtOnce(t *testing.T) {
+	up, count := lossyUpstream(t, func(q []byte, n int) [][]byte {
+		if n == 1 {
+			return nil
+		}
+		return [][]byte{answerFor(q)}
+	})
+	g := NewGate(&passResolver{}, up) // nothing measured: the next resend would wait udpRTOMax
+	start := time.Now()
+	answer, err := eagerQuery(t, g, up)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Decode(answer); err != nil || got.ID != 123 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if took := time.Since(start); took > udpRTOMax/2 {
+		t.Fatalf("one lost copy cost %s", took)
+	}
+	if count.Load() != 2 {
+		t.Fatalf("upstream saw %d datagrams, want 2", count.Load())
+	}
+}
+
+func TestEagerStopsAfterMaxCopies(t *testing.T) {
+	fastUDPRetry(t)
+	up, count := lossyUpstream(t, func([]byte, int) [][]byte { return nil })
+	g := NewGate(&passResolver{}, up)
+	g.Timeout = time.Second
+	start := time.Now()
+	if _, err := eagerQuery(t, g, up); err == nil {
+		t.Fatal("dead upstream answered")
+	}
+	if took := time.Since(start); took < g.Timeout {
+		t.Fatalf("gave up after %s, before the %s timeout", took, g.Timeout)
+	}
+	if n := count.Load(); n != int32(udpEagerSends) {
+		t.Fatalf("sent %d copies, want %d", n, udpEagerSends)
+	}
+}
+
+func TestEagerRTOIsTighter(t *testing.T) {
+	g := NewGate(&passResolver{}, Upstream{})
+	for i := 0; i < 20; i++ {
+		g.sampleRTT("k", 160*time.Millisecond)
+	}
+	plain, eager := g.rto("k"), g.eagerRTO("k")
+	if eager <= 160*time.Millisecond || eager > 210*time.Millisecond || plain < eager-50*time.Millisecond {
+		t.Fatalf("plain %s eager %s for a steady 160 ms upstream", plain, eager)
+	}
+}

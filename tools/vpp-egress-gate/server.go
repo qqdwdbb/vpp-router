@@ -9,6 +9,7 @@ import (
 	"log"
 	"math/rand/v2"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -173,12 +174,16 @@ func (g *Gate) exchange(query []byte, tcp bool) []byte {
 	}
 	// UDP first whichever way the client asked: some resolvers answer only over UDP, and a
 	// client's TCP says nothing about the upstream. TCP only for an answer that did not fit.
-	answer, reply, err := g.queryUpstream(query, msg, upstream, mark, false)
+	// A rule's own DNS usually sits behind a proxy or VPN, where loss is common
+	// and a lost datagram costs a long round trip: query it eagerly. The default
+	// upstream and loopback services (a local Fake-IP DNS) keep the plain schedule.
+	eager := eagerUpstream(selected)
+	answer, reply, err := g.queryUpstream(query, msg, upstream, mark, false, eager)
 	if err != nil {
 		return fail(err)
 	}
 	if reply.Flags&0x0200 != 0 {
-		answer, reply, err = g.queryUpstream(query, msg, upstream, mark, true)
+		answer, reply, err = g.queryUpstream(query, msg, upstream, mark, true, false)
 		if err != nil {
 			return fail(err)
 		}
@@ -229,6 +234,62 @@ var (
 	udpRetryMax = time.Second
 )
 
+// Eager schedule, for a rule's own DNS: two copies udpEagerPair apart at once, so
+// a single loss costs nothing, then one copy every eager RTO, SRTT*1.25 + 2*RTTVAR
+// within [udpEagerRTOMin, udpRTOMax], at most udpEagerSends copies in all so a dead
+// upstream is not flooded. Duplicate queries cost the upstream next to nothing.
+var (
+	udpEagerPair   = 10 * time.Millisecond
+	udpEagerRTOMin = 10 * time.Millisecond
+	udpEagerSends  = 8
+)
+
+// eagerUpstream reports whether a query to the rule-selected upstream (nil for
+// the default upstream) uses the eager schedule.
+func eagerUpstream(selected *Upstream) bool {
+	if selected == nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(selected.Host)
+	return !(err == nil && ip.Unmap().IsLoopback())
+}
+
+// udpSchedule says when the next copy of a query goes out.
+type udpSchedule struct {
+	eager bool
+	gap   time.Duration
+	sent  int
+}
+
+// next returns the wait before the copy after the one just sent, or false when
+// no more copies go out.
+func (s *udpSchedule) next() (time.Duration, bool) {
+	s.sent++
+	if !s.eager {
+		wait := s.gap
+		s.gap = min(2*s.gap, udpRetryMax)
+		return wait, true
+	}
+	switch {
+	case s.sent >= udpEagerSends:
+		return 0, false
+	case s.sent == 1:
+		return udpEagerPair, true
+	default:
+		return s.gap, true
+	}
+}
+
+func (g *Gate) eagerRTO(key string) time.Duration {
+	g.rttMu.Lock()
+	defer g.rttMu.Unlock()
+	e := g.rtts[key]
+	if e == nil {
+		return udpRTOMax
+	}
+	return min(max(e.srtt*5/4+2*e.rttvar, udpEagerRTOMin), udpRTOMax)
+}
+
 // rttEstimate is the smoothed answer time of one upstream, as seen through one mark.
 type rttEstimate struct {
 	srtt, rttvar time.Duration
@@ -270,7 +331,7 @@ func matches(reply, msg Message) bool {
 	return reply.ID == msg.ID && reply.Question == msg.Question && reply.Flags&0x8000 != 0
 }
 
-func (g *Gate) queryUpstream(query []byte, msg Message, upstream Upstream, mark uint32, tcp bool) ([]byte, Message, error) {
+func (g *Gate) queryUpstream(query []byte, msg Message, upstream Upstream, mark uint32, tcp, eager bool) ([]byte, Message, error) {
 	network := "udp"
 	if tcp {
 		network = "tcp"
@@ -318,7 +379,11 @@ func (g *Gate) queryUpstream(query []byte, msg Message, upstream Upstream, mark 
 	sent := map[uint16]time.Time{}
 	copyQuery := append([]byte{}, query...)
 	buf := make([]byte, 65535)
-	gap := g.rto(key)
+	sched := udpSchedule{eager: eager, gap: g.rto(key)}
+	if eager {
+		sched.gap = g.eagerRTO(key)
+	}
+	more := true
 	var lastErr error
 	for {
 		id := uint16(rand.Uint32())
@@ -330,8 +395,10 @@ func (g *Gate) queryUpstream(query []byte, msg Message, upstream Upstream, mark 
 		if _, err := conn.Write(copyQuery); err != nil {
 			return nil, Message{}, err
 		}
-		resend := time.Now().Add(gap)
-		if resend.After(deadline) {
+		var wait time.Duration
+		wait, more = sched.next()
+		resend := time.Now().Add(wait)
+		if !more || resend.After(deadline) {
 			resend = deadline
 		}
 		_ = conn.SetReadDeadline(resend)
@@ -360,13 +427,12 @@ func (g *Gate) queryUpstream(query []byte, msg Message, upstream Upstream, mark 
 			reply.ID = msg.ID
 			return answer, reply, nil
 		}
-		if !time.Now().Before(deadline) {
+		if !more || !time.Now().Before(deadline) {
 			if lastErr != nil {
 				return nil, Message{}, fmt.Errorf("no valid answer from %s within %s: %w", addr, g.Timeout, lastErr)
 			}
 			return nil, Message{}, fmt.Errorf("no answer from %s within %s", addr, g.Timeout)
 		}
-		gap = min(2*gap, udpRetryMax)
 	}
 }
 
