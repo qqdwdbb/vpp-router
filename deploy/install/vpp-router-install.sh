@@ -1029,11 +1029,14 @@ ask_rx_mode() {
 	[ "$reply" = 2 ] || return 0
 	RX_MODE=interrupt
 	note "不支持收包中断的网卡在启动后会自动保持轮询，并记录到 journalctl -u ${SERVICE}。"
-	# 收包中断需要 MSI-X，uio_pci_generic 只有 INTx
-	if has_kind dpdk && [ "$UIO" = uio_pci_generic ]; then
-		if modinfo vfio-pci >/dev/null 2>&1; then
+	# 一般的 PMD 收包中断要 MSI-X，uio_pci_generic 只有 INTx。r8169 例外：补丁 0001/0002 只用
+	# 一个中断向量，再转给各队列的 eventfd，INTx 就够（RK3588 开发板一直这样运行）。PCIe 没有
+	# IOMMU 的 ARM 板子上 vfio-pci 只能用无 IOMMU 模式，打开设备时的总线复位会让 RK3568 的
+	# PCIe3 PHY 掉电、整机卡死，所以 r8169 不换成 vfio-pci
+	if has_kind dpdk && [ "$UIO" = uio_pci_generic ] && ! intx_rx_interrupts; then
+		if kmod_available vfio-pci; then
 			UIO=vfio-pci
-			[ "$IOMMU" = 1 ] && NOIOMMU=0 || NOIOMMU=1
+			[ "$NIC_IOMMU" = 1 ] && NOIOMMU=0 || NOIOMMU=1
 			note "uio_pci_generic 不支持收包中断，改用 vfio-pci$([ "$NOIOMMU" = 1 ] && echo '（无 IOMMU 模式）')。"
 		else
 			warn "uio_pci_generic 不支持收包中断，且没有 vfio-pci 模块，DPDK 网卡只能轮询"
@@ -1289,6 +1292,37 @@ ask_other_proxy() {
 # sing-box 是局域网的代理入口，和 RK3588 开发板一样：给 Gate 的 Fake-IP DNS 和 TPROXY、真实地址的 TPROXY、
 # 局域网的 SOCKS5。上游是 $SINGBOX_DIR/upstream.json 里标签为 proxy 的出站或 endpoint，任何类型都行；
 # 已经装过时保留上游，只重新生成入口
+# 不装 Gate 时 Linux 本机用的 DNS。默认路由改走 VPP 后，原来网卡上 DHCP 得到的 DNS 随网卡
+# 交给 VPP 一起没了；dnsmasq 没接 Gate 时读 /etc/resolv.conf（systemd-resolved），本机不能
+# 反过来问它，否则两边互问成环。写进 router.env 的 HOST_DNS_PUBLIC（逗号分隔），
+# vpp-router-ctl post 用 resolvectl 设到 $HOST_TAP 上，dnsmasq 经 resolved 也用这些
+HOST_DNS_DEFAULT=1.1.1.1,119.29.29.29
+ask_linux_dns() {
+	local def reply list a ok
+	HOST_DNS_PUBLIC=
+	if [ -r "$CONF/router.env" ]; then HOST_DNS_PUBLIC=$(sed -n 's/^HOST_DNS_PUBLIC=//p' "$CONF/router.env" | tail -1); fi
+	HOST_DNS_PUBLIC=${HOST_DNS_PUBLIC:-$HOST_DNS_DEFAULT}
+	[ "$HOST_DEFAULT" = 1 ] || return 0
+	if gate_present || [ "$WANT_GATE" = 1 ]; then return 0; fi
+	echo
+	info "Linux 本机的 DNS"
+	note "没有装 Gate：本机的默认路由经过 VPP，原来的 DNS 跟着网卡交给了 VPP，这里设本机自己用的 DNS。"
+	note "LAN 上的 dnsmasq 也经本机的 systemd-resolved 用它们。"
+	def=${HOST_DNS_PUBLIC//,/ }
+	while :; do
+		ask reply "本机使用的 DNS，多个用空格分开" "$def"
+		list=() ok=1
+		for a in ${reply//,/ }; do
+			if python3 -I -c 'import ipaddress,sys; ipaddress.ip_address(sys.argv[1])' "$a" 2>/dev/null; then list+=("$a")
+			else warn "$a 不是 IP 地址"; ok=0; fi
+		done
+		[ "$ok" = 1 ] && [ ${#list[@]} -gt 0 ] && break
+		[ ${#list[@]} -gt 0 ] || warn "至少填一个地址"
+	done
+	HOST_DNS_PUBLIC=$(IFS=,; echo "${list[*]}")
+	return 0
+}
+
 ask_singbox() {
 	if [ -e "$SINGBOX_DIR/entry.json" ]; then
 		WANT_SINGBOX=1
@@ -1353,18 +1387,67 @@ ask_singbox() {
 	return 0
 }
 
+# 所选的 DPDK 网卡都能用 INTx 收包中断：都是 r8169 PMD（补丁 0001/0002）
+intx_rx_interrupts() {
+	local i n=0
+	for i in "${SEL[@]}"; do
+		[ "${N_KIND[i]}" = dpdk ] || continue
+		[ "${N_PMD[i]:-}" = r8169 ] || return 1
+		n=1
+	done
+	[ "$n" = 1 ]
+}
+
+# 内核是否带这个 PCI 驱动（模块或编进内核）。有的开发板内核两个都没有，例如 R66S 的 6.1 rk35xx-ophub
+kmod_available() {
+	modinfo "$1" >/dev/null 2>&1 || [ -d "/sys/bus/pci/drivers/$1" ]
+}
+
+# 所选的 DPDK 网卡是否都在 IOMMU 组里。整机有 IOMMU 不代表 PCIe 也有：RK3568 的 IOMMU 只管显示、
+# 视频等模块，PCIe 网卡没有 IOMMU 组，vfio-pci 只能用无 IOMMU 模式
+nic_iommu() {
+	local i
+	[ "$IOMMU" = 1 ] || return 1
+	for i in "${SEL[@]}"; do
+		[ "${N_KIND[i]}" = dpdk ] || continue
+		[ -e "/sys/bus/pci/devices/${N_PCI[i]}/iommu_group" ] || return 1
+	done
+	return 0
+}
+
 choose_uio() {
 	UIO=${UIO_DRIVER:-}
 	NOIOMMU=0
+	NIC_IOMMU=0
+	nic_iommu && NIC_IOMMU=1
 	if [ -z "$UIO" ]; then
-		if [ "$IOMMU" = 1 ]; then UIO=vfio-pci
-		elif [ "${RTL_PLATFORM:-0}" = 1 ] && modinfo uio_pci_generic >/dev/null 2>&1; then UIO=uio_pci_generic
-		elif modinfo vfio-pci >/dev/null 2>&1; then UIO=vfio-pci
-		elif modinfo uio_pci_generic >/dev/null 2>&1; then UIO=uio_pci_generic
+		# 非一致性 DMA 的 ARM 平台优先 uio_pci_generic：每次启动前由内核驱动冷初始化网卡，
+		# 不需要 vfio 打开设备时的复位，而这个复位在 RK3568 上会让 PCIe3 PHY 掉电
+		if [ "${RTL_PLATFORM:-0}" = 1 ] && kmod_available uio_pci_generic; then UIO=uio_pci_generic
+		elif [ "$NIC_IOMMU" = 1 ] && kmod_available vfio-pci; then UIO=vfio-pci
+		elif kmod_available vfio-pci; then UIO=vfio-pci
+		elif kmod_available uio_pci_generic; then UIO=uio_pci_generic
 		else UIO=vfio-pci; fi
 	fi
-	[ "$UIO" = vfio-pci ] && [ "$IOMMU" = 0 ] && NOIOMMU=1
+	[ "$UIO" = vfio-pci ] && [ "$NIC_IOMMU" = 0 ] && NOIOMMU=1
 	return 0
+}
+
+# 内核没有所选的 PCI 驱动时，VPP 启动前的 modprobe 必然失败。编译前就说明，可以改用 AF_PACKET
+check_uio_driver() {
+	local i nics=()
+	for i in "${SEL[@]}"; do
+		[ "${N_KIND[i]}" = dpdk ] && nics+=("$i")
+	done
+	[ ${#nics[@]} -gt 0 ] || return 0
+	kmod_available "$UIO" && return 0
+	warn "内核 $(uname -r) 没有 $UIO 驱动（模块和内置都没有），DPDK 无法接管 PCI 网卡"
+	note "可以给这个内核另外编译 vfio-pci 模块后重新运行（见 deploy/install/README.md），或者改用 AF_PACKET。"
+	for i in "${nics[@]}"; do
+		[ "${N_IF[i]}" != - ] || die "${N_PCI[i]} 没有内核网卡，不能改用 AF_PACKET"
+	done
+	ask_yn "改用 AF_PACKET 接入这些网卡（保留内核驱动）？" n || die "内核缺少 $UIO 驱动"
+	for i in "${nics[@]}"; do N_KIND[i]=afp; done
 }
 
 ask_platform() {
@@ -1573,6 +1656,7 @@ summary() {
 	[ -n "$LAN_ULA" ] && note "IPv6     LAN 固定 ULA $LAN_ULA（RA/SLAAC）"
 	if [ -n "$HOST_CIDR" ]; then
 		note "Linux    $HOST_TAP $HOST_CIDR$([ "$HOST_DEFAULT" = 1 ] && echo "，默认路由经 $LAN_GW")"
+		if [ "$HOST_DEFAULT" = 1 ] && ! gate_present && [ "$WANT_GATE" != 1 ]; then note "本机 DNS  ${HOST_DNS_PUBLIC//,/ }"; fi
 		[ "$DNSMASQ" = 1 ] && note "DHCP     $DHCP_START – ${DHCP_END}，租期 ${DHCP_LEASE}（dnsmasq，监听 ${DNS_LISTEN}）"
 		[ "$IMPORT_DNSMASQ" = 1 ] && note "dnsmasq  导入系统 dnsmasq 的配置，然后停用并屏蔽它"
 	fi
@@ -2519,6 +2603,8 @@ gen_env() {
 	echo "HOST_CIDR=$HOST_CIDR"
 	echo "HOST_GW=$LAN_GW"
 	echo "HOST_DEFAULT=$HOST_DEFAULT"
+	if [ "${DNSMASQ:-0}" = 1 ]; then echo "HOST_DNS=$DNS_LISTEN"; else echo "HOST_DNS="; fi
+	echo "HOST_DNS_PUBLIC=${HOST_DNS_PUBLIC:-}"
 	echo "WAN_TRUNK=${WAN_TRUNK:-0}"
 	echo "WAN_INTERFACE=$(wan_l3)"
 	echo "WAN_VLAN=$WAN_VLAN"
@@ -2638,7 +2724,17 @@ prep() {
 	fi
 	if has_kind dpdk; then
 		if [ "$UIO" = vfio-pci ]; then
-			modprobe vfio-pci
+			# 空闲（还没被 VPP 打开）的设备不进 D3：RK3568 的 PCIe 网卡进了 D3cold 就回不到 D0，
+			# 寄存器全读成 1，只能重启；非一致性 DMA 平台启动前还要把网卡交给内核驱动冷初始化一次。
+			# 参数只在加载时传给 vfio-pci-core，运行时改 sysfs 不生效
+			modprobe vfio-pci disable_idle_d3=1
+			if [ "$(cat /sys/module/vfio_pci/parameters/disable_idle_d3 2>/dev/null)" = N ]; then
+				if ls /sys/bus/pci/drivers/vfio-pci | grep -q ':'; then
+					log "vfio-pci 已加载且有设备在用，disable_idle_d3 仍为 N"
+				else
+					modprobe -r vfio-pci && modprobe vfio-pci disable_idle_d3=1
+				fi
+			fi
 			[ "$NOIOMMU" = 1 ] && echo 1 >/sys/module/vfio/parameters/enable_unsafe_noiommu_mode
 		else
 			modprobe "$UIO"
@@ -2792,6 +2888,27 @@ post() {
 	# Linux 自己算校验和再交给 VPP（与 N1 验收时的配置相同）
 	ethtool -K "$HOST_TAP" tx off >/dev/null 2>&1 || true
 	[ "$HOST_DEFAULT" = 1 ] && ip route replace default via "$HOST_GW" dev "$HOST_TAP"
+	host_dns
+	return 0
+}
+
+# 原来 Linux 网卡上 DHCP 得到的 DNS 随网卡交给 VPP 一起没了，systemd-resolved 就没有上游。
+# dnsmasq 接到了 Gate 时（Gate 写的 dnsmasq-gate.conf 带 no-resolv 和 server）改问 dnsmasq；
+# 否则问安装时填的 HOST_DNS_PUBLIC：没有 Gate 的 dnsmasq 读 /etc/resolv.conf，也就是 systemd-resolved，
+# 让 resolved 问 dnsmasq 会两边互问成环，而这样 dnsmasq 经 resolved 也用上了公网 DNS。
+# $HOST_TAP 每次 VPP 启动都重建，所以每次都设；第一次安装时 Gate 在 VPP 启动后才装好，
+# 安装脚本装完 Gate 再执行一次 host-dns
+host_dns() {
+	# 没有 HOST_DNS_PUBLIC 的旧 router.env 用安装脚本的默认值
+	local servers=${HOST_DNS_PUBLIC:-1.1.1.1,119.29.29.29}
+	servers=${servers//,/ }
+	[ "$HOST_DEFAULT" = 1 ] || return 0
+	command -v resolvectl >/dev/null && systemctl is-active --quiet systemd-resolved || return 0
+	[ -e "/sys/class/net/$HOST_TAP" ] || return 0
+	if [ -n "${HOST_DNS:-}" ] && [ -e "$CONF/dnsmasq-gate.conf" ]; then servers=$HOST_DNS; fi
+	# shellcheck disable=SC2086 # 多个地址分开传
+	{ resolvectl dns "$HOST_TAP" $servers && resolvectl domain "$HOST_TAP" '~.'; } ||
+		log "没能把 $HOST_TAP 的 DNS 设为 $servers"
 	return 0
 }
 
@@ -2998,7 +3115,9 @@ status)
 ipsec)
 	[ "${IPSEC:-0}" = 1 ] || { log "安装时没有选择 IPsec 服务器"; exit 1; }
 	ipsec_ns 0 ;;
-*) echo "用法: $0 prep|post|release|restore|rollback|confirm|status|ipsec" >&2; exit 2 ;;
+# 设置本机的 DNS：接到 Gate 的 dnsmasq，否则公网 DNS（装好 Gate 后执行一次）
+host-dns) host_dns ;;
+*) echo "用法: $0 prep|post|release|restore|rollback|confirm|status|ipsec|host-dns" >&2; exit 2 ;;
 esac
 CTL
 	chmod 0755 "$root$CTL"
@@ -3014,7 +3133,7 @@ write_units() {
 			[ "${N_PMD[i]:-}" = r8169 ] || continue
 			driver=$(awk -v pci="${N_PCI[i]}" '$1 == pci {print $2; exit}' "$STATE/nics.orig")
 			case $driver in r8125|r8169) ;; *) die "缺少 ${N_PCI[i]} 的原内核驱动记录，不能执行非一致性 DMA 设备初始化" ;; esac
-			platform_prep+="ExecStartPre=/usr/bin/python3 $LIBEXEC/rtl8125-init.py --unit $SERVICE.service --pci ${N_PCI[i]} --kernel-driver $driver"$'\n'
+			platform_prep+="ExecStartPre=/usr/bin/python3 $LIBEXEC/rtl8125-init.py --unit $SERVICE.service --pci ${N_PCI[i]} --kernel-driver $driver --uio-driver $UIO"$'\n'
 		done
 	fi
 	# 其他进程默认不用 worker 的 CPU（$SYSTEMD_CPU）；VPP 自己要全部 CPU，再给各线程绑核
@@ -3379,6 +3498,8 @@ install_gate() {
 	# install.py validates and activates dnsmasq -> Gate together. Leaving Gate
 	# stopped after switching the cache's upstream would break DNS on its next reload.
 	systemctl enable --now "$GATE_UNIT" || warn "Gate 启动失败，查看 journalctl -u $GATE_UNIT"
+	# dnsmasq 现在经 Gate 问上游，本机的 DNS 可以指向它了
+	"$CTL" host-dns || true
 }
 
 # LAN 的 dnsmasq：就地更新 $CONF/dnsmasq.conf 里管理的几行，第一次时导入系统 dnsmasq 的配置并停用它
@@ -3795,8 +3916,10 @@ main() {
 	ask_hairpin
 	ask_ipsec
 	ask_panel
+	ask_linux_dns
 	ask_singbox
 	ask_ports
+	check_uio_driver
 	check_vfio_groups
 	summary
 	ask_distro_vpp

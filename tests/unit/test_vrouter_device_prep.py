@@ -41,6 +41,22 @@ class DevicePrepTests(unittest.TestCase):
                     device.prepare(pci)
                 self.assertEqual(bind.call_args.args, (pci, 'uio_pci_generic'))
 
+    def test_vfio_device_returns_to_vfio(self):
+        # RX interrupts need MSI-X, so the installer then binds vfio-pci instead of uio_pci_generic
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pci = self.fixture(root)
+            (pci/'driver').unlink()
+            (pci/'driver').symlink_to(root/'vfio-pci')
+            with patch.object(device, 'run'), patch.object(device, 'bind') as bind, \
+                    patch.object(device.time, 'sleep'):
+                with self.assertRaisesRegex(RuntimeError, 'already be assigned'):
+                    device.prepare(pci)
+                bind.assert_not_called()
+                device.prepare(pci, uio_driver='vfio-pci')
+                self.assertEqual([call.args for call in bind.call_args_list],
+                                 [(pci, 'r8125'), (pci, 'vfio-pci')])
+
     def test_unexpected_device_is_not_modified(self):
         with tempfile.TemporaryDirectory() as directory:
             pci = self.fixture(Path(directory))

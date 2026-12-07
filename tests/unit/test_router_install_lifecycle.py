@@ -229,6 +229,126 @@ test "$RX_MODE" = interrupt
 ''')
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_vfio_uses_noiommu_when_the_nics_have_no_iommu_group(self):
+        # RK3568: the host has IOMMU groups (display, video), its PCIe NICs have none
+        result = self.run_shell(['nic_iommu', 'choose_uio'], '''
+IOMMU=1; SEL=(0); N_KIND=(dpdk); N_PCI=(ffff:ff:ff.7)
+kmod_available(){ [ "$1" = vfio-pci ]; }
+choose_uio
+test "$UIO" = vfio-pci && test "$NOIOMMU" = 1 && test "$NIC_IOMMU" = 0
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_r8169_interrupts_keep_uio_and_others_move_to_vfio(self):
+        # r8169 RX interrupts use one vector, so INTx under uio_pci_generic is enough
+        body = '''
+SEL=(0); N_KIND=(dpdk); N_PMD=("$PMD"); UIO=uio_pci_generic; NIC_IOMMU=0; NOIOMMU=0
+has_kind(){ [ "$1" = dpdk ]; }
+kmod_available(){ :; }
+ask(){ printf -v "$1" '%s' 2; }
+ask_rx_mode
+echo "$RX_MODE $UIO $NOIOMMU"
+'''
+        names = ['intx_rx_interrupts', 'ask_rx_mode']
+        r8169 = self.run_shell(names, 'PMD=r8169\n' + body)
+        self.assertEqual(r8169.returncode, 0, r8169.stderr)
+        self.assertEqual(r8169.stdout.strip(), 'interrupt uio_pci_generic 0')
+        other = self.run_shell(names, 'PMD=ixgbe\n' + body)
+        self.assertEqual(other.returncode, 0, other.stderr)
+        self.assertEqual(other.stdout.strip(), 'interrupt vfio-pci 1')
+
+    def test_noncoherent_platform_prefers_uio_even_with_an_iommu(self):
+        result = self.run_shell(['nic_iommu', 'choose_uio'], '''
+IOMMU=1; SEL=(0); N_KIND=(dpdk); N_PCI=(x); RTL_PLATFORM=1
+nic_iommu(){ :; }
+kmod_available(){ :; }
+choose_uio
+echo "$UIO $NOIOMMU"
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'uio_pci_generic 0')
+
+    def test_missing_pci_driver_switches_to_af_packet_or_stops(self):
+        body = '''
+SEL=(0 1); N_KIND=(dpdk dpdk); N_IF=(eth0 eth1); N_PCI=(a b); UIO=vfio-pci
+kmod_available(){ return 1; }
+ask_yn(){ [ "$ANSWER" = y ]; }
+check_uio_driver
+echo "${N_KIND[*]}"
+'''
+        names = ['check_uio_driver']
+        switched = self.run_shell(names, 'ANSWER=y\n' + body)
+        self.assertEqual(switched.returncode, 0, switched.stderr)
+        self.assertEqual(switched.stdout.strip(), 'afp afp')
+        stopped = self.run_shell(names, 'ANSWER=n\n' + body)
+        self.assertNotEqual(stopped.returncode, 0)
+        self.assertIn('vfio-pci', stopped.stderr)
+        present = self.run_shell(names, 'ANSWER=n\n' + body.replace('return 1', 'return 0'))
+        self.assertEqual(present.stdout.strip(), 'dpdk dpdk')
+
+    def test_host_dns_follows_dnsmasq(self):
+        # With the default route through VPP the host resolver asks the LAN dnsmasq
+        body = '''
+SEL=(0); N_KIND=(dpdk); N_PCI=(a); N_IF=(eth1); V_NAME=(wan0)
+MEM_MB=4000; HUGE_KB=2048; UIO=vfio-pci; NOIOMMU=0
+HOST_CIDR=10.0.0.2/24; HOST_GW=; HOST_DEFAULT=1; WAN_NIC=0; WAN_VLAN=1; LAN_VLAN=1; LAN_GW=10.0.0.1
+IPSEC=0; IPSEC_NS=vpp-ipsec; DNS_LISTEN=10.0.0.2
+wan_l3(){ echo wan0; }; system_cpus(){ :; }
+gen_env
+'''
+        with_dnsmasq = self.run_shell(['has_kind', 'gen_env'], 'DNSMASQ=1\n' + body)
+        self.assertEqual(with_dnsmasq.returncode, 0, with_dnsmasq.stderr)
+        self.assertIn('\nHOST_DNS=10.0.0.2\n', with_dnsmasq.stdout)
+        self.assertIn('\nHOST_DNS_PUBLIC=\n', with_dnsmasq.stdout)
+        without = self.run_shell(['has_kind', 'gen_env'], 'DNSMASQ=0\n' + body)
+        self.assertIn('\nHOST_DNS=\n', without.stdout)
+
+    def test_host_dns_points_at_dnsmasq_only_behind_gate(self):
+        # Without Gate dnsmasq reads /etc/resolv.conf (systemd-resolved): pointing resolved at
+        # dnsmasq would make the two ask each other, so resolved asks public DNS instead
+        body = '''
+mkdir -p "$CONF"; HOST_TAP=lo; HOST_DEFAULT=1; HOST_DNS_PUBLIC=9.9.9.9,119.29.29.29
+systemctl(){ :; }; log(){ echo "log $*"; }
+resolvectl(){ echo "resolvectl $*"; }
+HOST_DNS=10.0.0.2; host_dns
+echo with-gate
+touch "$CONF/dnsmasq-gate.conf"
+host_dns
+echo no-dnsmasq
+HOST_DNS=; host_dns
+echo no-default-route
+HOST_DEFAULT=0; host_dns
+'''
+        result = self.run_shell(['host_dns'], body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        public = 'resolvectl dns lo 9.9.9.9 119.29.29.29\nresolvectl domain lo ~.\n'
+        self.assertEqual(result.stdout, public + 'with-gate\nresolvectl dns lo 10.0.0.2\nresolvectl domain lo ~.\n'
+                         + 'no-dnsmasq\n' + public + 'no-default-route\n')
+        # A router.env written before HOST_DNS_PUBLIC existed falls back to the default
+        old = self.run_shell(['host_dns'], 'HOST_TAP=lo; HOST_DEFAULT=1; HOST_DNS=; HOST_DNS_PUBLIC=\n'
+                             'systemctl(){ :; }; resolvectl(){ echo "resolvectl $*"; }\nhost_dns\n')
+        self.assertEqual(old.stdout.splitlines()[0], 'resolvectl dns lo 1.1.1.1 119.29.29.29')
+
+    def test_host_dns_is_asked_only_without_gate(self):
+        body = '''
+mkdir -p "$CONF"; HOST_DNS_DEFAULT=1.1.1.1,119.29.29.29; HOST_DEFAULT=1; WANT_GATE=0
+gate_present(){ return 1; }
+answers=(); ask(){ echo "asked [$3]"; printf -v "$1" '%s' "${answers[0]:-$3}"; answers=("${answers[@]:1}"); }
+'''
+        # Default, and the answer stored comma-separated
+        result = self.run_shell(['ask_linux_dns'], body + 'answers=("8.8.8.8 bad" "8.8.8.8, 223.5.5.5")\nask_linux_dns; echo "=$HOST_DNS_PUBLIC"\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, '\nasked [1.1.1.1 119.29.29.29]\nasked [1.1.1.1 119.29.29.29]\n=8.8.8.8,223.5.5.5\n')
+        # A rerun offers the stored value
+        result = self.run_shell(['ask_linux_dns'], body + 'echo HOST_DNS_PUBLIC=9.9.9.9 >"$CONF/router.env"\nask_linux_dns; echo "=$HOST_DNS_PUBLIC"\n')
+        self.assertEqual(result.stdout, '\nasked [9.9.9.9]\n=9.9.9.9\n')
+        # With Gate (installed or chosen) or no default route through VPP nothing is asked
+        for change in ('WANT_GATE=1', 'gate_present(){ :; }', 'HOST_DEFAULT=0'):
+            with self.subTest(change=change):
+                result = self.run_shell(['ask_linux_dns'], body + change + '\nask_linux_dns; echo "=$HOST_DNS_PUBLIC"\n')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, '=1.1.1.1,119.29.29.29\n')
+
     def test_netvsc_reserves_hugepages(self):
         result = self.run_shell(['has_kind', 'gen_env'], '''
 SEL=(0); N_KIND=(netvsc); N_PCI=(test-uuid); N_IF=(eth1); V_NAME=(port0)
