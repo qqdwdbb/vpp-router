@@ -80,6 +80,9 @@ type WireGuardPeer struct {
 	PublicKey  string   `json:"public_key"`
 	Interface  string   `json:"interface"`
 	AllowedIPs []string `json:"allowed_ips"`
+	// Disabled peers are not in VPP, so the panel lists them from here, with their names.
+	Disabled bool   `json:"disabled"`
+	Name     string `json:"name,omitempty"`
 }
 
 // WireGuardState is what the VPN page can manage.
@@ -105,6 +108,7 @@ type wgPeer struct {
 	key, iface string
 	stored     *wgStored
 	allowed    []netip.Prefix
+	disabled   bool
 }
 
 type wgConfig struct {
@@ -146,7 +150,7 @@ func (a *Service) readWireGuard() (*wgConfig, error) {
 	for _, c := range store.Configs {
 		config.interfaces = append(config.interfaces, &wgInterface{name: c.iface(), stored: c, port: c.ListenPort, addresses: c.subnets()})
 		for _, peer := range c.Peers {
-			config.peers = append(config.peers, &wgPeer{key: peer.PublicKey, iface: c.iface(), stored: c, allowed: wgPrefixes(peer.AllowedIPs)})
+			config.peers = append(config.peers, &wgPeer{key: peer.PublicKey, iface: c.iface(), stored: c, allowed: wgPrefixes(peer.AllowedIPs), disabled: peer.Disabled})
 		}
 	}
 	return config, nil
@@ -188,11 +192,18 @@ func (a *Service) WireGuard() (*WireGuardState, error) {
 		}
 		result.Interfaces = append(result.Interfaces, item)
 	}
+	var names map[string]string
 	for _, peer := range config.peers {
 		if peer.upstream() {
 			continue
 		}
-		item := WireGuardPeer{PublicKey: peer.key, Interface: peer.iface, AllowedIPs: []string{}}
+		item := WireGuardPeer{PublicKey: peer.key, Interface: peer.iface, AllowedIPs: []string{}, Disabled: peer.disabled}
+		if peer.disabled {
+			if names == nil {
+				names = a.loadWireGuardNames()
+			}
+			item.Name = names[peer.key]
+		}
 		for _, prefix := range peer.allowed {
 			item.AllowedIPs = append(item.AllowedIPs, prefix.String())
 		}
@@ -348,6 +359,17 @@ func (a *Service) removeLive(key, iface string, hosts []netip.Prefix) error {
 	return nil
 }
 
+// loadWireGuardNames reads the names file; without one, peers just have no names.
+func (a *Service) loadWireGuardNames() map[string]string {
+	names := map[string]string{}
+	if a.opts.Names != "" {
+		if data, err := os.ReadFile(a.opts.Names); err == nil {
+			json.Unmarshal(data, &names)
+		}
+	}
+	return names
+}
+
 // saveWireGuardName keeps a peer's name in the file the panel reads names from. A failure
 // only costs the name, so it is logged and the peer stays.
 func (a *Service) saveWireGuardName(key, name string) {
@@ -444,4 +466,30 @@ func (a *Service) deleteWireGuardPeerLocked(iface, key, user string) error {
 		return errors.New("这是上游隧道，不能在这里删除")
 	}
 	return a.deleteStoredPeerLocked(config, peer, user)
+}
+
+// SetWireGuardPeerDisabled stops or resumes a client without forgetting it.
+func (a *Service) SetWireGuardPeerDisabled(iface, key string, disabled bool, user string) (*WireGuardState, error) {
+	a.mu.Lock()
+	err := a.setWireGuardPeerDisabledLocked(iface, key, disabled, user)
+	a.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return a.WireGuard()
+}
+
+func (a *Service) setWireGuardPeerDisabledLocked(iface, key string, disabled bool, user string) error {
+	config, err := a.readWireGuard()
+	if err != nil {
+		return err
+	}
+	peer := config.peer(iface, key)
+	if peer == nil {
+		return errors.New("这个接口上没有这个节点")
+	}
+	if peer.upstream() {
+		return errors.New("这是上游隧道，请在配置里停止")
+	}
+	return a.setStoredPeerDisabledLocked(config, peer, disabled, user)
 }

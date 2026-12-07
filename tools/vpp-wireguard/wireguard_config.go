@@ -48,6 +48,8 @@ type wgStoredPeer struct {
 	Endpoint     string   `json:"endpoint,omitempty"` // an address; empty until the peer is heard from
 	Port         int      `json:"port,omitempty"`
 	Keepalive    int      `json:"keepalive,omitempty"`
+	// Disabled keeps the peer stored but out of VPP until it is enabled again.
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 type wgStored struct {
@@ -500,6 +502,9 @@ func (a *Service) wgUpSteps(c *wgStored) []wgStep {
 		steps = append(steps, wgStep{"set interface ip address " + name + " " + address, "设置地址 " + address})
 	}
 	for _, peer := range c.Peers {
+		if peer.Disabled {
+			continue
+		}
 		steps = append(steps, wgStep{c.peerLine(peer), "添加节点 " + peer.PublicKey})
 		for _, prefix := range c.routable(wgPrefixes(peer.AllowedIPs)) {
 			steps = append(steps, wgStep{wireGuardRoute("add", prefix, name), "添加路由 " + prefix.String()})
@@ -559,6 +564,9 @@ func (a *Service) wgDown(c *wgStored) error {
 		}
 	}
 	for _, peer := range c.Peers {
+		if peer.Disabled {
+			continue // its routes went when it was disabled
+		}
 		for _, prefix := range c.routable(wgPrefixes(peer.AllowedIPs)) {
 			if _, err := a.sys.vppCLI(wireGuardRoute("del", prefix, name)); err != nil {
 				log.Printf("wireguard: removing the route to %s: %v", prefix, err)
@@ -1048,7 +1056,7 @@ func (a *Service) deleteStoredPeerLocked(config *wgConfig, peer *wgPeer, user st
 	if err != nil {
 		return fmt.Errorf("读取 VPP 接口失败：%w", err)
 	}
-	if live {
+	if live && !peer.disabled {
 		if err := a.removeLive(peer.key, peer.iface, c.routable(peer.allowed)); err != nil {
 			return fmt.Errorf("从 VPP 删除节点失败：%w", err)
 		}
@@ -1191,4 +1199,83 @@ func (a *Service) watchVPP() {
 	for range time.Tick(wgWatchEvery) {
 		a.wireGuardTick(a.now())
 	}
+}
+
+// setStoredPeerDisabledLocked takes a client out of VPP, or puts it back, and keeps it stored.
+// A disabled peer still holds its addresses, so enabling it cannot conflict.
+func (a *Service) setStoredPeerDisabledLocked(config *wgConfig, peer *wgPeer, disabled bool, user string) error {
+	c := peer.stored
+	index := slices.IndexFunc(c.Peers, func(item wgStoredPeer) bool { return item.PublicKey == peer.key })
+	if index < 0 {
+		return errors.New("这个接口上没有这个节点")
+	}
+	if c.Peers[index].Disabled == disabled {
+		if disabled {
+			return errors.New("这个节点已经停用了")
+		}
+		return errors.New("这个节点没有停用")
+	}
+	if disabled {
+		for _, via := range c.ExitVia {
+			if address, err := netip.ParseAddr(via); err == nil && slices.ContainsFunc(peer.allowed, func(prefix netip.Prefix) bool { return prefix.Contains(address) }) {
+				return fmt.Errorf("出口下一跳 %s 在这个节点的地址内，不能停用", via)
+			}
+		}
+	}
+	live, err := a.wgLive(c)
+	if err != nil {
+		return fmt.Errorf("读取 VPP 接口失败：%w", err)
+	}
+	hosts := c.routable(peer.allowed)
+	stored := c.Peers[index]
+	add := func() error {
+		if _, found, err := a.peerIndex(peer.iface, peer.key); err != nil {
+			return fmt.Errorf("读取 VPP 的节点失败：%w", err)
+		} else if found {
+			return nil // already there, as after a failed save
+		}
+		stored.Disabled = false
+		if _, err := a.sys.vppCLI(c.peerLine(stored)); err != nil {
+			return fmt.Errorf("VPP 没有接受这个节点：%w", err)
+		}
+		for _, host := range hosts {
+			if _, err := a.sys.vppCLI(wireGuardRoute("add", host, peer.iface)); err != nil {
+				if undoErr := a.removeLive(peer.key, peer.iface, hosts); undoErr != nil {
+					log.Printf("wireguard: undoing the peer %s: %v", peer.key, undoErr)
+				}
+				return fmt.Errorf("VPP 没有接受节点的路由：%w", err)
+			}
+		}
+		return nil
+	}
+	remove := func() error {
+		if err := a.removeLive(peer.key, peer.iface, hosts); err != nil {
+			return fmt.Errorf("从 VPP 删除节点失败：%w", err)
+		}
+		return nil
+	}
+	apply, undo := add, remove
+	if disabled {
+		apply, undo = remove, add
+	}
+	if live {
+		if err := apply(); err != nil {
+			return err
+		}
+	}
+	c.Peers[index].Disabled = disabled
+	if err := a.saveWGStore(config.store); err != nil {
+		if live {
+			if undoErr := undo(); undoErr != nil {
+				log.Printf("wireguard: undoing the change to %s: %v", peer.key, undoErr)
+			}
+		}
+		return fmt.Errorf("保存配置失败：%w", err)
+	}
+	verb := "enabled"
+	if disabled {
+		verb = "disabled"
+	}
+	log.Printf("audit: wireguard: %s %s on %s, by %s", verb, peer.key, peer.iface, user)
+	return nil
 }

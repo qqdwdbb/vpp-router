@@ -192,6 +192,7 @@ textarea { width: 100%; font: 13px ui-monospace, Menlo, monospace; color: var(--
 #routes-groups input { width: 150px; max-width: 100%; font: inherit; color: var(--ink); background: var(--page); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; }
 .online { color: var(--good); }
 .offline { color: var(--muted); }
+tr.disabled td:not(:last-child) { color: var(--muted); }
 #nat-users td:nth-child(2) { text-align: left; white-space: normal; }
 #fw-switches th, #fw-switches td, #fw-forwards th, #fw-forwards td, #fw-ports th, #fw-ports td, #fw-ipv6 th, #fw-ipv6 td { text-align: left; }
 #fw-switches td:last-child, #fw-forwards td:last-child, #fw-ports td:last-child, #fw-ipv6 td:last-child, #fw-switches th:last-child, #fw-forwards th:last-child, #fw-ports th:last-child, #fw-ipv6 th:last-child { text-align: right; }

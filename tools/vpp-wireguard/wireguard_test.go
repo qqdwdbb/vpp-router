@@ -1186,3 +1186,109 @@ func TestExitsArePublishedOnStartAndHoldNoSecrets(t *testing.T) {
 		t.Fatalf("offered: %s", got)
 	}
 }
+
+func TestDisableAndEnablePeer(t *testing.T) {
+	f := newFixture(t)
+	os.WriteFile(f.namesFile, []byte(`{"`+wgClientKey+`":"phone"}`), 0o600)
+	clientRecord := "[3] endpoint:[0.0.0.0:0->0.0.0.0:0] wg0 keep-alive:0\n  key:" + wgClientKey + "\n  allowed-ips:\n"
+	f.sys.peers = clientRecord
+	state, err := f.admin.SetWireGuardPeerDisabled("wg0", wgClientKey, true, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "wireguard peer remove 3\nip route del 10.0.0.2/32 via 10.0.0.2 wg0\nip route del fd42:1111:2222:90::2/128 via fd42:1111:2222:90::2 wg0"
+	if got := strings.Join(onlyChanges(f.sys.commands), "\n"); got != want {
+		t.Fatalf("disable commands:\n%s", got)
+	}
+	if len(state.Peers) != 1 || !state.Peers[0].Disabled || state.Peers[0].Name != "phone" {
+		t.Fatalf("disabled peer not listed with its name: %+v", state.Peers)
+	}
+	if peers := f.store(t).Configs[0].Peers; len(peers) != 2 || !peers[0].Disabled {
+		t.Fatalf("store: %+v", peers)
+	}
+	if _, err := f.admin.SetWireGuardPeerDisabled("wg0", wgClientKey, true, "admin"); err == nil {
+		t.Fatal("disabled twice")
+	}
+	// A disabled peer keeps its addresses.
+	if _, err := f.admin.AddWireGuardPeer("wg0", wgNewKey, "", []string{"10.0.0.2"}, "admin"); err == nil {
+		t.Fatal("a disabled peer's address was given away")
+	}
+
+	f.sys.commands, f.sys.peers = nil, ""
+	f.sys.peersOnAdd = clientRecord
+	state, err = f.admin.SetWireGuardPeerDisabled("wg0", wgClientKey, false, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = "wireguard peer add wg0 public-key " + wgClientKey + " endpoint 0.0.0.0 dst-port 0 allowed-ip 10.0.0.2/32 allowed-ip fd42:1111:2222:90::2/128 persistent-keepalive 0" +
+		"\nip route add 10.0.0.2/32 via 10.0.0.2 wg0\nip route add fd42:1111:2222:90::2/128 via fd42:1111:2222:90::2 wg0"
+	if got := strings.Join(onlyChanges(f.sys.commands), "\n"); got != want {
+		t.Fatalf("enable commands:\n%s", got)
+	}
+	if state.Peers[0].Disabled || f.store(t).Configs[0].Peers[0].Disabled {
+		t.Fatal("still disabled")
+	}
+}
+
+func TestDisabledPeerStaysOutOfVPP(t *testing.T) {
+	f := newFixture(t)
+	f.sys.peers = "[3] endpoint:[0.0.0.0:0->0.0.0.0:0] wg0 keep-alive:0\n  key:" + wgClientKey + "\n"
+	if _, err := f.admin.SetWireGuardPeerDisabled("wg0", wgClientKey, true, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	f.sys.commands, f.sys.peers = nil, ""
+	c := f.store(t).Configs[0]
+	for _, step := range f.admin.wgUpSteps(c) {
+		if strings.Contains(step.command, wgClientKey) || strings.Contains(step.command, "10.0.0.2") {
+			t.Fatalf("a restore brings the disabled peer back: %s", step.command)
+		}
+	}
+	if err := f.admin.wgDown(c); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(f.sys.commands, "\n"), "10.0.0.2") {
+		t.Fatalf("stop touched the disabled peer's routes:\n%s", strings.Join(f.sys.commands, "\n"))
+	}
+	f.sys.commands = nil
+	if _, err := f.admin.DeleteWireGuardPeer("wg0", wgClientKey, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if changes := onlyChanges(f.sys.commands); len(changes) != 0 {
+		t.Fatalf("deleting a disabled peer reached VPP: %v", changes)
+	}
+}
+
+func TestDisablePeerRefusals(t *testing.T) {
+	f := newFixture(t)
+	for _, key := range []string{wgUpstreamKey, wgNewKey} {
+		if _, err := f.admin.SetWireGuardPeerDisabled("wg0", key, true, "admin"); err == nil {
+			t.Errorf("%s: disabled", key)
+		}
+	}
+	if _, err := f.admin.SetWireGuardPeerDisabled("wg0", wgClientKey, false, "admin"); err == nil {
+		t.Error("enabled a peer that was not disabled")
+	}
+	store := f.store(t)
+	store.Configs[0].ExitVia = []string{"10.0.0.2"}
+	if err := f.admin.saveWGStore(store); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.admin.SetWireGuardPeerDisabled("wg0", wgClientKey, true, "admin"); err == nil {
+		t.Error("disabled the peer holding the exit next hop")
+	}
+	if len(onlyChanges(f.sys.commands)) != 0 {
+		t.Fatalf("reached VPP: %v", f.sys.commands)
+	}
+}
+
+func TestDisablePeerKeepsItWhenVPPRefuses(t *testing.T) {
+	f := newFixture(t)
+	f.sys.peers = "[3] endpoint:[0.0.0.0:0->0.0.0.0:0] wg0 keep-alive:0\n  key:" + wgClientKey + "\n"
+	f.sys.cliFail = "wireguard peer remove"
+	if _, err := f.admin.SetWireGuardPeerDisabled("wg0", wgClientKey, true, "admin"); err == nil {
+		t.Fatal("disabled")
+	}
+	if f.store(t).Configs[0].Peers[0].Disabled {
+		t.Fatal("stored as disabled although VPP kept it")
+	}
+}

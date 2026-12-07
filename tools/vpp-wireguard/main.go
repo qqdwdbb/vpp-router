@@ -214,6 +214,18 @@ func (a *Service) Handler() http.Handler {
 			reply(w, state, err)
 		}
 	})
+	for path, disabled := range map[string]bool{"disable": true, "enable": false} {
+		mux.HandleFunc("POST /wireguard/peer/"+path, func(w http.ResponseWriter, r *http.Request) {
+			var request struct {
+				Interface string `json:"interface"`
+				PublicKey string `json:"public_key"`
+			}
+			if decode(w, r, &request) {
+				state, err := a.SetWireGuardPeerDisabled(request.Interface, request.PublicKey, disabled, user(r))
+				reply(w, state, err)
+			}
+		})
+	}
 	mux.HandleFunc("POST /wireguard/peer/delete", func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Interface string `json:"interface"`

@@ -1,9 +1,9 @@
-/* VPN clients, read only while this page is open. WireGuard peers are added and removed
-   through vpp-wireguard; without it the page only shows them. */
+/* VPN clients, read only while this page is open. WireGuard peers are added, disabled and
+   removed through vpp-wireguard; without it the page only shows them. */
 import { $, bytes, fetchJSON, postJSON, fillBody, setCells, duration } from '../lib.js';
 
 const API = 'api/wireguard';
-const vpn = { timer: 0, managed: new Set(), manageable: false, busy: false, report: null, state: null, importedName: '' };
+const vpn = { timer: 0, managed: new Set(), disabled: [], manageable: false, busy: false, report: null, state: null, importedName: '' };
 
 function shortKey(key) {
   return key.length > 12 ? key.slice(0, 8) + '…' : key;
@@ -31,7 +31,20 @@ const labels = actions => actions.map(action => action.label).join('');
 
 /* One key can be a peer of several interfaces. */
 const peerID = peer => `${peer.interface}|${peer.public_key}`;
-const peerActions = peer => vpn.managed.has(peerID(peer)) ? [{ label: '删除', run: () => removePeer(peer) }] : [];
+const peerActions = peer => vpn.managed.has(peerID(peer)) ? [
+  peer.disabled
+    ? { label: '启用', run: () => setPeerDisabled(peer, false) }
+    : { label: '停用', run: () => setPeerDisabled(peer, true) },
+  { label: '删除', run: () => removePeer(peer) },
+] : [];
+
+/* Disabled peers are not in VPP, so the report lacks them; vpp-wireguard lists them. */
+function withDisabled(peers) {
+  const live = new Set(peers.map(peerID));
+  const disabled = vpn.disabled.filter(peer => !live.has(peerID(peer)))
+    .map(peer => ({ ...peer, endpoint: '', handshake_seconds: -1, rx_bytes: 0, tx_bytes: 0 }));
+  return [...peers, ...disabled];
+}
 
 function configStatus(config) {
   if (config.running) return '● 运行中';
@@ -200,28 +213,31 @@ function openConfigDialog() {
 
 function render(report) {
   vpn.report = report;
-  const peers = report.wireguard || [];
+  const peers = withDisabled(report.wireguard || []);
   const clients_ = peers.filter(peer => !peer.upstream);
   const online = clients_.filter(peer => peer.online).length;
+  const off = clients_.filter(peer => peer.disabled).length;
   const limited = peers.some(peer => peer.limited);
-  $('vpn-wg-summary').textContent = report.wireguard_error || (limited ? `${clients_.length} 个客户端。这个 VPP 没有 wg show，不显示在线状态、握手和流量。` : `${clients_.length} 个客户端，${online} 个在线`);
+  const offNote = off ? `，${off} 个已停用` : '';
+  $('vpn-wg-summary').textContent = report.wireguard_error || (limited ? `${clients_.length} 个客户端${offNote}。这个 VPP 没有 wg show，不显示在线状态、握手和流量。` : `${clients_.length} 个客户端，${online} 个在线${offNote}`);
   $('vpn-wg-summary').classList.toggle('error', !!report.wireguard_error);
   $('vpn-wg').hidden = !!report.wireguard_error;
   fillBody($('vpn-wg').tBodies[0], peers.length, (row, i) => {
     const peer = peers[i];
     setCells(row, [
-      peer.upstream ? '上游隧道' : peer.limited ? '—' : peer.online ? '● 在线' : '○ 离线',
+      peer.upstream ? '上游隧道' : peer.disabled ? '○ 已停用' : peer.limited ? '—' : peer.online ? '● 在线' : '○ 离线',
       peer.name || shortKey(peer.public_key),
       peer.interface,
       peer.allowed_ips.join(' '),
       peer.endpoint && !peer.endpoint.startsWith('0.0.0.0') ? peer.endpoint : '—',
-      peer.limited ? '—' : handshake(peer.handshake_seconds),
-      peer.limited ? '—' : bytes(peer.rx_bytes),
-      peer.limited ? '—' : bytes(peer.tx_bytes),
+      peer.limited || peer.disabled ? '—' : handshake(peer.handshake_seconds),
+      peer.limited || peer.disabled ? '—' : bytes(peer.rx_bytes),
+      peer.limited || peer.disabled ? '—' : bytes(peer.tx_bytes),
       ...(vpn.manageable ? [labels(peerActions(peer))] : []),
     ]);
     if (vpn.manageable) actionCell(row.lastChild, peerActions(peer));
-    row.children[0].className = peer.upstream ? 'offline' : peer.online ? 'online' : 'offline';
+    row.children[0].className = peer.upstream || peer.disabled || !peer.online ? 'offline' : 'online';
+    row.classList.toggle('disabled', !!peer.disabled);
     row.children[1].title = peer.public_key;
   });
 
@@ -250,6 +266,7 @@ function applyManaged(state) {
   $('vpn-configs-card').hidden = !vpn.state;
   renderConfigs();
   vpn.managed = new Set(state.peers.map(peerID));
+  vpn.disabled = state.peers.filter(peer => peer.disabled);
   vpn.manageable = state.interfaces.length > 0;
   $('vpn-wg-add').hidden = !vpn.manageable;
   $('vpn-wg-actions').hidden = !vpn.manageable;
@@ -280,6 +297,22 @@ async function removePeer(peer) {
   $('vpn-wg-message').textContent = '';
   try {
     applyManaged(await postJSON(API + '/peer/delete', { interface: peer.interface, public_key: peer.public_key }));
+    await load();
+  } catch (err) {
+    $('vpn-wg-message').textContent = err.message;
+  } finally {
+    vpn.busy = false;
+  }
+}
+
+async function setPeerDisabled(peer, disabled) {
+  if (vpn.busy) return;
+  const label = `${peer.name || peer.public_key}（${peer.interface}）`;
+  if (disabled && !confirm(`停用 WireGuard 节点 ${label}？\n\n它会马上断开，节点仍然保留，之后可以再启用。如果你正通过它连接，面板也会断开。`)) return;
+  vpn.busy = true;
+  $('vpn-wg-message').textContent = '';
+  try {
+    applyManaged(await postJSON(API + '/peer/' + (disabled ? 'disable' : 'enable'), { interface: peer.interface, public_key: peer.public_key }));
     await load();
   } catch (err) {
     $('vpn-wg-message').textContent = err.message;
