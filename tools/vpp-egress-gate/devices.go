@@ -1198,6 +1198,10 @@ func ensureProxyRoutes(ctx context.Context, d DeviceEntry) error {
 	if !d.IPv6 {
 		return nil
 	}
+	// The local route sits on lo, and a route cannot use a device with IPv6 off.
+	if err := setSysctl("net/ipv6/conf/lo/disable_ipv6", "0"); err != nil {
+		return err
+	}
 	if _, err := runCmdContext(ctx, "ip", "-6", "route", "replace", "local", "::/0", "dev", "lo", "table", fmt.Sprint(deviceProxyTable)); err != nil {
 		return err
 	}
@@ -1244,6 +1248,10 @@ func configureDevice(ctx context.Context, d DeviceEntry, lans []string) error {
 		}
 	}
 	if d.IPv6 {
+		// A new device takes default/disable_ipv6, which some systems set to 1.
+		if err := setSysctl(filepath.Join("net/ipv6/conf", d.Host, "disable_ipv6"), "0"); err != nil {
+			return err
+		}
 		// The address is fixed, and a router advertisement must not add another.
 		for _, name := range []string{"accept_ra", "autoconf"} {
 			if err := setSysctl(filepath.Join("net/ipv6/conf", d.Host, name), "0"); err != nil {

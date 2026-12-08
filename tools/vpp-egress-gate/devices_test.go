@@ -286,7 +286,7 @@ func TestSyncDevicesIPv6Commands(t *testing.T) {
 	respond, calls := fakeLinuxTools(t)
 	respond("ip -d -j link show dev tap-wg1", "err", `Device "tap-wg1" does not exist.`)
 	respond("ip -d -j link show dev tap-ppp0", "err", `Device "tap-ppp0" does not exist.`)
-	for name, value := range map[string]string{"net/ipv6/conf/all/forwarding": "0", "net/ipv6/conf/wlan0/accept_ra": "1", "net/ipv6/conf/br0/accept_ra": "0", "net/ipv6/conf/tap-wg1/accept_ra": "1", "net/ipv6/conf/tap-wg1/autoconf": "1"} {
+	for name, value := range map[string]string{"net/ipv6/conf/all/forwarding": "0", "net/ipv6/conf/wlan0/accept_ra": "1", "net/ipv6/conf/br0/accept_ra": "0", "net/ipv6/conf/tap-wg1/accept_ra": "1", "net/ipv6/conf/tap-wg1/autoconf": "1", "net/ipv6/conf/tap-wg1/disable_ipv6": "1"} {
 		path := filepath.Join(linuxSysctlRoot, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -325,6 +325,9 @@ func TestSyncDevicesIPv6Commands(t *testing.T) {
 	}
 	if read("net/ipv6/conf/tap-wg1/accept_ra") != "0" || read("net/ipv6/conf/tap-wg1/autoconf") != "0" {
 		t.Fatal("a device must not take addresses from router advertisements")
+	}
+	if read("net/ipv6/conf/tap-wg1/disable_ipv6") != "0" {
+		t.Fatal("a device with IPv6 must have IPv6 enabled")
 	}
 }
 
