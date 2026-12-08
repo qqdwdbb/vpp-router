@@ -165,6 +165,9 @@ systemctl(){ return 1; }
 info(){ :; }; note(){ :; }; warn(){ :; }
 die(){ echo "$*" >&2; exit 1; }
 '''
+            if 'gen_router_vpp' in names:
+                # It pins every NIC's MAC; a body may still define its own stable_mac.
+                names = ['stable_mac', 'nic_mac'] + [n for n in names if n not in ('stable_mac', 'nic_mac')]
             return subprocess.run(
                 ['bash', '-c', setup + '\n'.join(function(n) for n in names) + '\n' + body],
                 env=dict(os.environ, T=directory, LC_ALL='C'), capture_output=True, text=True)
@@ -632,6 +635,30 @@ IPV6_PD=1; gen_router_vpp
         self.assertNotIn('add-default-route6', disabled.stdout)
         self.assertNotIn('dhcp6 pd client', disabled.stdout)
 
+    def test_lan_macs_are_pinned_before_dhcp6_too(self):
+        """VPP's DUID takes the first Ethernet interface's MAC, which may be a LAN NIC."""
+        body = '''
+SEL=(0 1 2); LAN=(0 2); N_KIND=(dpdk dpdk afp); N_IF=(eth0 eth1 eth2); V_NAME=(lan0 wan0 host-eth2)
+N_MAC=(@MAC@ aa:bb:cc:00:44:55 -); WAN_NIC=1; SINGLE=0; WAN_TRUNK=0; WAN_VLAN=1; LAN_VLAN=1
+LAN_CIDR=10.61.20.1/24; HOST_CIDR=; WAN_MODE=dhcp; IPSEC=0
+stable_mac(){ echo 02:00:00:00:00:0$([ "$1" = wan ] && echo 9 || echo 1); }
+IPV6_PD=1; gen_router_vpp
+'''
+        def run(mac, extra=''):
+            result = self.run_shell(['wan_mac', 'gen_router_vpp'], extra + body.replace('@MAC@', mac))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+        out = run('AA:BB:CC:00:22:33')
+        self.assertIn('set interface mac address lan0 aa:bb:cc:00:22:33', out)
+        self.assertIn('set interface mac address wan0 aa:bb:cc:00:44:55', out)
+        self.assertLess(out.index('set interface mac address lan0'), out.index('dhcp6 pd client'))
+        self.assertNotIn('host-eth2 ', out.split('create host-interface')[0])
+        self.assertNotIn('set interface mac address host-eth2', out)
+        self.assertIn('set interface mac address lan0 02:00:00:00:00:01', run('-'))
+        # What an earlier router.vpp pinned wins over the kernel's MAC.
+        self.assertIn('set interface mac address lan0 66:fd:34:28:ca:8e',
+                      run('aa:bb:cc:00:22:33', "PINNED_MACS='wan0 aa:bb:cc:00:44:55\nlan0 66:fd:34:28:ca:8e'\n"))
+
     def test_wan_mac_is_pinned_before_dhcp6_and_kept_across_regeneration(self):
         body = '''
 SEL=(0); LAN=(); N_KIND=(dpdk); V_NAME=(port0); N_MAC=(@MAC@)
@@ -756,6 +783,8 @@ IPV6_PD=1; gen_ipv6_sysctl
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('net.ipv6.conf.vpp-host.accept_ra = 2', result.stdout)
         self.assertIn('net.ipv6.conf.vpp-host.autoconf = 1', result.stdout)
+        # Images that disable IPv6 everywhere (Armbian's sysctl.conf): the TAP inherits default.
+        self.assertIn('net.ipv6.conf.vpp-host.disable_ipv6 = 0', result.stdout)
 
         disabled = self.run_shell(['gen_ipv6_sysctl'], '''
 IPV6_PD=0; gen_ipv6_sysctl
@@ -763,7 +792,8 @@ IPV6_PD=0; gen_ipv6_sysctl
         self.assertEqual(disabled.returncode, 0, disabled.stderr)
         self.assertEqual(disabled.stdout, '')
 
-        self.assertIn('sysctl -qw "net.ipv6.conf.$HOST_TAP.accept_ra=2"', SOURCE)
+        self.assertIn('sysctl -qw "net.ipv6.conf.$HOST_TAP.disable_ipv6=0"', SOURCE)
+        self.assertIn('"net.ipv6.conf.$HOST_TAP.accept_ra=2"', SOURCE)
         self.assertIn('"net.ipv6.conf.$HOST_TAP.autoconf=1"', SOURCE)
 
     def test_fresh_install_creates_manifest_parent(self):
@@ -912,7 +942,7 @@ cat "$CONF/startup.conf"; test ! -e "$STATE/startup.conf.bak"
 mkdir -p "$CONF"; echo '# vpp-router-install.sh old' >"$CONF/startup.conf"
 SYSTEMD_CPU="$T/systemd/90-vpp-router-cpu.conf"; WORKERS=0; CPUS=1
 gen_startup(){ echo '# vpp-router-install.sh startup'; }
-gen_router_vpp(){ :; }; gen_env(){ :; }; pinned_wan_mac(){ :; }; save_ports(){ :; }
+gen_router_vpp(){ :; }; gen_env(){ :; }; pinned_wan_mac(){ :; }; pinned_macs(){ :; }; save_ports(){ :; }
 DNSMASQ=0; write_dnsmasq(){ :; }
 write_config
 cat "$CONF/startup.conf"; cat "$CONF/router.conf"

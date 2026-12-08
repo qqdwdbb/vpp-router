@@ -1,0 +1,47 @@
+dhcp6-pd: ignore Advertise and Reply messages without prefixes
+
+RFC 8415 18.2.9: a client must ignore an Advertise that carries no
+delegated prefix. The PD client took the first Advertise of any server, so
+a stateless DHCPv6 server on the same link (dnsmasq with ra-stateless)
+answering the Solicit with NoAddrsAvail and no IA_PD won, and the client
+then sent its Request and every Renew to that server and never got a
+prefix. The same reply to a Rebind, which every server answers, stopped
+the retransmission before the delegating server's Reply was taken.
+
+Ignore an Advertise with no prefixes, and a Reply with neither a prefix
+nor a NoPrefixAvail status for the IA_PD.
+
+--- a/src/plugins/dhcp/dhcp6_pd_client_cp.c
++++ b/src/plugins/dhcp/dhcp6_pd_client_cp.c
+@@ -302,6 +302,15 @@
+ 	    ("Advertise message arrived with NoPrefixAvail status code");
+ 	  return 0;
+ 	}
++
++      /*
++       * RFC 8415 18.2.9: ignore an Advertise without delegated prefixes.
++       * A stateless DHCPv6 server on the same link (dnsmasq) answers the
++       * Solicit at once with NoAddrsAvail and no IA_PD; taking it would
++       * leave the client asking that server for a prefix forever.
++       */
++      if (n_prefixes == 0)
++	return 0;
+ 
+       if (n_prefixes > 0)
+ 	vec_validate (prefix_list, n_prefixes - 1);
+@@ -335,6 +344,15 @@
+       return 0;
+     }
+ 
++  /*
++   * A Reply with no prefix and no NoPrefixAvail status for our IA_PD is not
++   * an answer about the prefix (a server without PD, answering a Rebind,
++   * which goes to every server). Taking it would stop the retransmission
++   * before the delegating server's Reply arrives.
++   */
++  if (n_prefixes == 0 && inner_status_code != DHCPV6_STATUS_NOPREFIX_AVAIL)
++    return 0;
++
+   if (inner_status_code == DHCPV6_STATUS_NOPREFIX_AVAIL)
+     {
+       clib_warning ("Reply message arrived with NoPrefixAvail status code");

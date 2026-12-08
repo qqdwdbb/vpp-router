@@ -64,6 +64,8 @@ DNS_SERVICE=vpp-router-dnsmasq
 SYNC_SERVICE=vpp-router-sync
 OLD_PD_SERVICE=vpp-router-pd-sync
 IPV6_PD=0
+# 向 LAN 上的下游路由器委派前缀（vpp-router-sync 里的 DHCPv6-PD 服务），需要 IPV6_PD=1
+IPV6_PD_DOWNSTREAM=0
 NAT_MODE=ei
 # LAN 的固定 IPv6 ULA 网段（/64），空表示不用；重装时沿用 router.vpp 里的，不会变
 LAN_ULA=
@@ -837,6 +839,13 @@ ask_network() {
 	fi
 	note "IPv6-PD 需要运营商提供前缀及 IPv6 RA 默认路由。"
 	if ask_yn "启用 IPv6-PD，并通过 SLAAC 向 LAN 宣告前缀？" n; then IPV6_PD=1; fi
+	IPV6_PD_DOWNSTREAM=0
+	if [ "$IPV6_PD" = 1 ]; then
+		local pd_def=n
+		[ -r "$CONF/router.env" ] && grep -qx 'IPV6_PD_DOWNSTREAM=1' "$CONF/router.env" && pd_def=y
+		note "运营商委派的前缀比 /64 大（例如 /60）时，LAN 上的路由器可以用 DHCPv6-PD 再要一个 /64。"
+		if ask_yn "向 LAN 上的下游路由器委派前缀（DHCPv6-PD 服务）？" "$pd_def"; then IPV6_PD_DOWNSTREAM=1; fi
+	fi
 	ask_lan_ula
 
 	echo
@@ -1652,7 +1661,7 @@ summary() {
 	fi
 	note "WAN 地址 $(case $WAN_MODE in dhcp) echo DHCP ;; pppoe) echo "PPPoE 拨号（账号 $PPPOE_USER，接口 $PPPOE_IF）" ;; *) echo "$WAN_CIDR 网关 $WAN_GW" ;; esac)，$([ "${NAT_MODE:-ei}" = ed ] && echo NAT44-ED || echo NAT44-EI)$([ "${HAIRPIN:-0}" = 1 ] && echo "，NAT 回流")"
 	note "LAN 网关 $LAN_CIDR"
-	[ "$IPV6_PD" = 1 ] && note "IPv6     WAN DHCPv6-PD，LAN RA/SLAAC"
+	[ "$IPV6_PD" = 1 ] && note "IPv6     WAN DHCPv6-PD，LAN RA/SLAAC$([ "${IPV6_PD_DOWNSTREAM:-0}" = 1 ] && echo "，向 LAN 上的路由器委派前缀")"
 	[ -n "$LAN_ULA" ] && note "IPv6     LAN 固定 ULA $LAN_ULA（RA/SLAAC）"
 	if [ -n "$HOST_CIDR" ]; then
 		note "Linux    $HOST_TAP $HOST_CIDR$([ "$HOST_DEFAULT" = 1 ] && echo "，默认路由经 $LAN_GW")"
@@ -2409,7 +2418,7 @@ wan_l3() {
 }
 
 # WAN 网卡在 VPP 里的 MAC。没有 ROM MAC 的网卡（如 RK3588 开发板的 RTL8125）每次启动 DPDK 都随机生成一个，
-# DHCPv6 的 DUID 取自它：DUID 一变，上游每次重启都另分一个委派前缀，直到地址池用完。
+# DHCPv6 的 DUID 可能取自它（见 nic_mac）：DUID 一变，上游每次重启都另分一个委派前缀，直到地址池用完。
 # 优先用上次生成的 router.vpp 里固定的值（WAN_MAC），其次是安装时内核看到的 MAC，最后按机器生成。
 wan_mac() {
 	local m=${WAN_MAC:-}
@@ -2420,6 +2429,27 @@ wan_mac() {
 		m=$(stable_mac wan)
 	fi
 	echo "$m"
+}
+
+# 其他网卡在 VPP 里的 MAC，同样固定：VPP 的 DHCPv6 DUID 取第一个以太网硬件接口（按设备顺序）的 MAC，
+# 不一定是 WAN，例如 R66S 的 LAN 网卡 PCI 地址排在 WAN 之前。来源顺序同 wan_mac：上次 router.vpp 里
+# 固定的（PINNED_MACS，每行“接口名 MAC”），安装时内核看到的，按接口名和机器生成的。
+nic_mac() {
+	local i=$1 m
+	m=$(printf '%s\n' "${PINNED_MACS:-}" | awk -v n="${V_NAME[i]}" '$1 == n { print $2; exit }')
+	[ -n "$m" ] || m=${N_MAC[i]:-}
+	m=${m,,}
+	if [[ ! $m =~ ^[0-9a-f]{2}(:[0-9a-f]{2}){5}$ ]] || [ "$m" = 00:00:00:00:00:00 ] ||
+		(( 16#${m:0:2} & 1 )); then
+		m=$(stable_mac "${V_NAME[i]}")
+	fi
+	echo "$m"
+}
+
+# 已有 router.vpp 里固定的所有接口 MAC，每行“接口名 MAC”
+pinned_macs() {
+	[ -e "$1" ] || return 0
+	awk '$1 == "set" && $2 == "interface" && $3 == "mac" && $4 == "address" { print $5, $6 }' "$1"
 }
 
 # 已有 router.vpp 里固定的 WAN MAC（重新生成时沿用）
@@ -2441,6 +2471,11 @@ gen_router_vpp() {
 		# NetVSC 的 MAC 由 Hyper-V 固定，PMD 不支持设置（包括设置为相同值）。
 		echo "set interface mac address ${V_NAME[WAN_NIC]} $(wan_mac)"
 	fi
+	for i in "${SEL[@]}"; do
+		[ "$i" = "$WAN_NIC" ] && continue
+		case ${N_KIND[i]} in afp|netvsc) continue ;; esac
+		echo "set interface mac address ${V_NAME[i]} $(nic_mac "$i")"
+	done
 	if [ "$SINGLE" = 1 ] || [ "${WAN_TRUNK:-0}" = 1 ]; then
 		base=${V_NAME[WAN_NIC]}
 		echo "set interface promiscuous on $base"
@@ -2610,6 +2645,7 @@ gen_env() {
 	echo "WAN_VLAN=$WAN_VLAN"
 	echo "LAN_VLAN=$LAN_VLAN"
 	echo "IPV6_PD=${IPV6_PD:-0}"
+	echo "IPV6_PD_DOWNSTREAM=${IPV6_PD_DOWNSTREAM:-0}"
 	echo "LAN_ULA=${LAN_ULA:-}"
 	echo "PLAT_KMOD=${PLAT_KMOD:-}"
 	echo "RX_MODE=${RX_MODE:-polling}"
@@ -2631,6 +2667,8 @@ gen_env() {
 gen_ipv6_sysctl() {
 	[ "${IPV6_PD:-0}" = 1 ] || [ -n "${LAN_ULA:-}" ] || return 0
 	echo "# 由 vpp-router-install.sh 生成；LAN 的 IPv6 RA/SLAAC（委派前缀或 ULA）"
+	# 有的系统镜像（如 Armbian）在 sysctl.conf 里关掉所有接口的 IPv6，新建的 TAP 继承 default 的值
+	echo "net.ipv6.conf.vpp-host.disable_ipv6 = 0"
 	echo "net.ipv6.conf.vpp-host.accept_ra = 2"
 	echo "net.ipv6.conf.vpp-host.autoconf = 1"
 }
@@ -2881,7 +2919,9 @@ post() {
 	[ -e "/sys/class/net/$HOST_TAP" ] || { log "没有出现 $HOST_TAP"; return 1; }
 	if [ "${IPV6_PD:-0}" = 1 ] || [ -n "${LAN_ULA:-}" ]; then
 		# all.forwarding=1 时 accept_ra=1 会被内核忽略，必须使用 accept_ra=2。
-		sysctl -qw "net.ipv6.conf.$HOST_TAP.accept_ra=2" "net.ipv6.conf.$HOST_TAP.autoconf=1"
+		# TAP 每次随 VPP 重建，继承 default.disable_ipv6；系统全局关了 IPv6 时只在这个接口上打开
+		sysctl -qw "net.ipv6.conf.$HOST_TAP.disable_ipv6=0" \
+			"net.ipv6.conf.$HOST_TAP.accept_ra=2" "net.ipv6.conf.$HOST_TAP.autoconf=1"
 	fi
 	ip link set dev "$HOST_TAP" up
 	ip addr replace "$HOST_CIDR" dev "$HOST_TAP"
@@ -3631,6 +3671,7 @@ write_config() {
 	local keep=
 	[ -e "$CONF/router.vpp" ] && keep=$(grep -E '^exec[[:space:]]' "$CONF/router.vpp" || true)
 	[ -n "${WAN_MAC:-}" ] || WAN_MAC=$(pinned_wan_mac "$CONF/router.vpp")
+	[ -n "${PINNED_MACS:-}" ] || PINNED_MACS=$(pinned_macs "$CONF/router.vpp")
 	# PPPoE 的账号密码写在里面，只给 root 读（面板改它时保留文件权限）；备份也一样
 	(umask 077; : >>"$CONF/router.vpp")
 	chmod 600 "$CONF/router.vpp"
@@ -3667,7 +3708,7 @@ write_config() {
 		install -m 644 "$REPO/tools/ipsec/ipsec-prefix-sync.py" "$LIBEXEC/ipsec/ipsec-prefix-sync.py"
 		install -m 644 "$REPO/tools/vpp-egress-nat.py" "$LIBEXEC/vpp-egress-nat.py"
 		manifest_add "$LIBEXEC/ipsec/ipsec-prefix-sync.py" "$LIBEXEC/vpp-egress-nat.py"
-		python3 -I - "$REPO/deploy/sync" "$CONF" "$(wan_l3)" "$IPSEC" "$CTL" "$WAN_MODE" "${IPV6_PD:-0}" "$(panel_wanted && echo 1 || echo 0)" <<'PY'
+		python3 -I - "$REPO/deploy/sync" "$CONF" "$(wan_l3)" "$IPSEC" "$CTL" "$WAN_MODE" "${IPV6_PD:-0}" "$(panel_wanted && echo 1 || echo 0)" "${IPV6_PD_DOWNSTREAM:-0}" <<'PY'
 import json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
@@ -3683,6 +3724,9 @@ ipv6 = config.setdefault('ipv6', {})
 ipv6.update(enabled=ipv6_pd, lan_interface='loop0', wan_interface=wan,
             pppoe_pd=mode == 'pppoe' and ipv6_pd, prefix_group='wan-pd',
             ra_max_interval_seconds=10, withdraw_seconds=12)
+# DHCPv6-PD server for routers on the LAN; other downstream_pd settings stay as set.
+if sys.argv[9] == '1' or 'downstream_pd' in ipv6:
+    ipv6['downstream_pd'] = dict(ipv6.get('downstream_pd') or {}, enabled=ipv6_pd and sys.argv[9] == '1')
 config['wan'] = dict(config.get('wan') or {}, config_dir=str(conf),
                      state_dir='/run/vpp-router-sync/wan',
                      wireguard_unit='vpp-wireguard.service')

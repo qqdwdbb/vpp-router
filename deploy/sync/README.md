@@ -24,6 +24,7 @@ router-sync.py convert-config FILE                 把旧 pd-sync 配置显示�
 | `routersync/ipsec.py` | 端点接口（router.env 的 `IPSEC_WAN`/`IPSEC_WAN6`）地址变化时运行 IPsec 地址命令 |
 | `routersync/ipv6.py` | PPPoE 新会话重绑 DHCPv6-PD，LAN 前缀的发布、续期和撤销 |
 | `routersync/vpnpool.py` | VPN IPv6 池：主机地址、NAT66、IPsec 地址池文件和路由 |
+| `routersync/delegation.py` | 向 LAN 上的下游路由器委派前缀：DHCPv6-PD 服务端和到委派前缀的路由 |
 | `routersync/config.py` | 配置分节、校验、旧格式转换 |
 | `routersync/atomic.py` | 原子写文件 |
 
@@ -62,6 +63,7 @@ IPsec 池计算（`tools/ipsec/ipsec-prefix-sync.py`）和 NAT66 核对（`tools
 - `routes_file`（安装了面板时为 `/run/vpp-router-sync/routes.json`）：默认路由变化时写入 table 0 的
   `0.0.0.0/0`、`::/0` 经过的接口，以及本进程 PID 和 CLI socket 的 inode。vpp-firewall 读它，
   不再自己查这两条路由（那个 API 会让 worker 停一下）；写入者不在或 VPP 重启过，它就自己查。
+- `ipv6.downstream_pd`（可选）：向下游路由器委派前缀，见下一节。
 - `ipv6` 节其他可选项（撤销时长、IPsec 池、NAT66、主机地址）见 `deploy/ipv6/README.md`。
 - 旧的平铺格式（`router-pd-sync.json`、`pd-sync.json`）载入时自动转换；安装器重新配置时
   转换一次并删除旧文件。
@@ -69,8 +71,42 @@ IPsec 池计算（`tools/ipsec/ipsec-prefix-sync.py`）和 NAT66 核对（`tools
 状态文件保持原来的平铺字段（`managed`、`pool_prefix`、`vpp_generation` …），WAN 部分在
 `wan.follow`、`wan.ipsec` 下。
 
+## 向下游路由器委派前缀
+
+运营商委派的前缀常常比 /64 大（/60、/56），LAN 只用其中一个 /64。LAN 上的另一台路由器
+（第二台 VPP 路由器、家里的无线路由器）可以用 DHCPv6-PD 再要一个前缀。VPP 只有 PD 客户端，
+dnsmasq 也不委派前缀，所以服务端在这里实现（RFC 8415，只做 IA_PD）。
+
+```json
+"ipv6": {..., "downstream_pd": {"enabled": true}}
+```
+
+| 键 | 默认值 | 说明 |
+| --- | --- | --- |
+| `enabled` | `false` | 需要 IPv6-PD 开着（`ipv6.enabled`）；安装器问“向 LAN 上的下游路由器委派前缀”时写入 |
+| `interface` | `ipv6.host_interface` 或 `vpp-host` | 监听的 Linux 接口，在 LAN 网桥里的那个 TAP |
+| `prefix_length` | `64` | 每个客户端分多大（48–64） |
+| `first_subnet` | `1` | 从上游前缀的第几个子网开始分；0 号通常是 LAN 自己的 /64 |
+| `lease_seconds` | `3600` | 生存期上限；T1、T2 是首选生存期的 1/2 和 4/5 |
+| `lease_file` | `/var/lib/vpp-router-sync/delegations.json` | 客户端（DUID+IAID）和子网序号的对应，只在分配变化时写 |
+
+- 接收线程在接口上监听 UDP 547（`ff02::1:2`），收到就回；VPP 路由由每轮的协调器加删，
+  所以一个新租约最多等一轮（`interval_seconds`）才有路由。
+- 到委派前缀的路由经客户端的 link-local 地址（它发消息的源地址）：`ip route add <前缀> via <fe80::…> <lan_interface>`。
+  租约到期、客户端 Release、上游前缀变了，路由就删掉；VPP 重启后重新加。
+- 每个客户端记住同一个子网序号，重启或上游前缀变化后还是同一个位置。任何 VPP 接口的地址
+  所在的子网和 `first_subnet` 之前的子网都不分出去。
+- 生存期不超过上游租约剩余的时间。上游前缀变了，客户端下一次 Renew/Rebind 拿到新前缀，
+  旧前缀以生存期 0 一起告知。
+- Solicit 带 Rapid Commit 时直接回 Reply。不服务中继消息；IA_NA/IA_TA 不归它管：和 IA_PD
+  一起来的 IA_NA 回 NoAddrsAvail，不含 IA_PD 的消息不回（留给 dnsmasq）。
+- dnsmasq 用 `bind-interfaces` 时也绑定 547（无状态 DHCPv6），两边都设了 `SO_REUSEADDR`/`SO_REUSEPORT`，
+  组播都能收到。
+- 没有认证：LAN 上的任何设备都能要前缀，最多分完上游前缀里的子网。
+
 ## 测试
 
 - 单元：`tests/unit/test_router_sync_*.py`
+- 集成（root，两个命名空间加 veth）：`tests/integration/integration_dhcpv6_pd.py`，DHCPv6-PD 服务端的真实 socket
 - 集成（root，独立命名空间）：`tests/integration/integration_wan_switch.py`，
   加 `--ipv6` 跑 PPPoE 上的 IPv6-PD 场景。

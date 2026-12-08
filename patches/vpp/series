@@ -51,3 +51,4 @@
 0052-abf-detach-on-interface-delete.patch
 0053-dpdk-netvsc-rx-interrupts.patch
 0054-dhcp6-pd-skip-non-ra-interfaces.patch
+0055-dhcp6-pd-ignore-replies-without-prefixes.patch

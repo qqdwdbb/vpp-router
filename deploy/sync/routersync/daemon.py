@@ -19,6 +19,7 @@ import threading
 import time
 
 from . import config as configuration, migrate, snapshot as snap
+from .delegation import Delegation
 from .ipsec import IpsecEndpoint
 from .ipv6 import Prefixes
 from .snapshot import Snapshot
@@ -52,6 +53,9 @@ class Daemon:
         enabled = bool(ipv6) and ipv6.get('enabled', True)
         self.prefixes = Prefixes(ipv6, cli, saved) if enabled else None
         self.pool = VpnPool(ipv6, cli, saved) if enabled else None
+        # Downstream PD needs the upstream lease, so it rides on the same switch.
+        delegate = enabled and (ipv6.get('downstream_pd') or {}).get('enabled')
+        self.delegation = Delegation(ipv6, cli, saved) if delegate else None
 
     def sync(self, now=None):
         now = time.monotonic() if now is None else now
@@ -62,6 +66,8 @@ class Daemon:
             if self.prefixes:
                 self.prefixes.restart(generation)
                 self.pool.restart()
+            if self.delegation:
+                self.delegation.restart()
         snapshot = Snapshot(self.cli, generation)
         status = dict(self.status or {}, vpp_generation=generation)
         failures = []
@@ -95,6 +101,10 @@ class Daemon:
             result = attempt('IPv6-PD', ipv6, self.prefixes.published.clear)
             if result is not None:
                 status.update(result)
+        if self.delegation:
+            result = attempt('DHCPv6-PD server', lambda: self.delegation.sync(snapshot, now))
+            if result is not None:
+                status['delegation'] = result
         self.failures = failures
         return self.save_status(status)
 

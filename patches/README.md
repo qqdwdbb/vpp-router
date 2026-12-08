@@ -143,6 +143,13 @@ ip6-unicast 上却没有 `abf-input`，包绕过 ABF，先查挂载记录再挂�
 源地址策略经另一个出口走，改走主表从默认 WAN 出去。补丁注册接口增删回调，删除时逐个 detach，只改
 abf_plugin。`source-routes.py` 也会在策略列着却没有 `abf-input` 时重新挂上，没有这个补丁时也能修复。
 
+VPP 0055 让 DHCPv6-PD 客户端忽略不含前缀的 Advertise 和 Reply（RFC 8415 18.2.9）。客户端原来采用
+第一个到达的 Advertise，不管里面有没有前缀；同一链路上做无状态 DHCPv6 的 dnsmasq（`ra-stateless`）
+总是先回一个 NoAddrsAvail、不带 IA_PD 的 Advertise，客户端就选定了它，之后的 Request 和 Renew 都发给它，
+永远拿不到前缀。Rebind 发给所有服务器，dnsmasq 同样的 Reply 也会让客户端停止重传。现在不含前缀的
+Advertise 不采用；既没有前缀、IA_PD 也不是 NoPrefixAvail 的 Reply 也不采用。2026-12-08 一台 VPP 路由器
+接在另一台的 LAN 上，向上一台的 vpp-router-sync 要前缀（`ipv6.downstream_pd`）时发现，只改 dhcp_plugin。
+
 VPP 0037（NAT44-ED）和 0038（NAT44-EI）让 NAT 正确改写"校验和未完成"的包。TAP 打开
 `csum-offload` 或 `gso` 时，Linux 自己发出的 TCP/UDP 带 `NEEDS_CSUM` 进入 VPP，L4 校验和
 字段里只有伪首部的和（未取反），由下一个 TAP 或网卡补全。NAT 原来把它当完整校验和做增量
@@ -230,6 +237,14 @@ DPDK 补丁：
 | dpdk/0002 | 扩展到最多 4 个 RX 队列，各自使用 eventfd | RK3588 开发板的 RTL8125 四队列已实测 |
 | dpdk/0003 | NetVSC 单通道 RX 中断、UIO/eventfd 中继、MTU 重建和防丢唤醒握手 | Hyper-V 合成网卡，1 RX/1 TX，无 VF |
 | dpdk/0004 | NetVSC 全组播切换保留混杂接收，修复桥接 BVI/TAP 单播被过滤 | Hyper-V 内部交换机 LAN |
+| dpdk/0005 | r8169 全组播模式真正接收组播帧（原来只填组播哈希，没打开 AcceptMulticast） | RTL8125/8126/8127、RTL8168 |
+
+DPDK 0005：r8169 PMD 的接收过滤只开 `AcceptBroadcast | AcceptMyPhys`，`allmulticast_enable` 只把组播哈希
+（MAR）填满，没有打开 `AcceptMulticast`，哈希根本不起作用：没开混杂模式的网口收不到任何组播，IPv6 的 RA、
+邻居请求、发往 ff02::1:2 的 DHCPv6 都收不到（广播的 ARP、DHCPv4 照常）。原来只有混杂模式会打开这一位，所以
+单网口 VLAN 中继（WAN 开混杂）的设备看不出来。2026-12-08 一台 WAN 独占一个 RTL8125 网口的设备上发现：SLAAC
+只靠回应 RS 的单播 RA 拿到地址，VPP 自己每 10 秒的组播 RA 收不到，IPv6 默认路由一直是 drop。现在全组播
+开启时一并打开 `AcceptMulticast`，关闭时（不在混杂模式下）一并清掉。
 
 VPP 0053 允许 NetVSC 探测 RX 中断，配合 DPDK 0003 使用原生 eventfd 确认路径。
 可控时序、MTU 重建、实机模式切换和 VPP 路由验证见

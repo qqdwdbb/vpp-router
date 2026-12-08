@@ -1,0 +1,31 @@
+net/r8169: accept multicast frames in all-multicast mode
+
+The RX filter is set up with AcceptBroadcast | AcceptMyPhys only.
+allmulticast_enable fills the multicast hash (MAR) but leaves
+AcceptMulticast clear, so the hash is never consulted and a port that is
+not promiscuous receives no multicast at all: no IPv6 router
+advertisements, neighbor solicitations or DHCPv6 replies to ff02::1:2.
+Only promiscuous_enable set the bit.
+
+Set AcceptMulticast with the hash in allmulticast_enable and clear it in
+allmulticast_disable (which already keeps both while promiscuous).
+
+--- a/drivers/net/r8169/r8169_ethdev.c
++++ b/drivers/net/r8169/r8169_ethdev.c
+@@ -718,6 +718,8 @@
+ 
+ 	RTL_W32(hw, MAR0 + 0, 0xffffffff);
+ 	RTL_W32(hw, MAR0 + 4, 0xffffffff);
++	/* The hash filter only applies to accepted multicast frames. */
++	RTL_W32(hw, RxConfig, RTL_R32(hw, RxConfig) | AcceptMulticast);
+ 
+ 	return 0;
+ }
+@@ -733,6 +735,7 @@
+ 
+ 	RTL_W32(hw, MAR0 + 0, 0);
+ 	RTL_W32(hw, MAR0 + 4, 0);
++	RTL_W32(hw, RxConfig, RTL_R32(hw, RxConfig) & ~AcceptMulticast);
+ 
+ 	return 0;
+ }

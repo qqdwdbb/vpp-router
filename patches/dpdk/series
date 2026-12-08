@@ -2,3 +2,4 @@
 0002-net-r8169-multi-queue-rx-interrupts.patch
 0003-net-netvsc-rx-interrupts.patch
 0004-net-netvsc-preserve-promiscuous-filter.patch
+0005-net-r8169-accept-multicast-in-allmulticast.patch

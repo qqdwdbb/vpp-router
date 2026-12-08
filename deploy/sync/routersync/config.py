@@ -74,6 +74,18 @@ def validate(config):
             raise ValueError('deprecate_refresh_seconds out of range')
         if not 0 <= ipv6.get('deprecate_seconds', DEPRECATE_SECONDS) <= ipv6.get('deprecate_max_seconds', DEPRECATE_MAX_SECONDS):
             raise ValueError('deprecate_seconds must not exceed deprecate_max_seconds')
+    delegation = ipv6.get('downstream_pd')
+    if delegation is not None:
+        if not isinstance(delegation, dict):
+            raise ValueError('ipv6.downstream_pd must be an object')
+        if delegation.get('enabled') and not (ipv6 and ipv6.get('enabled', True)):
+            raise ValueError('ipv6.downstream_pd needs IPv6-PD enabled')
+        if not 48 <= delegation.get('prefix_length', 64) <= 64:
+            raise ValueError('ipv6.downstream_pd.prefix_length must be 48 to 64')
+        if not 0 <= delegation.get('first_subnet', 1) or delegation.get('lease_seconds', 3600) < 60:
+            raise ValueError('ipv6.downstream_pd.first_subnet or lease_seconds out of range')
+        if 'interface' in delegation and not NAME.fullmatch(delegation['interface']):
+            raise ValueError('invalid ipv6.downstream_pd.interface')
     ipsec = config.get('ipsec')
     if ipsec is not None and not (isinstance(ipsec.get('command'), list) and ipsec['command']):
         raise ValueError('ipsec.command must be a non-empty list')
