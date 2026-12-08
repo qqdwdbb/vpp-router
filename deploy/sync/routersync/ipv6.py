@@ -1,4 +1,4 @@
-"""IPv6-PD: PPPoE DHCPv6-PD rebind and the RA prefix lifecycle on the LAN."""
+"""IPv6-PD: DHCPv6-PD rebind (PPPoE redial, upstream renumbering) and the RA prefix lifecycle on the LAN."""
 import ipaddress as ip
 import logging
 
@@ -40,6 +40,8 @@ class Prefixes:
         self.published = {}
         self.generation = saved.get('vpp_generation')
         self.pppoe_pd_identity = None
+        # Global /64s on the WAN in the last pass; None until the first one is seen.
+        self.wan_prefixes = set(saved['wan_prefixes']) if saved.get('wan_prefixes') else None
 
     def restart(self, generation):
         """VPP starts without our PIOs. Working prefixes are cleared and published again;
@@ -55,6 +57,8 @@ class Prefixes:
         self.managed = managed
         self.published.clear()
         self.generation = generation
+        # A new VPP solicits its lease afresh; its first RA is no renumbering.
+        self.wan_prefixes = None
 
     def command(self, prefix, value):
         self.cli(f"ip6 nd {self.config['lan_interface']} prefix {prefix} {value}")
@@ -79,11 +83,48 @@ class Prefixes:
         # Preserve a working lease on daemon restart; rebind after a new session.
         rebind = not has_lease or self.pppoe_pd_identity is not None
         if rebind:
-            self.cli(f'dhcp6 pd client {interface} disable')
-            self.cli(f"dhcp6 pd client {interface} prefix group {self.config['prefix_group']}")
+            self.rebind(interface)
             LOG.info('Reinitialized DHCPv6-PD after IPv6CP on %s', interface)
         self.pppoe_pd_identity = identity
         return rebind
+
+    def rebind(self, interface):
+        self.cli(f'dhcp6 pd client {interface} disable')
+        self.cli(f"dhcp6 pd client {interface} prefix group {self.config['prefix_group']}")
+
+    def sync_wan_renumbering(self, snapshot):
+        """Rebind DHCPv6-PD when a new global /64 appears on the WAN.
+
+        A delegating router that gets a new prefix itself (a PPPoE redial)
+        announces the new on-link prefix at once, but hands its downstream
+        routers new prefixes only at their next Renew, up to T1 later; until
+        then the LAN keeps a prefix the upstream no longer routes. The RA
+        that renumbers the WAN is the signal to ask again: the delegating
+        router has its new lease by then. RFC 8415 Reconfigure would be the
+        server's way, but needs authentication the VPP client lacks.
+
+        Only a prefix added to an already numbered WAN counts: the first RA
+        after a start or a VPP restart is not a change. The old prefix stays
+        on the WAN, deprecated, until its valid lifetime ends.
+        """
+        interface = self.config['wan_interface']
+        up, values = snap.interfaces(snapshot.addresses).get(interface, (False, []))
+        current = set()
+        for value in values if up else []:
+            network = ip.ip_interface(value).network
+            if network.version == 6 and network.prefixlen == 64 and network.is_global:
+                current.add(str(network))
+        added = sorted(current - self.wan_prefixes) if self.wan_prefixes else []
+        if added and snap.has_pd_lease(snapshot.prefixes, self.config['prefix_group']):
+            self.rebind(interface)
+            LOG.info('Reinitialized DHCPv6-PD after the upstream renumbered %s (%s)',
+                     interface, ', '.join(added))
+            rebound = True
+        else:
+            rebound = False
+        # A failed rebind raises above and is tried again on the next pass.
+        self.wan_prefixes = current or self.wan_prefixes
+        return rebound
 
     def withdrawal_lifetime(self, no_autoconfig=False):
         """Return a finite deprecated lifetime for a withdrawing prefix.
@@ -111,7 +152,8 @@ class Prefixes:
 
     def sync(self, snapshot, now):
         """Returns ({preferred prefix: preferred lifetime}, IPv6 default gateway or None)."""
-        if self.sync_pppoe_pd(snapshot):
+        redialled = self.sync_pppoe_pd(snapshot)
+        if self.sync_wan_renumbering(snapshot) or redialled:
             snapshot.refresh('prefixes')
         active = consumed(snapshot.prefixes, snapshot.addresses,
                           self.config['lan_interface'], self.config['prefix_group'])

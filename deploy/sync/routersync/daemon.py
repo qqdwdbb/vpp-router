@@ -97,7 +97,8 @@ class Daemon:
         if self.prefixes:
             def ipv6():
                 ready, gateway = self.prefixes.sync(snapshot, now)
-                return dict(self.pool.sync(ready, gateway, restarted), managed=self.prefixes.managed)
+                return dict(self.pool.sync(ready, gateway, restarted), managed=self.prefixes.managed,
+                            wan_prefixes=sorted(self.prefixes.wan_prefixes or ()))
             result = attempt('IPv6-PD', ipv6, self.prefixes.published.clear)
             if result is not None:
                 status.update(result)

@@ -116,6 +116,55 @@ class PrefixPublisherTests(unittest.TestCase):
         failed[0] = False
         self.assertTrue(publisher.prefixes.sync_pppoe_pd(snapshot(cli, '')))
 
+    def test_upstream_renumbering_rebinds_once(self):
+        config = dict(state_file='/run/pd-test/state.json', wan_interface='wan0', prefix_group='wan-pd')
+        wan = ['wan0 (up):\n L3 192.0.2.2/24\n']
+        commands = []
+        def cli(command):
+            if command == 'show interface address':
+                return wan[0]
+            commands.append(command)
+            return ''
+        lease = 'prefix: 2a00:1:0:13::/64, prefix group: wan-pd, preferred lifetime: 120'
+        publisher = make(config, cli)
+        prefixes = publisher.prefixes
+        # The first RA, a ULA and a second address in the same /64 are no renumbering.
+        wan[0] += ' L3 fd00:1::2/64\n'
+        self.assertFalse(prefixes.sync_wan_renumbering(snapshot(cli, lease)))
+        wan[0] += ' L3 2a00:1::2/64\n'
+        self.assertFalse(prefixes.sync_wan_renumbering(snapshot(cli, lease)))
+        wan[0] += ' L3 2a00:1::3/64\n L3 fd00:2::2/64\n'
+        self.assertFalse(prefixes.sync_wan_renumbering(snapshot(cli, lease)))
+        self.assertEqual(commands, [])
+        # No lease to replace: the client is soliciting anyway.
+        wan[0] += ' L3 2a00:2::2/64\n'
+        self.assertFalse(prefixes.sync_wan_renumbering(snapshot(cli, '')))
+        wan[0] += ' L3 2a00:3::2/64\n'
+        self.assertTrue(prefixes.sync_wan_renumbering(snapshot(cli, lease)))
+        self.assertEqual(commands, ['dhcp6 pd client wan0 disable',
+                                    'dhcp6 pd client wan0 prefix group wan-pd'])
+        self.assertFalse(prefixes.sync_wan_renumbering(snapshot(cli, lease)))
+        # The old prefix expiring is no change; a link down keeps what was seen.
+        wan[0] = 'wan0 (dn):\n L3 2a00:3::2/64\n'
+        self.assertFalse(prefixes.sync_wan_renumbering(snapshot(cli, lease)))
+        wan[0] = 'wan0 (up):\n L3 2a00:3::2/64\n'
+        self.assertFalse(prefixes.sync_wan_renumbering(snapshot(cli, lease)))
+        self.assertEqual(len(commands), 2)
+        # Kept across a synchroniser restart, forgotten across a VPP restart.
+        saved = ipv6.Prefixes(publisher.prefixes.config, cli, {'wan_prefixes': ['2a00:3::/64']})
+        wan[0] += ' L3 2a00:4::2/64\n'
+        self.assertTrue(saved.sync_wan_renumbering(snapshot(cli, lease)))
+        self.assertEqual(len(commands), 4)
+        saved.restart(7)
+        wan[0] += ' L3 2a00:5::2/64\n'
+        self.assertFalse(saved.sync_wan_renumbering(snapshot(cli, lease)))
+        # A failed rebind is tried again on the next pass.
+        failing = ipv6.Prefixes(publisher.prefixes.config, Mock(side_effect=RuntimeError('VPP unavailable')),
+                                {'wan_prefixes': ['2a00:3::/64']})
+        with self.assertRaises(RuntimeError):
+            failing.sync_wan_renumbering(snapshot(cli, lease))
+        self.assertEqual(failing.wan_prefixes, {'2a00:3::/64'})
+
     def test_shutdown_interrupts_long_poll_interval(self):
         # Exercise real signals while main() waits between reconciliations.
         child = '''

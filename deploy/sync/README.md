@@ -22,7 +22,7 @@ router-sync.py convert-config FILE                 把旧 pd-sync 配置显示�
 | `routersync/wan.py` | WAN 跟随：IPv4 默认路由换出口时迁移配置，重指 IKE punt（IPv4、IPv6）和 NAT identity mapping，运行站点钩子 |
 | `routersync/migrate.py` | WAN 相关配置文件的规划和原子替换（WireGuard、router.env）；防火墙由 vpp-firewall 自己跟随（`@wan`、默认路由接口都算 WAN） |
 | `routersync/ipsec.py` | 端点接口（router.env 的 `IPSEC_WAN`/`IPSEC_WAN6`）地址变化时运行 IPsec 地址命令 |
-| `routersync/ipv6.py` | PPPoE 新会话重绑 DHCPv6-PD，LAN 前缀的发布、续期和撤销 |
+| `routersync/ipv6.py` | PPPoE 新会话和上游重新编址时重绑 DHCPv6-PD，LAN 前缀的发布、续期和撤销 |
 | `routersync/vpnpool.py` | VPN IPv6 池：主机地址、NAT66、IPsec 地址池文件和路由 |
 | `routersync/delegation.py` | 向 LAN 上的下游路由器委派前缀：DHCPv6-PD 服务端和到委派前缀的路由 |
 | `routersync/config.py` | 配置分节、校验、旧格式转换 |
@@ -35,6 +35,14 @@ IPsec 池计算（`tools/ipsec/ipsec-prefix-sync.py`）和 NAT66 核对（`tools
 `source_interface`），地址变化不改配置；协调器按“观测值 + 配置文件身份”的签名判断，
 输入不变就不做任何事，失败不记签名，下一轮重试。PPPoE 每个新会话都重新初始化 DHCPv6-PD，
 与 VyOS PPPoE `ipv6-up` 每次重启 dhcp6c 相同。
+
+作为下游路由器时（PD 来自 LAN 上另一台路由器），WAN 上出现新的全局 /64 也重新初始化
+DHCPv6-PD：上游自己换了前缀（PPPoE 重拨）会立刻在 RA 里通告新的链路前缀，却要等下游下一次
+Renew（最长 T1）才给新的委派前缀，这段时间 LAN 用的是上游已经不路由的前缀。RA 带来新前缀时
+上游已经拿到新租约，这时重新申请就能拿到新前缀。RFC 8415 的 Reconfigure 需要认证，VPP 客户端
+不支持。只有已经编过址的 WAN 再多出一个前缀才算：启动和 VPP 重启后的第一个 RA 不算，ULA 不算，
+旧前缀会作为已弃用地址留在 WAN 上直到有效期结束。手工给 WAN 加全局 IPv6 地址也会重绑一次，
+上游给回同一个前缀，LAN 地址短暂经历一次撤销再发布。
 
 ## 配置 `/etc/vpp/router-sync.json`
 
@@ -97,7 +105,7 @@ dnsmasq 也不委派前缀，所以服务端在这里实现（RFC 8415，只做 
 - 每个客户端记住同一个子网序号，重启或上游前缀变化后还是同一个位置。任何 VPP 接口的地址
   所在的子网和 `first_subnet` 之前的子网都不分出去。
 - 生存期不超过上游租约剩余的时间。上游前缀变了，客户端下一次 Renew/Rebind 拿到新前缀，
-  旧前缀以生存期 0 一起告知。
+  旧前缀以生存期 0 一起告知。本同步服务作为下游时，看到 WAN 上的新前缀就立刻重新申请，不等 T1。
 - Solicit 带 Rapid Commit 时直接回 Reply。不服务中继消息；IA_NA/IA_TA 不归它管：和 IA_PD
   一起来的 IA_NA 回 NoAddrsAvail，不含 IA_PD 的消息不回（留给 dnsmasq）。
 - dnsmasq 用 `bind-interfaces` 时也绑定 547（无状态 DHCPv6），两边都设了 `SO_REUSEADDR`/`SO_REUSEPORT`，
