@@ -65,7 +65,7 @@ STARTUP="$CONF/router.conf" SYSTEMD_CPU="$TEST_ROOT/systemd/90-vpp-router-cpu.co
 CPUS=8 WORKERS=1 DNSMASQ=0
 info() { :; }; note() { :; }; warn() { :; }
 save_ports() { :; }; startup_nat_mode() { :; }; check_nat_mode_change() { :; }
-pinned_wan_mac() { :; }; rewrite_nat_mode_files() { :; }; write_dnsmasq() { :; }
+pinned_wan_mac() { :; }; pinned_macs() { :; }; rewrite_nat_mode_files() { :; }; write_dnsmasq() { :; }
 gen_startup() { echo '# vpp-router-install.sh'; }
 gen_router_vpp() { echo '# vpp-router-install.sh'; }
 gen_env() { echo '# vpp-router-install.sh'; }
