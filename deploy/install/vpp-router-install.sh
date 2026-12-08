@@ -2460,9 +2460,22 @@ pinned_wan_mac() {
 	awk -v n="${V_NAME[WAN_NIC]}" '$1 == "set" && $2 == "interface" && $3 == "mac" && $4 == "address" && $5 == n { print $6; exit }' "$1"
 }
 
+# 已有 router.vpp 里 LAN 网关 loop0 的 MAC（重新生成时沿用）。要固定网关 MAC 就改建接口这一行：
+# 建好以后再 set interface mac address 不行，IPv6 邻居发现仍用 enable ip6 时的 MAC 发 NS，
+# 对方回给新 MAC 的 NA 被丢掉，下游路由器在 VPP 每次重启后都解析不到
+pinned_loop_mac() {
+	[ -e "$1" ] || return 0
+	awk '$1 == "create" && $2 == "loopback" && $3 == "interface" && $4 == "mac" && $6 == "instance" && $7 == "0" { print $5; exit }' "$1"
+}
+
 gen_router_vpp() {
 	local i base wan l3 lans=() pop= loop_mac tap_mac
-	loop_mac=$(stable_mac loop0)
+	loop_mac=${LOOP_MAC:-}
+	loop_mac=${loop_mac,,}
+	if [[ ! $loop_mac =~ ^[0-9a-f]{2}(:[0-9a-f]{2}){5}$ ]] || [ "$loop_mac" = 00:00:00:00:00:00 ] ||
+		(( 16#${loop_mac:0:2} & 1 )); then
+		loop_mac=$(stable_mac loop0)
+	fi
 	tap_mac=$(stable_mac tap0)
 	echo "# 由 vpp-router-install.sh 生成于 $(date -Is)；重新运行 --config-only 会覆盖"
 	for i in "${SEL[@]}"; do
@@ -3689,6 +3702,7 @@ write_config() {
 	[ -e "$CONF/router.vpp" ] && keep=$(grep -E '^exec[[:space:]]' "$CONF/router.vpp" || true)
 	[ -n "${WAN_MAC:-}" ] || WAN_MAC=$(pinned_wan_mac "$CONF/router.vpp")
 	[ -n "${PINNED_MACS:-}" ] || PINNED_MACS=$(pinned_macs "$CONF/router.vpp")
+	[ -n "${LOOP_MAC:-}" ] || LOOP_MAC=$(pinned_loop_mac "$CONF/router.vpp")
 	# PPPoE 的账号密码写在里面，只给 root 读（面板改它时保留文件权限）；备份也一样
 	(umask 077; : >>"$CONF/router.vpp")
 	chmod 600 "$CONF/router.vpp"

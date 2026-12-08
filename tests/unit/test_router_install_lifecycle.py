@@ -634,6 +634,28 @@ IPV6_PD=@PD@; gen_router_vpp
                 self.assertEqual(line[0].endswith(' gso gro-coalesce'), gso, line[0])
         self.assertIn("config['gso'] = dict(config.get('gso') or {}, enabled=True)", SOURCE)
 
+    def test_lan_gateway_mac_is_kept_from_the_creating_line(self):
+        # A MAC set after loop0 exists leaves IPv6 ND sending from the old one, so a fixed
+        # gateway MAC lives in the create line and survives regeneration.
+        body = '''
+SEL=(0); LAN=(); N_KIND=(afp); N_IF=(eth0); V_NAME=(host-eth0)
+WAN_NIC=0; SINGLE=1; WAN_VLAN=100; LAN_VLAN=1
+LAN_CIDR=10.61.30.1/24; HOST_CIDR=; WAN_MODE=dhcp; IPSEC=0; IPV6_PD=0
+stable_mac(){ echo 02:00:00:00:00:01; }
+printf 'create loopback interface mac 3A:C1:2E:5B:6A:E2 instance 0\\ncreate loopback interface mac 02:00:00:00:00:99 instance 1\\n' >"$T/old.vpp"
+LOOP_MAC=$(pinned_loop_mac "$T/old.vpp"); echo "pinned $LOOP_MAC"
+gen_router_vpp | grep '^create loopback'
+LOOP_MAC=$(pinned_loop_mac "$T/missing.vpp"); gen_router_vpp | grep '^create loopback'
+LOOP_MAC=01:00:5e:00:00:01; gen_router_vpp | grep '^create loopback'
+'''
+        result = self.run_shell(['pinned_loop_mac', 'gen_router_vpp'], body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            'pinned 3A:C1:2E:5B:6A:E2',
+            'create loopback interface mac 3a:c1:2e:5b:6a:e2 instance 0',
+            'create loopback interface mac 02:00:00:00:00:01 instance 0',
+            'create loopback interface mac 02:00:00:00:00:01 instance 0'])
+
     def test_ipv6_pd_over_pppoe_has_no_ethernet_only_nd_lines(self):
         # VPP refuses "ip6 nd <PPPoX> ra-suppress" and stops the startup file at the first
         # failing line; RAs are not handled on PPPoX, so the plugin installs ::/0 itself.
@@ -979,7 +1001,7 @@ cat "$CONF/startup.conf"; test ! -e "$STATE/startup.conf.bak"
 mkdir -p "$CONF"; echo '# vpp-router-install.sh old' >"$CONF/startup.conf"
 SYSTEMD_CPU="$T/systemd/90-vpp-router-cpu.conf"; WORKERS=0; CPUS=1
 gen_startup(){ echo '# vpp-router-install.sh startup'; }
-gen_router_vpp(){ :; }; gen_env(){ :; }; pinned_wan_mac(){ :; }; pinned_macs(){ :; }; save_ports(){ :; }
+gen_router_vpp(){ :; }; gen_env(){ :; }; pinned_wan_mac(){ :; }; pinned_macs(){ :; }; pinned_loop_mac(){ :; }; save_ports(){ :; }
 DNSMASQ=0; write_dnsmasq(){ :; }
 write_config
 cat "$CONF/startup.conf"; cat "$CONF/router.conf"
