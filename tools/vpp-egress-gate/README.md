@@ -123,7 +123,7 @@ Gate 的全局和规则上游必须指向实际解析器，不能再指回这个
 
 DoH、DoT 不会被劫持。
 
-当 `hijack_vpp.interface` 同时列在 `lan_interfaces` 中时，Gate 会把该接口当前的 IPv6 前缀加入 DNS 劫持的来源范围，并在前缀变化时更新 ACL。Linux 本机的 IPv6 源地址会排除，避免上游 DNS 查询循环。
+当 `hijack_vpp.interface` 同时列在 `lan_interfaces` 中时，Gate 会把该接口当前的 IPv6 前缀，以及经该接口上的下一跳路由的 IPv6 网段（比如委派给下游路由器的前缀），加入 DNS 劫持的来源范围，并在变化时更新 ACL。下游路由器的 IPv6 客户端没有 NAT，查询保留自己的源地址，这样也会被劫持，和经 IPv4 NAT 后的查询一致。Linux 本机的 IPv6 源地址会排除，避免上游 DNS 查询循环。
 
 `hijack_vpp` 的可选字段 `via_interface` 指定通向 Linux 下一跳的 VPP 接口。默认与 `interface` 相同；VPN 入接口与 Linux 所在 LAN 不同时，可用 `{"interface":"wg0","via_interface":"loop0","via":["10.61.30.2"],"sources":["10.10.0.0/24"]}`，避免把 DNS 下一跳错误地送回隧道。该选项不改变非 DNS 流量的路由。
 
@@ -433,7 +433,7 @@ example.net
 | `listen` | `[[地址, 端口], ...]` | 应配置至少一个本机地址；每个地址同时监听 UDP、TCP |
 | `upstream` | `[地址, 端口]`，必填 | 未选择专用上游时使用的 DNS；配置加载和面板保存时拒绝指向 Gate 自身监听端点的上游，规则 DNS 同样检查。同机不同端口（如 Fake-IP DNS `127.0.0.1:5354`）允许 |
 | `lan_prefixes` | 网段数组（IPv4、IPv6 均可），设备同步必填 | VPP 后方的客户端网段，用于生成回程路由；只有设备同步读取，Gate 服务不使用，也不写入生成的配置 |
-| `lan_interfaces` | VPP 接口名或数组，可省略 | 局域网所在的 VPP 接口（如 `loop0`）。Gate 运行时每 2 秒读取这些接口上的 IPv6 前缀（全球单播和 ULA，不含链路本地），当作客户端网段，变化时更新 Linux 的回程路由和主表路由，适合运营商委派、会变的前缀。读到的前缀记在 `/run/vpp-egress-gate/lan-prefixes.json`，设备同步和重启时保留；VPP 暂时读不到时路由保持不变，前缀撤销后对应路由删除。设置后即使 `lan_prefixes` 没有 IPv6 网段，生成的出口也可以开 IPv6。IPv4 仍只来自 `lan_prefixes` |
+| `lan_interfaces` | VPP 接口名或数组，可省略 | 局域网所在的 VPP 接口（如 `loop0`）。Gate 运行时每 2 秒读取这些接口上的 IPv6 前缀（全球单播和 ULA，不含链路本地），以及表 0 里经这些接口上的下一跳路由的 IPv6 网段（LAN 上的路由器后面的网络，比如委派给它的前缀），当作客户端网段，变化时更新 Linux 的回程路由和主表路由，适合运营商委派、会变的前缀。读到的前缀记在 `/run/vpp-egress-gate/lan-prefixes.json`，设备同步和重启时保留；VPP 暂时读不到时路由保持不变，前缀撤销后对应路由删除。设置后即使 `lan_prefixes` 没有 IPv6 网段，生成的出口也可以开 IPv6。IPv4 仍只来自 `lan_prefixes` |
 | `lease_file` | 路径，应显式配置 | DNS 观察租约账本，正常停止时保存 |
 | `route_config` | 路径，可省略 | 运行参数文件；省略时使用入口 JSON |
 | `domain_routes_file` | 路径，可省略 | 出口规则文件；入口含 `routes` 时可省略 |

@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"go.fd.io/govpp/binapi/fib_types"
 	"go.fd.io/govpp/binapi/interface_types"
 	"go.fd.io/govpp/binapi/ip"
 )
@@ -20,7 +21,10 @@ import (
 // an IPv6 prefix delegated by the ISP changes with the lease, and a renumbered LAN would
 // lose the routes that take replies from Linux (proxies, Linux exits) back to its clients.
 // lan_interfaces names the VPP interfaces such a prefix is set on: the running Gate reads
-// their IPv6 prefixes and keeps those routes equal to them, beside the fixed ones.
+// their IPv6 prefixes and keeps those routes equal to them, beside the fixed ones. Networks
+// that table 0 routes through a next hop on those interfaces are client networks too: a
+// router on the LAN has them, such as a prefix delegated to it. Without NAT66 its clients'
+// queries keep their own source addresses, which IPv4 NAT would have made LAN addresses.
 //
 // What it found is written to lanPrefixFile, under /run: a device sync or a restart reads
 // it, so that the routes stay while Gate is away, and a reboot starts from the fixed ones.
@@ -112,7 +116,7 @@ func usableLANPrefix(prefix netip.Prefix, others []netip.Prefix) bool {
 }
 
 // interfacePrefixes6 returns the IPv6 networks of the addresses on the interfaces that VPP
-// has, and the names it does not have.
+// has and of table 0's routes through a next hop on them, and the names it does not have.
 func (s *vppAPISession) interfacePrefixes6(names []string) ([]netip.Prefix, []string, error) {
 	if err := s.ch.CheckCompatiblity((*ip.IPAddressDump)(nil), (*ip.IPAddressDetails)(nil)); err != nil {
 		return nil, nil, err
@@ -123,12 +127,14 @@ func (s *vppAPISession) interfacePrefixes6(names []string) ([]netip.Prefix, []st
 	}
 	var found []netip.Prefix
 	var missing []string
+	indexes := map[uint32]bool{}
 	for _, name := range names {
 		index, ok := ifaces[name]
 		if !ok {
 			missing = append(missing, name)
 			continue
 		}
+		indexes[index] = true
 		req := s.ch.SendMultiRequest(&ip.IPAddressDump{SwIfIndex: interface_types.InterfaceIndex(index), IsIPv6: true})
 		for {
 			details := &ip.IPAddressDetails{}
@@ -148,7 +154,57 @@ func (s *vppAPISession) interfacePrefixes6(names []string) ([]netip.Prefix, []st
 			found = append(found, netip.PrefixFrom(address.Unmap(), bits).Masked())
 		}
 	}
-	return found, missing, nil
+	if len(indexes) == 0 {
+		return found, missing, nil
+	}
+	routes, err := s.routes6()
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(found, routedPrefixes6(routes, indexes)...), missing, nil
+}
+
+// routes6 dumps table 0's IPv6 routes. A VPP without the message has none to offer.
+func (s *vppAPISession) routes6() ([]ip.IPRoute, error) {
+	if s.ch.CheckCompatiblity((*ip.IPRouteDump)(nil), (*ip.IPRouteDetails)(nil)) != nil {
+		return nil, nil
+	}
+	req := s.ch.SendMultiRequest(&ip.IPRouteDump{Table: ip.IPTable{TableID: 0, IsIP6: true}})
+	var routes []ip.IPRoute
+	for {
+		details := &ip.IPRouteDetails{}
+		last, err := req.ReceiveReply(details)
+		if err != nil {
+			return nil, err
+		}
+		if last {
+			return routes, nil
+		}
+		routes = append(routes, details.Route)
+	}
+}
+
+// routedPrefixes6 picks the routes with a path through a next hop on one of the interfaces:
+// networks behind a router there. Connected and attached routes have no next hop, and the
+// usual filter (usableLANPrefix) drops neighbours' host routes.
+func routedPrefixes6(routes []ip.IPRoute, indexes map[uint32]bool) []netip.Prefix {
+	var found []netip.Prefix
+	for _, route := range routes {
+		prefix, err := netip.ParsePrefix(route.Prefix.String())
+		if err != nil || !prefix.Addr().Is6() {
+			continue
+		}
+		for _, path := range route.Paths {
+			hop := path.Nh.Address.GetIP6()
+			if path.Type != fib_types.FIB_API_PATH_TYPE_NORMAL || !indexes[path.SwIfIndex] ||
+				netip.AddrFrom16(hop).IsUnspecified() {
+				continue
+			}
+			found = append(found, prefix.Masked())
+			break
+		}
+	}
+	return found
 }
 
 // lanPrefixKeeper follows the LAN interfaces for the running Gate.

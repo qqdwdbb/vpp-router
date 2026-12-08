@@ -8,6 +8,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"go.fd.io/govpp/binapi/fib_types"
+	"go.fd.io/govpp/binapi/ip"
+	"go.fd.io/govpp/binapi/ip_types"
 )
 
 func useLANPrefixFile(t *testing.T) {
@@ -138,5 +142,35 @@ func TestLANPrefixKeeperFollowsTheDelegation(t *testing.T) {
 	k.tick()
 	if len(applied) != 3 {
 		t.Fatalf("applied against another journal: %v", applied)
+	}
+}
+
+// A router on the LAN has the networks routed through it: a delegated prefix counts, and
+// connected, attached and other interfaces' routes do not.
+func TestRoutedPrefixes6(t *testing.T) {
+	route := func(prefix string, index uint32, hop string, kind fib_types.FibPathType) ip.IPRoute {
+		parsed, err := ip_types.ParsePrefix(prefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := fib_types.FibPath{SwIfIndex: index, Type: kind}
+		if hop != "" {
+			path.Nh.Address.SetIP6(ip_types.IP6Address(netip.MustParseAddr(hop).As16()))
+		}
+		return ip.IPRoute{Prefix: parsed, NPaths: 1, Paths: []fib_types.FibPath{path}}
+	}
+	normal := fib_types.FIB_API_PATH_TYPE_NORMAL
+	routes := []ip.IPRoute{
+		route("2001:db8:0:13::/64", 4, "fe80::1", normal),
+		route("2001:db8:0:20::/60", 4, "2001:db8::9", normal),
+		route("2001:db8::/64", 4, "", normal),
+		route("2001:db8:0:14::/64", 5, "fe80::1", normal),
+		route("2001:db8:0:15::/64", 4, "", fib_types.FIB_API_PATH_TYPE_DROP),
+		route("10.0.0.0/24", 4, "", normal),
+	}
+	got := routedPrefixes6(routes, map[uint32]bool{4: true})
+	want := []netip.Prefix{netip.MustParsePrefix("2001:db8:0:13::/64"), netip.MustParsePrefix("2001:db8:0:20::/60")}
+	if !slices.Equal(got, want) {
+		t.Fatalf("routed prefixes %v, want %v", got, want)
 	}
 }
