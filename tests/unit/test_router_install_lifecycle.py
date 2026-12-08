@@ -68,7 +68,7 @@ cat "$UNIT_DIR/$SYNC_SERVICE.service"
 ''')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stdout, r'ExecStart=/usr/bin/python3 -I \S+/libexec/vpp-router/sync/router-sync.py --config \S+/conf/router-sync.json')
-        self.assertIn('Alias=vpp-router-pd-sync.service', result.stdout)
+        self.assertNotIn('Alias=', result.stdout)
         self.assertIn('After=vpp-router.service', result.stdout)
         self.assertIn('RuntimeDirectoryPreserve=yes', result.stdout)
 
@@ -88,10 +88,10 @@ echo '{}' >"$RUN_DIR/vpp-router-pd-sync/wg0-nat66.json"
 retire_pd_sync_unit
 test -e "$RUN_DIR/vpp-router-pd-sync/wg0-nat66.json"
 grep -qx 'disable --now vpp-router-pd-sync.service' "$T/systemctl.log"
-# An alias symlink of the new unit is left alone.
+# An alias symlink left by an earlier install is removed.
 ln -s vpp-router-sync.service "$UNIT_DIR/$OLD_PD_SERVICE.service"
 retire_pd_sync_unit
-test -L "$UNIT_DIR/$OLD_PD_SERVICE.service"
+test ! -e "$UNIT_DIR/$OLD_PD_SERVICE.service" && test ! -L "$UNIT_DIR/$OLD_PD_SERVICE.service"
 ''')
         self.assertEqual(result.returncode, 0, result.stderr)
 

@@ -60,7 +60,7 @@ DISTRO_SERVICE=vpp.service
 # 本脚本屏蔽了发行版服务的记录，内容是屏蔽前 is-enabled 的结果；--uninstall 据此还原
 DISTRO_MASKED=$STATE/distro-vpp-masked
 DNS_SERVICE=vpp-router-dnsmasq
-# WAN 跟随、IPsec 端点和 IPv6-PD 发布的同步服务；旧名 vpp-router-pd-sync 保留为别名
+# WAN 跟随、IPsec 端点和 IPv6-PD 发布的同步服务；旧名 vpp-router-pd-sync 的单元和别名在升级时删除
 SYNC_SERVICE=vpp-router-sync
 OLD_PD_SERVICE=vpp-router-pd-sync
 IPV6_PD=0
@@ -3248,7 +3248,6 @@ RestartSec=2
 
 [Install]
 WantedBy=$SERVICE.service
-Alias=$OLD_PD_SERVICE.service
 EOF
 	else
 		systemctl disable --now "$SYNC_SERVICE.service" 2>/dev/null || true
@@ -3627,10 +3626,15 @@ rewrite_nat_mode_files() {
 		die "改写 router.vpp 执行的文件失败；原来的文件在 $STATE/nat-mode/"
 }
 
-# 旧的 vpp-router-pd-sync 单元换成 vpp-router-sync（旧名成为别名）。
+# 旧的 vpp-router-pd-sync 单元换成 vpp-router-sync。
 # 撤销中的 IPv6 前缀记录在 /run 里，搬到新目录，切换后继续废弃旧前缀。
 retire_pd_sync_unit() {
-	[ -f "$UNIT_DIR/$OLD_PD_SERVICE.service" ] && [ ! -L "$UNIT_DIR/$OLD_PD_SERVICE.service" ] || return 0
+	# 之前的安装把旧名留作 vpp-router-sync 的别名（链接），现在不再保留
+	if [ -L "$UNIT_DIR/$OLD_PD_SERVICE.service" ]; then
+		rm -f "$UNIT_DIR/$OLD_PD_SERVICE.service"
+		return 0
+	fi
+	[ -f "$UNIT_DIR/$OLD_PD_SERVICE.service" ] || return 0
 	# Older units had RuntimeDirectoryPreserve=restart, which deletes the state on stop.
 	local keep=$UNIT_DIR/$OLD_PD_SERVICE.service.d/99-keep-state.conf
 	mkdir -p "${keep%/*}"

@@ -1,8 +1,8 @@
 # vpp-router-sync
 
 一个守护进程负责 VPP 路由器上随运行状态变化的配置：IPv4 WAN 跟随、IPsec 端点地址、
-IPv6-PD（PPPoE 重绑、LAN RA 前缀、VPN IPv6 池）。服务 `vpp-router-sync.service`，
-旧名 `vpp-router-pd-sync.service` 是它的别名。
+IPv6-PD（PPPoE 重绑、LAN RA 前缀、VPN IPv6 池）。服务 `vpp-router-sync.service`；
+旧的 `vpp-router-pd-sync.service` 单元和别名在升级时删除。
 
 ```
 router-sync.py --config /etc/vpp/router-sync.json   运行

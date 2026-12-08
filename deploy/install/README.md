@@ -68,7 +68,7 @@ sudo deploy/install/vpp-router-install.sh --uninstall    # 还原网卡，删除
 按本机编译的软件使用 `/usr/local`，私有库目录为 `vpp-router`。2026-11 以前的版本装在 `/opt/vpp-router/`，重新安装或 `--uninstall` 时整个删除。
 
 可选启用 IPv6-PD：VPP 在 WAN 通过 DHCPv6-PD 获取前缀和通过 RA 学习默认路由，
-在 LAN 的 `loop0` 消费一个 /64，由 `vpp-router-sync.service`（旧名 `vpp-router-pd-sync` 为别名）根据租约的有效期
+在 LAN 的 `loop0` 消费一个 /64，由 `vpp-router-sync.service`根据租约的有效期
 通过 RA/SLAAC 向 LAN 发布及撤销前缀。`/etc/vpp/router-sync.json` 随配置生成（旧的 `router-pd-sync.json` 重新配置时转换后删除）；
 重新配置会备份旧文件。需要上游提供 PD 和 RA 默认路由，不能同时在同一个 WAN 上
 运行其他 PD 客户端。此功能不配置 IPv6 DNS 或 IPv6 防火墙，也不提供下级路由器的
