@@ -576,6 +576,8 @@ def generate_config(args):
         config['listen'] = listen
     if 'api_socket' in startup:
         config['api_socket'] = startup['api_socket']
+    if getattr(args, 'proxy_gso', False) and proxy:
+        config['proxy_gso'] = True
     config['routes'] = ([rule for name, stated in linux_exits for rule in linux_exit_rules(name, stated)]
                         + [vpp_exit_rule(name, vias) for name, vias in vpp_exits] + ([proxy] if proxy else []))
     if public_dns:
@@ -721,6 +723,10 @@ def main():
                         help='no local proxy client (TPROXY and Fake-IP DNS): generate no proxy rule, when generating')
     parser.add_argument('--listen-port', type=listen_port,
                         help=f'port Gate answers DNS on, when generating; default {DEFAULT_LISTEN_PORT}')
+    parser.add_argument('--proxy-gso', action='store_true',
+                        help='create the TPROXY device with gso gro-coalesce (proxy_gso); only where something '
+                             'enables feature gso on every other VPP interface, as vpp-router-sync does. '
+                             'Added to an existing configuration that does not say')
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     if args.no_proxy and (args.tproxy is not None or args.fake_dns is not None):
@@ -743,6 +749,12 @@ def main():
               f'VPP 出口：{", ".join(vpp_exits) or "无"}；客户端网段：{", ".join(document["lan_prefixes"])}', file=sys.stderr)
         for note in notes:
             print(f'gate installation: {note}', file=sys.stderr)
+    if args.proxy_gso and not generated and not args.dry_run:
+        # An existing configuration gets it unless the user wrote a value, false included.
+        current = json.loads(config.read_text())
+        if 'proxy_gso' not in current:
+            current['proxy_gso'] = True
+            config.write_text(json.dumps(current, indent=2, ensure_ascii=False) + '\n')
     # A bare name would otherwise be looked up in PATH when it runs.
     binary = args.binary.resolve()
     vpp_service = json.loads(generated[config]).get('vpp_service') if generated else vpp_service_of(config)

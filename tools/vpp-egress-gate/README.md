@@ -453,6 +453,7 @@ example.net
 | `api_socket` | `/run/vpp/api.sock` | 持久 Binary API 连接，路由提交使用此 socket |
 | `vpp_socket` | `/run/vpp/cli.sock` | VPP CLI socket |
 | `vpp_service` | `vpp` | 用于识别 VPP 运行代次；应填写实际的 VPP systemd 服务名 |
+| `proxy_gso` | `false` | 透明代理设备 `gate-tproxy` 建成 `gso gro-coalesce` 的 TAP，代理流量在 Linux 和 VPP 之间按整段 TCP 传递；只用于每个 VPP 接口都有 `feature gso` 的部署（vpp-router-sync 的 `gso` 节负责），否则大包会在出口原样发出。只在设备新建时生效，已有设备在 VPP 重启后重建。`install.py --proxy-gso` 写入它 |
 | `state_file` | `/var/lib/vpp-egress-gate/state.json` | 路由归属和待提交账本 |
 | `state_socket` | `/run/vpp-egress-gate/state.sock` | 提供当前账本的本地 Unix socket |
 | `monitor_resync_seconds` | `60` | 后台协调间隔，范围 1–3600 秒；不表示配置重载或 FIB 审计间隔 |

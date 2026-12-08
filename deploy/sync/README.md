@@ -25,6 +25,7 @@ router-sync.py convert-config FILE                 把旧 pd-sync 配置显示�
 | `routersync/ipv6.py` | PPPoE 新会话和上游重新编址时重绑 DHCPv6-PD，LAN 前缀的发布、续期和撤销 |
 | `routersync/vpnpool.py` | VPN IPv6 池：主机地址、NAT66、IPsec 地址池文件和路由 |
 | `routersync/delegation.py` | 向 LAN 上的下游路由器委派前缀：DHCPv6-PD 服务端和到委派前缀的路由 |
+| `routersync/gso.py` | 给每个 VPP 接口加 `feature gso`，让 GSO TAP 交来的 64 KiB TCP 段在出口切成包 |
 | `routersync/config.py` | 配置分节、校验、旧格式转换 |
 | `routersync/atomic.py` | 原子写文件 |
 
@@ -72,6 +73,14 @@ Renew（最长 T1）才给新的委派前缀，这段时间 LAN 用的是上游�
   `0.0.0.0/0`、`::/0` 经过的接口，以及本进程 PID 和 CLI socket 的 inode。vpp-firewall 读它，
   不再自己查这两条路由（那个 API 会让 worker 停一下）；写入者不在或 VPP 重启过，它就自己查。
 - `ipv6.downstream_pd`（可选）：向下游路由器委派前缀，见下一节。
+- `gso.enabled`（安装器写 `true`）：给每个接口（`local0` 除外）加一次 `feature gso`，新建的接口下一轮补上，
+  VPP 重启后重新检查。安装器把 `vpp-host` 和 Gate 的 `gate-tproxy` 建成 `gso gro-coalesce` 的 TAP：Linux
+  和 VPP 之间传整段 TCP 而不是一个个包，本机程序（sing-box、Gate 等）收发的开销减半以上。VPP 只在有
+  `feature gso` 的接口上把这种大包切开，自己从不开启；没有它的出口会原样发出：不开 GSO 的 TAP 丢掉、
+  IPsec 整包加密成超过 MTU 的 ESP（IPv6 不能分片，隧道里的 IPv6 就不通）、不支持 TSO 的网卡发出没人收的帧。
+  `gso-ip4/6` 排在 `ipsec4/6-output-feature` 之前，所以 IPsec 拿到的已经是切好的包。对不是大包的报文和本身
+  能收大包的接口，这个节点什么都不做。`set interface feature gso … enable` 重复执行会在 `ip4-output`、
+  `ip6-output` 上挂两次，所以先看 `show interface features`，并且只由这个服务开启。
 - `ipv6` 节其他可选项（撤销时长、IPsec 池、NAT66、主机地址）见 `deploy/ipv6/README.md`。
 - 旧的平铺格式（`router-pd-sync.json`、`pd-sync.json`）载入时自动转换；安装器重新配置时
   转换一次并删除旧文件。

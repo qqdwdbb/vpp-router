@@ -766,8 +766,43 @@ func TestTProxyTemplate(t *testing.T) {
 	if route["interface"] != "tap2081" || route["via"] != "172.30.20.2" || route["tproxy_interface"] != deviceProxyHost || route["tproxy_port"] != float64(2082) {
 		t.Fatalf("%v", route)
 	}
-	if !strings.Contains(plan.CLI, "create tap id 2081 host-if-name gate-tproxy") {
+	if !strings.Contains(plan.CLI, "create tap id 2081 host-if-name gate-tproxy") || strings.Contains(plan.CLI, "gso") {
 		t.Fatalf("%s", plan.CLI)
+	}
+}
+
+// proxy_gso offloads only the TPROXY device, and stays out of what Gate reads.
+func TestPlanDevicesProxyGSO(t *testing.T) {
+	path := writeGateConfig(t, exitRule("wg1"), proxyRule())
+	var doc map[string]any
+	data, _ := os.ReadFile(path)
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["proxy_gso"] = true
+	writeJSON(t, path, doc)
+	plan, err := PlanDevices(path, emptyDeviceState())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateEffective(plan); err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Devices) != 2 {
+		t.Fatalf("%+v", plan.Devices)
+	}
+	for _, d := range plan.Devices {
+		if d.GSO != d.isProxy() {
+			t.Fatalf("%s: gso %v", d.Host, d.GSO)
+		}
+	}
+	if !strings.Contains(plan.CLI, "host-if-name gate-tproxy ") || strings.Count(plan.CLI, " attach persist gso gro-coalesce\n") != 1 || strings.Contains(plan.Effective, "proxy_gso") {
+		t.Fatalf("%s\n%s", plan.CLI, plan.Effective)
+	}
+	doc["proxy_gso"] = "yes"
+	writeJSON(t, path, doc)
+	if _, err := PlanDevices(path, emptyDeviceState()); err == nil {
+		t.Fatal("a proxy_gso that is not a boolean was accepted")
 	}
 }
 

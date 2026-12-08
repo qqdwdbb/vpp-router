@@ -76,6 +76,10 @@ type DeviceEntry struct {
 	IPv6Found bool `json:"ipv6_found,omitempty"`
 	// Retired devices have left the JSON. VPP may hold them until it restarts.
 	Retired bool `json:"retired,omitempty"`
+	// GSO creates the TAP with gso gro-coalesce, so that Linux and VPP pass 64 KiB TCP
+	// segments instead of single packets. Only for the TPROXY device, whose traffic ends in
+	// Linux, and only where every other VPP interface has feature gso (see proxy_gso).
+	GSO bool `json:"gso,omitempty"`
 }
 
 func (d DeviceEntry) isProxy() bool        { return d.Host == deviceProxyHost }
@@ -815,6 +819,9 @@ func deviceCLILines(d DeviceEntry) []string {
 	create := fmt.Sprintf("create tap id %d host-if-name %s hw-addr %s host-mac-addr %s", d.ID, d.Host, d.mac(1), d.mac(2))
 	// attach alone clears the persistent flag, so VPP's exit would destroy the device.
 	create += fmt.Sprintf(" host-mtu-size %d attach persist", deviceHostMTU)
+	if d.GSO {
+		create += " gso gro-coalesce"
+	}
 	name := d.vppInterface()
 	lines := []string{
 		create,
@@ -961,6 +968,17 @@ func PlanDevices(configPath string, state *DeviceState) (*DevicePlan, error) {
 			}
 		}
 		delete(entry, "domain_routes_file")
+	}
+	// proxy_gso is for the device plan only; Gate itself does not read it.
+	gso := false
+	if v, present := entry["proxy_gso"]; present && v != nil {
+		if gso, ok = v.(bool); !ok {
+			return nil, fmt.Errorf("proxy_gso must be true or false")
+		}
+	}
+	delete(entry, "proxy_gso")
+	for i := range devices {
+		devices[i].GSO = gso && devices[i].isProxy()
 	}
 	entry["routes"] = activeRoutes
 	delete(entry, "lan_prefixes")

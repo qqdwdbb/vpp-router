@@ -43,6 +43,12 @@ SINGBOX_DIR="$CONF/sing-box"; note(){ printf '%s\\n' "$*"; }
         result = self.run_shell(['install_gate'], setup + 'mkdir -p "$CONF"; echo {} >"$GATE_CONFIG"\n'
                                 'gate_lan_ipv6(){ :; }\nOTHER_PROXY=0\ninstall_gate\n')
         self.assertNotIn('--no-proxy', result.stdout)
+        # The TPROXY device is a GSO TAP only where vpp-router-sync runs.
+        for pd, expected in (('1', True), ('0', False)):
+            with self.subTest(ipv6_pd=pd):
+                result = self.run_shell(['install_gate'], setup + f'IPV6_PD={pd}\nOTHER_PROXY=0\ninstall_gate\n')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual('--proxy-gso' in result.stdout, expected, result.stdout)
 
     def test_other_proxy_is_asked_only_for_a_new_gate(self):
         body = '''
@@ -164,7 +170,10 @@ SSH_CONNECTION=; SSH_CLIENT=; NEED_MLX=0
 systemctl(){ return 1; }
 info(){ :; }; note(){ :; }; warn(){ :; }
 die(){ echo "$*" >&2; exit 1; }
+panel_wanted(){ return 1; }
 '''
+            if {'gen_router_vpp', 'install_gate', 'gate_lan_ipv6'} & set(names) and 'sync_wanted' not in names:
+                names = ['sync_wanted'] + list(names)
             if 'gen_router_vpp' in names:
                 # It pins every NIC's MAC; a body may still define its own stable_mac.
                 names = ['stable_mac', 'nic_mac'] + [n for n in names if n not in ('stable_mac', 'nic_mac')]
@@ -606,6 +615,25 @@ IPV6_PD=1; gen_router_vpp
         self.assertEqual(disabled.returncode, 0, disabled.stderr)
         self.assertNotIn('dhcp6 pd client', disabled.stdout)
 
+    def test_host_tap_is_a_gso_tap_only_with_the_sync_service(self):
+        # vpp-router-sync gives the other interfaces feature gso; without it a GSO TAP's
+        # 64 KiB segments would leave VPP uncut.
+        body = '''
+SEL=(0); LAN=(); N_KIND=(afp); N_IF=(eth0); V_NAME=(host-eth0)
+WAN_NIC=0; SINGLE=1; WAN_VLAN=100; LAN_VLAN=1
+LAN_CIDR=10.61.30.1/24; HOST_CIDR=10.61.30.2/24; WAN_MODE=dhcp; IPSEC=0
+stable_mac(){ echo 02:00:00:00:00:01; }
+IPV6_PD=@PD@; gen_router_vpp
+'''
+        for pd, gso in (('1', True), ('0', False)):
+            with self.subTest(ipv6_pd=pd):
+                result = self.run_shell(['gen_router_vpp'], body.replace('@PD@', pd))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                line = [x for x in result.stdout.splitlines() if x.startswith('create tap id 0 ')]
+                self.assertEqual(len(line), 1, result.stdout)
+                self.assertEqual(line[0].endswith(' gso gro-coalesce'), gso, line[0])
+        self.assertIn("config['gso'] = dict(config.get('gso') or {}, enabled=True)", SOURCE)
+
     def test_ipv6_pd_over_pppoe_has_no_ethernet_only_nd_lines(self):
         # VPP refuses "ip6 nd <PPPoX> ra-suppress" and stops the startup file at the first
         # failing line; RAs are not handled on PPPoX, so the plugin installs ::/0 itself.
@@ -771,10 +799,19 @@ gate_lan_ipv6
         doc = json.loads(first[first.index('{'):first.rindex('}') + 1])
         self.assertEqual(doc['lan_prefixes'], ['10.61.30.0/24', 'fd12:3456:789a::/64'])
         self.assertEqual(doc['lan_interfaces'], ['loop0'])
+        self.assertNotIn('proxy_gso', doc)
         self.assertIn('systemctl try-restart vpp-egress-gate.service', first)
         self.assertIn('\n640\n', first)
         # Nothing more to add: nothing written, Gate left alone.
         self.assertEqual(second, '')
+        # With vpp-router-sync the TPROXY device becomes a GSO TAP; a value written stays.
+        result = self.run_shell(['gate_lan_ipv6'], body.replace('LAN_ULA=fd12', 'IPV6_PD=1; LAN_ULA=fd12'))
+        first = result.stdout.split('---\n')[0]
+        self.assertTrue(json.loads(first[first.index('{'):first.rindex('}') + 1])['proxy_gso'])
+        written = body.replace('"routes": []}', '"routes": [], "proxy_gso": false}').replace('LAN_ULA=fd12', 'IPV6_PD=1; LAN_ULA=fd12')
+        result = self.run_shell(['gate_lan_ipv6'], written)
+        first = result.stdout.split('---\n')[0]
+        self.assertFalse(json.loads(first[first.index('{'):first.rindex('}') + 1])['proxy_gso'])
 
     def test_ipv6_pd_installs_host_slaac_sysctls(self):
         result = self.run_shell(['gen_ipv6_sysctl'], '''

@@ -1059,6 +1059,8 @@ gate_present() { [ -e "$GATE_CONFIG" ] && [ -e "$UNIT_DIR/$GATE_UNIT" ]; }
 
 # 这次装面板：完整安装总是装，--config-only 时只在以前装过时更新它的服务
 panel_wanted() { [ "$MODE" = install ] || manifest_has "$PREFIX/bin/vpp-monitor"; }
+# vpp-router-sync 装不装；装了的才给 TAP 开 GSO：它负责给其他接口加 feature gso
+sync_wanted() { [ "${IPV6_PD:-0}" = 1 ] || [ "${IPSEC:-0}" = 1 ] || panel_wanted; }
 
 # 要编译的 Go 程序
 panel_tools() {
@@ -2521,7 +2523,13 @@ gen_router_vpp() {
 	if [ -n "$HOST_CIDR" ]; then
 		echo
 		echo "# Linux 的 LAN 接口；地址和路由由 vpp-router-ctl post 用 ip 命令设置"
-		echo "create tap id 0 host-if-name $HOST_TAP host-mac-addr $tap_mac host-mtu-size 1500"
+		# gso gro-coalesce：Linux 和 VPP 之间传 64 KiB 的 TCP 段而不是一个个包，sing-box、Gate 等
+		# 本机程序收发的开销减半以上。VPP 只在有 feature gso 的接口上把它切成包，由 vpp-router-sync 加
+		if sync_wanted; then
+			echo "create tap id 0 host-if-name $HOST_TAP host-mac-addr $tap_mac host-mtu-size 1500 gso gro-coalesce"
+		else
+			echo "create tap id 0 host-if-name $HOST_TAP host-mac-addr $tap_mac host-mtu-size 1500"
+		fi
 		echo "set interface mtu packet 1500 tap0"
 		echo "set interface l2 bridge tap0 1"
 		echo "set interface state tap0 up"
@@ -3467,9 +3475,9 @@ start_panel() {
 # （Gate 跟随它上面会变的委派前缀）。已有的或重叠的不动，别的内容不碰
 gate_lan_ipv6() {
 	local out
-	out=$(python3 -I - "$GATE_CONFIG" "${LAN_ULA:-}" <<'PY'
+	out=$(python3 -I - "$GATE_CONFIG" "${LAN_ULA:-}" "$(sync_wanted && echo 1 || echo 0)" <<'PY'
 import ipaddress, json, os, sys
-path, ula = sys.argv[1], sys.argv[2]
+path, ula, gso = sys.argv[1], sys.argv[2], sys.argv[3] == '1'
 with open(path) as f:
     doc = json.load(f)
 changed = []
@@ -3482,6 +3490,10 @@ if ula and isinstance(lans, list):
 if 'lan_interfaces' not in doc:
     doc['lan_interfaces'] = ['loop0']
     changed.append('lan_interfaces 设为 loop0')
+# vpp-router-sync gives every other interface feature gso; a value the user wrote stays.
+if gso and 'proxy_gso' not in doc:
+    doc['proxy_gso'] = True
+    changed.append('proxy_gso 设为 true（VPP 重启后 gate-tproxy 开 GSO）')
 if changed:
     tmp = path + '.tmp'
     with open(tmp, 'w') as f:
@@ -3503,6 +3515,7 @@ install_gate() {
 	[ -e "$GATE_CONFIG" ] && gate_lan_ipv6
 	[ "$WANT_GATE" = 1 ] || return 0
 	local cmd=(python3 -I "$REPO/tools/vpp-egress-gate/install.py" --binary "$SRC/tools-bin/vpp-egress-gate")
+	sync_wanted && cmd+=(--proxy-gso)
 	if [ ! -e "$GATE_CONFIG" ]; then
 		# 客户端网段就是 LAN：IPv4 网段和固定 ULA，不用再问
 		cmd+=(--vpp-service "$SERVICE.service" --listen-port "$GATE_DNS_PORT" --lan-prefix "$(python3 -I -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]).network)' "$LAN_CIDR")")
@@ -3724,6 +3737,8 @@ config = configuration.load(path) if path.exists() else configuration.load(old) 
 wan, ipsec, mode, ipv6_pd = sys.argv[3], sys.argv[4] == '1', sys.argv[6], sys.argv[7] == '1'
 config.update(vpp_socket='/run/vpp/cli.sock', interval_seconds=2,
               state_file='/run/vpp-router-sync/state.json', generated_by='vpp-router-install.sh')
+# vpp-host (and Gate's TPROXY device) are GSO TAPs; every other interface needs feature gso.
+config['gso'] = dict(config.get('gso') or {}, enabled=True)
 ipv6 = config.setdefault('ipv6', {})
 ipv6.update(enabled=ipv6_pd, lan_interface='loop0', wan_interface=wan,
             pppoe_pd=mode == 'pppoe' and ipv6_pd, prefix_group='wan-pd',

@@ -6,7 +6,8 @@
       "interval_seconds": 2,
       "wan":   {"config_dir": "/etc/vpp", "state_dir": "...", "wireguard_unit": "..."},
       "ipsec": {"command": ["vpp-router-ctl", "ipsec"], "interfaces": ["wan0"]},
-      "ipv6":  {"enabled": true, "wan_interface": "wan0", "lan_interface": "loop0", ...}
+      "ipv6":  {"enabled": true, "wan_interface": "wan0", "lan_interface": "loop0", ...},
+      "gso":   {"enabled": true}
     }
 
 A missing `wan` or `ipsec` section disables that reconciler. `ipv6.wan_interface`
@@ -86,6 +87,9 @@ def validate(config):
             raise ValueError('ipv6.downstream_pd.first_subnet or lease_seconds out of range')
         if 'interface' in delegation and not NAME.fullmatch(delegation['interface']):
             raise ValueError('invalid ipv6.downstream_pd.interface')
+    gso = config.get('gso')
+    if gso is not None and not (isinstance(gso, dict) and isinstance(gso.get('enabled', False), bool)):
+        raise ValueError('gso must be an object with a boolean enabled')
     ipsec = config.get('ipsec')
     if ipsec is not None and not (isinstance(ipsec.get('command'), list) and ipsec['command']):
         raise ValueError('ipsec.command must be a non-empty list')

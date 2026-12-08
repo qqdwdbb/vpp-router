@@ -20,6 +20,7 @@ import time
 
 from . import config as configuration, migrate, snapshot as snap
 from .delegation import Delegation
+from .gso import GsoFeature
 from .ipsec import IpsecEndpoint
 from .ipv6 import Prefixes
 from .snapshot import Snapshot
@@ -56,6 +57,9 @@ class Daemon:
         # Downstream PD needs the upstream lease, so it rides on the same switch.
         delegate = enabled and (ipv6.get('downstream_pd') or {}).get('enabled')
         self.delegation = Delegation(ipv6, cli, saved) if delegate else None
+        # Set by the installer when it creates a TAP with gso (vpp-host, Gate's TPROXY device).
+        gso = (config.get('gso') or {}).get('enabled')
+        self.gso = GsoFeature(cli) if gso else None
 
     def sync(self, now=None):
         now = time.monotonic() if now is None else now
@@ -68,6 +72,8 @@ class Daemon:
                 self.pool.restart()
             if self.delegation:
                 self.delegation.restart()
+            if self.gso:
+                self.gso.restart()
         snapshot = Snapshot(self.cli, generation)
         status = dict(self.status or {}, vpp_generation=generation)
         failures = []
@@ -80,6 +86,9 @@ class Daemon:
                 if on_failure:
                     on_failure()
                 return None
+        if self.gso:
+            # First: until it is on, GSO packets to an interface without it are lost.
+            attempt('feature gso', lambda: self.gso.sync(snapshot))
         if self.routes_path:
             attempt('routes', lambda: self.publish_routes(snapshot))
         # IPv4 WAN follow first: it rewrites router.env, which names the IPsec endpoints.

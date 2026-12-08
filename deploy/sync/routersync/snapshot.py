@@ -105,6 +105,7 @@ class Snapshot:
 
     COMMANDS = {
         'addresses': 'show interface address',
+        'interfaces': 'show interface',
         'default4': 'show ip fib 0.0.0.0/0',
         'default6': 'show ip6 fib ::/0',
         'prefixes': 'show ip6 prefixes',
@@ -124,6 +125,7 @@ class Snapshot:
         return self.text(name)
 
     addresses = property(lambda self: self.text('addresses'))
+    interfaces = property(lambda self: self.text('interfaces'))
     default4 = property(lambda self: self.text('default4'))
     default6 = property(lambda self: self.text('default6'))
     prefixes = property(lambda self: self.text('prefixes'))
