@@ -36,7 +36,7 @@ struct rtl_hw { int unused; };
 struct rte_mbuf { uint16_t nb_segs; uint32_t pkt_len; struct rte_mbuf *next; };
 struct rtl_tx_queue { struct rtl_hw *hw; uint16_t tx_free, tx_tail, tx_head;
                       unsigned pending, published, completed, clean_calls, ready_at, delayed, period; };
-static uint64_t now;
+static uint64_t now; /* advanced only by a wait, which must not happen */
 static inline uint64_t rte_get_timer_cycles(void) { return now; }
 static inline uint64_t rte_get_timer_hz(void) { return 1000000; }
 static inline void rte_delay_us_block(unsigned us) { now += us; }
@@ -88,15 +88,13 @@ int main(void) {
     assert(rtl_xmit_pkts(&mid, packets, 4) == 4 && mid.published == 4);
     struct rtl_tx_queue full = {.hw=&hw, .tx_free=0};
     assert(rtl_xmit_pkts(&full, packets, 4) == 0 && full.published == 0);
-    assert(full.clean_calls <= 403 && now == 2000); /* whole-burst budget */
-    now = 0;
+    assert(full.clean_calls == 2 && now == 0); /* admission + end-of-call; never waits */
     struct rtl_tx_queue slow = {.hw=&hw, .tx_free=0, .ready_at=25, .delayed=4};
-    assert(rtl_xmit_pkts(&slow, packets, 4) == 4 && slow.published == 4);
-    assert(now == 25);
-    now = 0;
-    struct rtl_tx_queue bounded = {.hw=&hw, .tx_free=0, .ready_at=1000, .delayed=1, .period=1000};
-    assert(rtl_xmit_pkts(&bounded, packets, 4) == 2 && bounded.published == 2);
-    assert(now == 2000); /* progress does not restart the burst's deadline */
+    assert(rtl_xmit_pkts(&slow, packets, 4) == 0 && slow.published == 0);
+    assert(slow.clean_calls == 2 && now == 0); /* no wait for a later completion */
+    struct rtl_tx_queue drained = {.hw=&hw, .tx_free=1, .completed=1};
+    assert(rtl_xmit_pkts(&drained, packets, 4) == 2 && drained.published == 2);
+    assert(drained.clean_calls == 3 && now == 0); /* reclaim again after progress */
     struct rtl_tx_queue partial = {.hw=&hw, .tx_free=2};
     assert(rtl_xmit_pkts(&partial, packets, 4) == 2 && partial.published == 2);
     struct rtl_tx_queue empty = {.hw=&hw, .tx_free=4};
@@ -104,7 +102,7 @@ int main(void) {
     struct rte_mbuf invalid = {.nb_segs=0, .pkt_len=0};
     struct rte_mbuf *bad[1] = {&invalid};
     assert(rtl_xmit_pkts(&empty, bad, 1) == 0 && empty.published == 0);
-    puts("PASS: stale free count, mid-burst reclaim, bounded full-ring wait, delayed completion, partial burst, empty and invalid packets");
+    puts("PASS: stale free count, mid-burst reclaim, full ring returns without waiting, partial burst, empty and invalid packets");
 #endif
     return 0;
 }

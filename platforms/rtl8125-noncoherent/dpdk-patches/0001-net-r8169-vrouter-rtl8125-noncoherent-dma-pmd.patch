@@ -1086,16 +1086,15 @@
  /* PMD transmit function */
  uint16_t
  rtl_xmit_pkts(void *tx_queue, struct rte_mbuf **tx_pkts, uint16_t nb_pkts)
-@@ -1957,6 +2282,8 @@
+@@ -1957,6 +2282,7 @@
  	struct rtl_hw *hw = txq->hw;
  	struct rte_mbuf *tx_pkt;
  	uint16_t nb_tx;
-+	uint64_t deadline = 0;
 +	const uint32_t first = txq->tx_tail;
  
  	RTE_ASSERT(RTL_R8(hw, ChipCmd) & CmdTxEnb);
  
-@@ -1968,21 +2295,36 @@
+@@ -1968,21 +2294,31 @@
  	for (nb_tx = 0; nb_tx < nb_pkts; nb_tx++) {
  		tx_pkt = *tx_pkts++;
  
@@ -1103,30 +1102,25 @@
 -			break;
 -
 -		/* Check mbuf is valid */
-+		/* Check mbuf is valid before waiting for descriptor space. */
++		/* Check mbuf is valid before reclaiming descriptor space. */
  		if (tx_pkt->nb_segs == 0 || tx_pkt->pkt_len == 0 ||
  		    (tx_pkt->nb_segs > 1 && tx_pkt->next == NULL))
  			break;
  
-+		while (txq->tx_free < tx_pkt->nb_segs) {
-+			/* VPP stops retrying on a zero return. Reclaim first,
-+			 * then absorb transient backpressure within a shared
-+			 * 2 ms budget for this burst, never an unbounded wait.
++		if (txq->tx_free < tx_pkt->nb_segs) {
++			/* VPP stops retrying on a zero return, so reclaim
++			 * completed descriptors before reporting a full ring.
++			 * Never wait for the wire: a ring that is still full is
++			 * congestion, and VPP drops the rest of the burst.
 +			 */
 +			rtl_tx_clean(hw, txq);
-+			if (txq->tx_free >= tx_pkt->nb_segs)
++			if (txq->tx_free < tx_pkt->nb_segs)
 +				break;
-+			if (deadline == 0)
-+				deadline = rte_get_timer_cycles() + rte_get_timer_hz() / 500;
-+			if (rte_get_timer_cycles() >= deadline)
-+				goto done;
-+			rte_delay_us_block(5);
 +		}
 +
  		rtl_xmit_pkt(hw, txq, tx_pkt);
  	}
  
-+done:
  	rte_wmb();
  
 -	if (nb_tx > 0)

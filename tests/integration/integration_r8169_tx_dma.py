@@ -128,9 +128,10 @@ static void rtl_setup_csum_offload(struct rte_mbuf *m, uint64_t flags, uint32_t 
 static void rtl8125_ptp_patch(struct rte_mbuf *m) {
     *rte_pktmbuf_mtod(m,unsigned char *)=0x88; ptp_calls++;
 }
-static uint64_t rte_get_timer_cycles(void) { return now; }
-static uint64_t rte_get_timer_hz(void) { return 1000000; }
-static void rte_delay_us_block(unsigned us) { now+=us; }
+/* A full ring must not wait: these only advance now if the PMD waits. */
+static inline uint64_t rte_get_timer_cycles(void) { return now; }
+static inline uint64_t rte_get_timer_hz(void) { return 1000000; }
+static inline void rte_delay_us_block(unsigned us) { now+=us; }
 static void rtl_tx_clean(struct rtl_hw *h, struct rtl_tx_queue *q) {
     (void)h; clean_calls++;
     q->tx_free+=reclaimed; reclaimed=0;
@@ -224,15 +225,15 @@ int main(void) {
     reset(UINT32_MAX-3);
     mbufs[0].data_off=133; mbufs[0].data_len=1500; mbufs[0].pkt_len=1500;
     assert(rtl_xmit_pkts(&queue,packets,8)==8 && consumed==8 && queue.tx_tail==4);
-    /* Partial burst on invalid input or descriptor timeout must still publish. */
+    /* Partial burst on invalid input or a full ring must still publish. */
     reset(0); mbufs[1].nb_segs=0;
     assert(rtl_xmit_pkts(&queue,packets,8)==1 && consumed==1 && !pending_count);
     reset(0); queue.tx_free=2;
-    assert(rtl_xmit_pkts(&queue,packets,8)==2 && consumed==2 && now==2000);
+    assert(rtl_xmit_pkts(&queue,packets,8)==2 && consumed==2 && now==0);
     reset(0); queue.tx_free=0;
-    assert(rtl_xmit_pkts(&queue,packets,8)==0 && now==2000 && !fences && !doorbells);
+    assert(rtl_xmit_pkts(&queue,packets,8)==0 && now==0 && !fences && !doorbells);
     reset(0); queue.tx_free=0; external_ready_at=25; external_completions=2;
-    assert(rtl_xmit_pkts(&queue,packets,2)==2 && now==25 && consumed==2);
+    assert(rtl_xmit_pkts(&queue,packets,2)==0 && now==0 && !consumed && !doorbells);
     reset(0);
     assert(rtl_xmit_pkts(&queue,packets,0)==0 && !fences && !doorbells);
     mbufs[0].pkt_len=0;
@@ -242,7 +243,7 @@ int main(void) {
     assert(rtl_xmit_pkts(&queue,packets,8)==8 && !fences && !desc_lines && !data_lines);
     reset(0); hw.EnableTxNoClose=0;
     assert(rtl_xmit_pkts(&queue,packets,8)==8 && fences==16 && desc_lines==8);
-    puts("PASS: publication ordering, early eviction, partial lines, wrap/rollover, repeated calls, multi-segment, offloads, timeout and coherent/close paths");
+    puts("PASS: publication ordering, early eviction, partial lines, wrap/rollover, repeated calls, multi-segment, offloads, full ring and coherent/close paths");
     return 0;
 }
 '''
