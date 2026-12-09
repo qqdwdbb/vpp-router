@@ -1,4 +1,4 @@
-gso: put the pseudo-header checksum into a packet GRO merged
+gso, ip: correct pseudo-header checksum for a packet GRO merged
 
 gro_fixup_header marks the merged packet GSO with TCP checksum offload,
 and a TAP sends it with NEEDS_CSUM, but the TCP checksum field still held
@@ -11,8 +11,14 @@ offloads may not check either, so it went unnoticed; a receiver that checks
 (nebula 1.10 on the other end of a tunnel) dropped every merged segment and
 an upload from the LAN through vpp-host ran at a few kbit/s.
 
-Set the field to the pseudo-header sum over the merged length, as the TAP
-does for checksum offload of a single packet.
+Set the field to the pseudo-header sum over the merged length.
+
+ip4_pseudo_header_cksum and ip6_pseudo_header_cksum, which that uses and
+the TAP, virtio, af_packet, vhost and gso code use for checksum offload,
+fill an ip4_psh_t/ip6_psh_t field by field and read it back as u32 words.
+That breaks strict aliasing: GCC 12 at -O3 summed the zero-initialised
+words, so the result covered the addresses only, without protocol and
+length. Add the 16-bit words of the IP header directly instead.
 
 --- a/src/vnet/gso/gro_func.h
 +++ b/src/vnet/gso/gro_func.h
@@ -46,3 +52,58 @@ does for checksum offload of a single packet.
    b0->flags &= ~VLIB_BUFFER_IS_TRACED;
  }
  
+--- a/src/vnet/ip/ip_psh_cksum.h
++++ b/src/vnet/ip/ip_psh_cksum.h
+@@ -29,27 +29,39 @@
+ STATIC_ASSERT (sizeof (ip4_psh_t) == 12, "ipv4 pseudo header is 12B");
+ STATIC_ASSERT (sizeof (ip6_psh_t) == 40, "ipv6 pseudo header is 40B");
+ 
++/*
++ * The pseudo-header sums are added up from 16-bit words of the IP header
++ * itself. Filling an ip4_psh_t/ip6_psh_t field by field and reading it back
++ * as u32 words breaks strict aliasing: GCC 12 at -O3 kept the zeroed words,
++ * so the sum left out protocol and length and every checksum completed
++ * from it (NEEDS_CSUM on a TAP, GSO) was wrong.
++ */
+ static_always_inline u16
++ip_psh_cksum_fold (u32 sum)
++{
++  sum = (sum & 0xffff) + (sum >> 16);
++  sum = (sum & 0xffff) + (sum >> 16);
++  return sum;
++}
++
++static_always_inline u16
+ ip4_pseudo_header_cksum (ip4_header_t *ip4)
+ {
+-  ip4_psh_t psh = { 0 };
+-  psh.src = ip4->src_address;
+-  psh.dst = ip4->dst_address;
+-  psh.proto = ip4->protocol;
+-  psh.l4len = clib_host_to_net_u16 (clib_net_to_host_u16 (ip4->length) -
+-				    sizeof (ip4_header_t));
+-  return ~(clib_ip_csum ((u8 *) &psh, sizeof (ip4_psh_t)));
++  u32 sum = (u32) ip4->src_address.as_u16[0] + ip4->src_address.as_u16[1] +
++	    ip4->dst_address.as_u16[0] + ip4->dst_address.as_u16[1] +
++	    clib_host_to_net_u16 (ip4->protocol) +
++	    clib_host_to_net_u16 (clib_net_to_host_u16 (ip4->length) -
++				  sizeof (ip4_header_t));
++  return ip_psh_cksum_fold (sum);
+ }
+ 
+ static_always_inline u16
+ ip6_pseudo_header_cksum (ip6_header_t *ip6)
+ {
+-  ip6_psh_t psh = { 0 };
+-  psh.src = ip6->src_address;
+-  psh.dst = ip6->dst_address;
+-  psh.l4len = ip6->payload_length;
+-  psh.proto = clib_host_to_net_u32 ((u32) ip6->protocol);
+-  return ~(clib_ip_csum ((u8 *) &psh, sizeof (ip6_psh_t)));
++  u32 sum = (u32) ip6->payload_length + clib_host_to_net_u16 (ip6->protocol);
++  for (int i = 0; i < 8; i++)
++    sum += (u32) ip6->src_address.as_u16[i] + ip6->dst_address.as_u16[i];
++  return ip_psh_cksum_fold (sum);
+ }
+ 
+ #endif /* included_ip_psh_cksum_h */

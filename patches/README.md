@@ -164,8 +164,13 @@ NEEDS_CSUM；按约定这时 TCP 校验和字段里应是伪首部的和，Linux
 从它算出每段的校验和。字段里原来留着第一段的完整校验和，于是合并包分出的每一段校验和都是错的。Linux 本机
 接收信任未完成的校验和，对端开了卸载的 tun 也可能不查，一直没暴露；会校验的接收方（隧道另一端的 nebula
 1.10）丢掉所有合并过的段，2026-12-09 从 LAN 经 vpp-host 进 nebula 上传只有几 kbit/s，对端
-`InCsumErrors` 一直涨。现在按合并后的长度写入伪首部的和，和 TAP 对单个包做校验和卸载时一样。同样只改
-`gso/gro_func.h`，在 0056 之上。
+`InCsumErrors` 一直涨。现在按合并后的长度写入伪首部的和。
+
+0057 同时修了 `ip/ip_psh_cksum.h` 的 `ip4_pseudo_header_cksum` 和 `ip6_pseudo_header_cksum`：它们按字段填一个
+`ip4_psh_t`/`ip6_psh_t`，再当成 u32 数组读回来求和，违反严格别名规则；GCC 12 在 `-O3` 下读到的是初始化时的
+零，结果只含源地址和目的地址，没有协议号和长度（R6S 上实测合并包的字段恒为地址之和）。TAP、virtio、
+af_packet、vhost、gso 做校验和卸载时都用它。现在直接把 IP 首部的 16 位字段相加。要重编包含这两个头文件的
+目标：libvnet（virtio、pg、gso）、tap_plugin、af_packet_plugin，用到的话还有 cnat 和 vhost。
 
 VPP 0037（NAT44-ED）和 0038（NAT44-EI）让 NAT 正确改写"校验和未完成"的包。TAP 打开
 `csum-offload` 或 `gso` 时，Linux 自己发出的 TCP/UDP 带 `NEEDS_CSUM` 进入 VPP，L4 校验和
