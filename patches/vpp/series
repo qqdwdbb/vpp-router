@@ -53,3 +53,4 @@
 0054-dhcp6-pd-skip-non-ra-interfaces.patch
 0055-dhcp6-pd-ignore-replies-without-prefixes.patch
 0056-gro-no-gso-for-a-lone-packet.patch
+0057-gro-pseudo-header-checksum.patch

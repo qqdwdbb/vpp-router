@@ -1,0 +1,48 @@
+gso: put the pseudo-header checksum into a packet GRO merged
+
+gro_fixup_header marks the merged packet GSO with TCP checksum offload,
+and a TAP sends it with NEEDS_CSUM, but the TCP checksum field still held
+the first segment's full checksum. NEEDS_CSUM (and GSO) means the field
+holds the pseudo-header sum, from which Linux, or whoever segments later
+(a tun with offloads, such as nebula), completes each segment's checksum.
+Every segment of a merged packet therefore went out with a wrong checksum.
+Local delivery in Linux trusts a partial checksum and a tun peer with
+offloads may not check either, so it went unnoticed; a receiver that checks
+(nebula 1.10 on the other end of a tunnel) dropped every merged segment and
+an upload from the LAN through vpp-host ran at a few kbit/s.
+
+Set the field to the pseudo-header sum over the merged length, as the TAP
+does for checksum offload of a single packet.
+
+--- a/src/vnet/gso/gro_func.h
++++ b/src/vnet/gso/gro_func.h
+@@ -12,6 +12,7 @@
+ #include <vnet/ip/ip4.h>
+ #include <vnet/ip/ip6.h>
+ #include <vnet/ip/ip6_inlines.h>
++#include <vnet/ip/ip_psh_cksum.h>
+ #include <vnet/udp/udp_packet.h>
+ #include <vnet/tcp/tcp_packet.h>
+ #include <vnet/vnet.h>
+@@ -422,6 +423,21 @@
+   vnet_buffer (b0)->l4_hdr_offset = (u8 *) tcp0 - b0->data;
+   vnet_buffer2 (b0)->gso_l4_hdr_sz = tcp_header_bytes (tcp0);
+   tcp0->ack_number = ack_number;
++
++  /*
++   * The merged packet leaves with its TCP checksum still to be done (GSO,
++   * and NEEDS_CSUM on a TAP), so the field must hold the pseudo-header sum
++   * over the new length, as the TAP's own checksum offload sets it. It held
++   * the first segment's full checksum: Linux and whoever segments after it
++   * (a tun with offloads) start from that and every segment goes out with a
++   * wrong checksum, dropped by any receiver that checks.
++   */
++  if (gho0.gho_flags & GHO_F_IP4)
++    tcp0->checksum = ip4_pseudo_header_cksum (
++      (ip4_header_t *) (vlib_buffer_get_current (b0) + gho0.l3_hdr_offset));
++  else if (gho0.gho_flags & GHO_F_IP6)
++    tcp0->checksum = ip6_pseudo_header_cksum (
++      (ip6_header_t *) (vlib_buffer_get_current (b0) + gho0.l3_hdr_offset));
+   b0->flags &= ~VLIB_BUFFER_IS_TRACED;
+ }
+ 

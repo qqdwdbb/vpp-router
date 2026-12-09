@@ -159,6 +159,14 @@ gso_size 的包，凡是 Linux 要软件分段的地方（cake 默认的 split-g
 现在没有和别的包合并过的包原样发出。改的是头文件 `gso/gro_func.h`，要重编 libvnet（virtio、pg）和
 tap_plugin。
 
+VPP 0057 让 GRO 合并出的包带上伪首部校验和。合并后的包标成 GSO、TCP 校验和由下游补算，TAP 发出时带
+NEEDS_CSUM；按约定这时 TCP 校验和字段里应是伪首部的和，Linux 或之后分段的一方（开了卸载的 tun，如 nebula）
+从它算出每段的校验和。字段里原来留着第一段的完整校验和，于是合并包分出的每一段校验和都是错的。Linux 本机
+接收信任未完成的校验和，对端开了卸载的 tun 也可能不查，一直没暴露；会校验的接收方（隧道另一端的 nebula
+1.10）丢掉所有合并过的段，2026-12-09 从 LAN 经 vpp-host 进 nebula 上传只有几 kbit/s，对端
+`InCsumErrors` 一直涨。现在按合并后的长度写入伪首部的和，和 TAP 对单个包做校验和卸载时一样。同样只改
+`gso/gro_func.h`，在 0056 之上。
+
 VPP 0037（NAT44-ED）和 0038（NAT44-EI）让 NAT 正确改写"校验和未完成"的包。TAP 打开
 `csum-offload` 或 `gso` 时，Linux 自己发出的 TCP/UDP 带 `NEEDS_CSUM` 进入 VPP，L4 校验和
 字段里只有伪首部的和（未取反），由下一个 TAP 或网卡补全。NAT 原来把它当完整校验和做增量
