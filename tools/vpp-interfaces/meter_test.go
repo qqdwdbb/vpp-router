@@ -283,3 +283,23 @@ func TestMeterWithoutABridgeUsesTheGatewayInterface(t *testing.T) {
 		t.Fatalf("%v %+v %v", err, status, vpp.in)
 	}
 }
+
+func TestMeterSavesStateOnlyOnChange(t *testing.T) {
+	m, _, _ := meterSetup(t)
+	m.Reconcile()
+	before, err := os.Stat(m.opts.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Nothing changed: the minute's reconcile leaves the file alone (a write replaces it).
+	m.Reconcile()
+	if after, err := os.Stat(m.opts.State); err != nil || !os.SameFile(before, after) {
+		t.Fatalf("state rewritten without a change: %v", err)
+	}
+	if _, err := m.Set(true, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if state := read(t, m.opts.State); !strings.Contains(state, `"enabled": true`) {
+		t.Fatalf("change not saved: %s", state)
+	}
+}

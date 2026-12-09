@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -473,6 +474,11 @@ func (m *Meter) save() error {
 	data, err := marshalIndent(m.st)
 	if err != nil {
 		return err
+	}
+	// Reconcile saves every minute; rewrite only on a change, as each write is synced to
+	// storage that may be an SD card.
+	if old, err := os.ReadFile(m.opts.State); err == nil && bytes.Equal(old, data) {
+		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(m.opts.State), 0o700); err != nil {
 		return err
