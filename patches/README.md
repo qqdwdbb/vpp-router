@@ -150,6 +150,15 @@ VPP 0055 让 DHCPv6-PD 客户端忽略不含前缀的 Advertise 和 Reply（RFC 
 Advertise 不采用；既没有前缀、IA_PD 也不是 NoPrefixAvail 的 Reply 也不采用。2026-12-08 一台 VPP 路由器
 接在另一台的 LAN 上，向上一台的 vpp-router-sync 要前缀（`ipv6.downstream_pd`）时发现，只改 dhcp_plugin。
 
+VPP 0056 让 GRO 冲刷时不给单独一个包打 GSO 标记。`gro_fixup_header` 原来给每个冲刷出去的流都打 GSO，
+gso_size 取第一个 buffer 的载荷；流里只有一个包时（超时冲刷，或后一个包接不上），发出去的就是 gso_size
+等于整个载荷的 GSO 包。开了 `gso` 的 TAP 把它写进 virtio 头交给 Linux，`tcp_gso_segment` 不接受不长于
+gso_size 的包，凡是 Linux 要软件分段的地方（cake 默认的 split-gso，或不支持 TSO 的设备）都会丢掉它。
+不带 PSH 的批量数据段会先留着等合并，单独到达的多半是重传：上传途中 TAP 之后丢了一段，之后每次重传都再被
+丢掉，连接一直卡到超时。2026-12-09 从 LAN 经 vpp-host 进 nebula 隧道（cake）上传时发现，下载正常。
+现在没有和别的包合并过的包原样发出。改的是头文件 `gso/gro_func.h`，要重编 libvnet（virtio、pg）和
+tap_plugin。
+
 VPP 0037（NAT44-ED）和 0038（NAT44-EI）让 NAT 正确改写"校验和未完成"的包。TAP 打开
 `csum-offload` 或 `gso` 时，Linux 自己发出的 TCP/UDP 带 `NEEDS_CSUM` 进入 VPP，L4 校验和
 字段里只有伪首部的和（未取反），由下一个 TAP 或网卡补全。NAT 原来把它当完整校验和做增量
