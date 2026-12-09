@@ -127,6 +127,22 @@ grep -F 'netns exec test-ipsec sh -c echo 2 >/proc/sys/net/ipv4/conf/wan0.100/ar
 ''')
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_post_does_not_wait_for_ipsec_that_router_sync_follows(self):
+        # vpp-router-sync starts after this unit and renames the namespace interface to the
+        # current WAN (PPPoE); waiting here could only time out and delay every dependent unit.
+        body = '''
+VPPCTL=true; IPSEC=1; HOST_CIDR=; RX_MODE=polling; MAINPID=$$
+log(){ :; }; intr_fifo(){ :; }
+ipsec_ns(){ echo "wait $1"; return 1; }
+mkdir -p "$CONF"
+{ post; echo "rc $?"; }
+echo '{"ipsec": {"command": ["vpp-router-ctl", "ipsec"]}}' >"$CONF/router-sync.json"
+{ post; echo "rc $?"; }
+'''
+        result = self.run_shell(['post'], body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(), ['wait', '30', 'rc', '0', 'wait', '0', 'rc', '0'])
+
     def test_build_refuses_silently_disabled_stack_traces(self):
         result = self.run_shell(['build_vpp'], '''
 ARCH=x86_64; VPP_TAG=v26.06; VPP_LIBDIR_REL=lib/vpp-router; JOBS=1

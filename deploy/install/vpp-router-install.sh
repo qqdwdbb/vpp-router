@@ -2933,8 +2933,12 @@ post() {
 	if [ "${SYSTEM_CPUS+x}" = x ]; then isolate_workers || return 1; fi
 	# 不看 RX_MODE：面板（系统页）可以在运行时把网卡改成中断收包
 	intr_fifo || true
-	# WAN 用 DHCP 时地址可能还没拿到；失败不影响 VPP，地址到了以后执行 vpp-router-ctl ipsec
-	[ "${IPSEC:-0}" = 1 ] && { ipsec_ns 30 || true; }
+	# WAN 用 DHCP 时地址可能还没拿到；失败不影响 VPP，地址到了以后执行 vpp-router-ctl ipsec。
+	# vpp-router-sync 配了 ipsec 时由它跟随 WAN 重做（它在本服务启动完成后才启动，WAN 换成 PPPoE 后
+	# 命名空间里的接口也要它来改名），这里只试一次：等待只会让每次启动空等 30 秒，依赖本服务的都跟着晚起
+	if [ "${IPSEC:-0}" = 1 ]; then
+		if grep -q '"ipsec"' "$CONF/router-sync.json" 2>/dev/null; then ipsec_ns 0 || true; else ipsec_ns 30 || true; fi
+	fi
 	[ -n "$HOST_CIDR" ] || return 0
 	for i in $(seq 60); do [ -e "/sys/class/net/$HOST_TAP" ] && break; sleep 0.5; done
 	[ -e "/sys/class/net/$HOST_TAP" ] || { log "没有出现 $HOST_TAP"; return 1; }
