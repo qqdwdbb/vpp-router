@@ -6,19 +6,119 @@ import ipaddress
 import json
 from pathlib import Path
 import re
+import socket as _socket
 import subprocess
+import threading
 import time
 
 NAME = re.compile(r'[A-Za-z0-9_.-]{1,40}\Z')
 # Seconds between full reconciles while nothing changes.
 RESYNC = 300
 
+# One persistent VPP CLI connection instead of a vppctl per command: a copy
+# of deploy/sync/routersync/vppcli.py (this script is installed on its own).
+IAC, SB, SE, TTYPE = 255, 250, 240, 24
+TTYPE_REPLY = bytes([IAC, SB, TTYPE, 0]) + b'vppctl' + bytes([IAC, SE])
+
+
+def strip_telnet(data):
+    """Drop the server's telnet negotiation (sent before the first output)."""
+    if IAC not in data:
+        return data
+    out, i = bytearray(), 0
+    while i < len(data):
+        if data[i] != IAC:
+            out.append(data[i])
+            i += 1
+        elif i + 1 < len(data) and data[i + 1] == SB:
+            end = data.find(bytes([IAC, SE]), i + 2)
+            i = len(data) if end < 0 else end + 2
+        else:
+            i += 3
+    return bytes(out)
+
+
+class Cli:
+    """Callable: cli(command) -> output text. Reconnects after VPP restarts."""
+
+    def __init__(self, path, timeout=5):
+        self.path, self.timeout = path, timeout
+        self.sock = None
+        self.lock = threading.Lock()
+
+    def close(self):
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+            self.sock = None
+
+    def _connect(self):
+        sock = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        try:
+            sock.connect(self.path)
+            sock.sendall(TTYPE_REPLY)
+        except OSError:
+            sock.close()
+            raise
+        self.sock = sock
+
+    def _exchange(self, line, received):
+        self.sock.sendall(line)
+        chunks = []
+        while True:
+            data = self.sock.recv(65536)
+            if not data:
+                raise ConnectionError('VPP closed the CLI connection')
+            received[0] = True
+            end = data.find(b'\0')
+            if end < 0:
+                chunks.append(data)
+                continue
+            chunks.append(data[:end])
+            if data[end + 1:].strip(b'\0'):
+                raise ConnectionError('unexpected data after a VPP CLI response')
+            text = strip_telnet(b''.join(chunks)).decode(errors='replace')
+            return text.replace('\r\n', '\n').replace('\r', '\n')
+
+    def __call__(self, command):
+        if '\n' in command or '\0' in command:
+            raise ValueError('one VPP CLI command per call')
+        line = command.encode() + b'\n'
+        with self.lock:
+            reused = self.sock is not None
+            if not reused:
+                self._connect()
+            received = [False]
+            try:
+                return self._exchange(line, received)
+            except OSError as exc:
+                self.close()
+                # A connection kept from before a VPP restart fails without
+                # any response: the command never ran, so send it once more.
+                # Not after a timeout: VPP may still be running it.
+                if not reused or received[0] or isinstance(exc, TimeoutError):
+                    raise
+            self._connect()
+            try:
+                return self._exchange(line, [False])
+            except OSError:
+                self.close()
+                raise
+
+
+CONNECTIONS = {}
+
 def command(socket, text):
-    p = subprocess.run(['vppctl', '-s', socket, text], check=True,
-                       capture_output=True, text=True, timeout=15)
-    if re.search(r'unknown input|failed|invalid|cannot', p.stdout, re.I):
-        raise RuntimeError(p.stdout.strip())
-    return p.stdout
+    connection = CONNECTIONS.get(socket)
+    if connection is None:
+        connection = CONNECTIONS[socket] = Cli(socket, timeout=15)
+    output = connection(text)
+    if re.search(r'unknown input|failed|invalid|cannot', output, re.I):
+        raise RuntimeError(output.strip())
+    return output
 
 def rules(policy, addresses):
     via = ipaddress.ip_address(policy['via'])

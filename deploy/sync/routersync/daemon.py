@@ -18,7 +18,7 @@ import sys
 import threading
 import time
 
-from . import config as configuration, migrate, snapshot as snap
+from . import config as configuration, migrate, snapshot as snap, vppcli
 from .delegation import Delegation
 from .gso import GsoFeature
 from .ipsec import IpsecEndpoint
@@ -152,12 +152,12 @@ class Daemon:
 
 
 def vpp_cli(socket):
+    connection = vppcli.Cli(socket, timeout=5)
     def cli(command):
-        result = subprocess.run(['vppctl', '-s', socket, command],
-                                capture_output=True, text=True, timeout=5)
-        if result.returncode or re.search(r'unknown input|failed|error:|invalid', result.stdout, re.I):
+        output = connection(command)
+        if re.search(r'unknown input|failed|error:|invalid', output, re.I):
             raise RuntimeError('VPP operation failed')
-        return result.stdout
+        return output
     return cli
 
 
