@@ -1,0 +1,78 @@
+tap: run the refill retry process only while a refill is pending
+
+tap-refill-retry (0005) woke every 10 ms on the main thread, whether or
+not any RX queue had a failed refill, so an idle main thread was woken 100
+times a second. Now the RX node signals the process when refill_pending
+goes from 0 to 1; the process sleeps on that event and polls every 10 ms
+only while a queue is still pending. A queue of an admin-down interface
+keeps it polling, since its flag stays set and no new signal would come
+when the interface is brought up.
+
+--- a/src/plugins/tap/rx_node.c
++++ b/src/plugins/tap/rx_node.c
+@@ -26,6 +26,8 @@
+     TAP_RX_N_ERROR,
+ } tap_rx_error_t;
+ 
++extern vlib_node_registration_t tap_refill_retry_node;
++
+ static_always_inline void
+ tap_refill_vring (vlib_main_t *vm, tap_rxq_t *rxq, u32 node_index)
+ {
+@@ -61,7 +63,12 @@
+ 			n_refill - n_slots);
+       if (n_slots == 0)
+         {
+-          __atomic_store_n (&rxq->refill_pending, 1, __ATOMIC_RELEASE);
++          /* Wake the retry process only on the 0 -> 1 edge; it keeps
++           * polling on its own while any queue stays pending. */
++          if (__atomic_exchange_n (&rxq->refill_pending, 1,
++                                   __ATOMIC_ACQ_REL) == 0)
++            vlib_process_signal_event_mt (vm, tap_refill_retry_node.index,
++                                          0, 0);
+           return;
+         }
+     }
+@@ -429,24 +436,39 @@
+ /* A drained interrupt queue cannot produce another completion interrupt.
+  * Retry only failed refills; the owning worker remains the sole ring writer.
+  * Main-thread interface mutations cannot interleave with this process scan.
++ * The process sleeps until a refill fails (the worker signals the 0 -> 1
++ * edge of refill_pending) and polls every 10 ms only while a queue is
++ * pending, so an idle main thread is not woken 100 times a second.
+  */
+ static uword
+ tap_refill_retry_process (vlib_main_t *vm, vlib_node_runtime_t *node,
+                           vlib_frame_t *frame)
+ {
+   vnet_main_t *vnm = vnet_get_main ();
++  int pending = 0;
+   while (1)
+     {
++      if (!pending)
++        vlib_process_wait_for_event (vm);
+       vlib_process_suspend (vm, 0.01);
++      /* Drain before scanning: a signal sent after this point belongs to a
++       * flag the scan below sees, or wakes the next wait. */
++      vlib_process_get_events (vm, 0);
++      pending = 0;
+       tap_if_t *tif;
+       pool_foreach (tif, tap_main.interfaces)
+         {
+-          if (!tif->admin_up)
+-            continue;
+           tap_rxq_t *rxq;
+           vec_foreach (rxq, tif->rx_queues)
+             if (__atomic_load_n (&rxq->refill_pending, __ATOMIC_ACQUIRE))
+-              vnet_hw_if_rx_queue_set_int_pending (vnm, rxq->queue_index);
++              {
++                /* Keep polling for an admin-down queue too: its flag
++                 * stays set, so no new signal would come when it is up. */
++                pending = 1;
++                if (tif->admin_up)
++                  vnet_hw_if_rx_queue_set_int_pending (vnm,
++                                                       rxq->queue_index);
++              }
+         }
+     }
+   return 0;

@@ -1,0 +1,27 @@
+vlib: round the file-poll timeout up to whole milliseconds
+
+vlib_file_poll() turns the time to the first process timer (10 us ticks)
+into the epoll timeout by dividing down to milliseconds. A timer due in
+less than 1 ms becomes a zero timeout, so the thread polls epoll without
+sleeping until the timer expires. The main thread runs two processes that
+wake every 10 ms (wg-timer-manager, and tap-refill-retry from 0005), so an
+idle main thread spun for up to a millisecond before each wake-up: about
+300k main loops a second and 10-20% of a CPU on an R6S and an i5 router
+with no traffic. Round up instead; a timer then fires at most 1 ms late.
+
+--- a/src/vlib/file.c
++++ b/src/vlib/file.c
+@@ -189,7 +189,12 @@
+ 
+   if (ticks != TW_SLOTS_PER_RING)
+     {
+-      timeout_ms = (int) (ticks / ((u32) VLIB_TW_TICKS_PER_SECOND / 1000));
++      /* Round up: a timer due in less than 1 ms must not turn into a zero
++       * timeout, or the thread spins until it expires. Two 10 ms process
++       * timers kept an idle main thread at 10-20% CPU that way. Waking up
++       * to 1 ms late is within what the 10 ms process timers tolerate. */
++      u32 ticks_per_ms = (u32) VLIB_TW_TICKS_PER_SECOND / 1000;
++      timeout_ms = (int) ((ticks + ticks_per_ms - 1) / ticks_per_ms);
+       timeout_ms = clib_min (timeout_ms, max_timeout_ms);
+     }
+   else
