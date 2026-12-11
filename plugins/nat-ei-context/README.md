@@ -204,8 +204,8 @@ table five entries long on a WAN chain, so the value 4 seen in the original cras
 is a valid slot. context-exit therefore also compares the cursor with its own
 position on the TX interface's current chain, computed once per TX change within a
 frame. A mismatch drops the packet and counts `cursor-mismatch`. A chain containing
-the node twice, from enabling both the output chain and a context on one interface,
-has no unique position and falls back to the range check.
+the node twice has no unique position and falls back to the range check; since
+2026-12-12 the commands no longer create one (see below).
 
 A few packets in flight during a chain change are dropped; this is expected. The
 check treats the symptom of crossing a reconfiguration, and does not stop packets
@@ -248,4 +248,42 @@ installer-input plugin SHA-256
 `7aaec95afbeba00ff08b3b451e9e6604e3172539402fca3a2599b3b824d857fa`. The previous
 plugin, inputs and recovery generation are archived on the device under
 `history/context-cursor-20261103T062107Z-ef7ea2`.
+
+### Per-packet cost (2026-12-12)
+
+Profiled on the reference RK3588 board (one A55 worker at 1.8 GHz, TCP upload at
+saturation, about 2.26 Gbit/s): context-exit took about 830 ns of the 4.65 us each
+packet cost, the largest single node. Two causes:
+
+- Every packet called `vnet_feature_is_enabled ("ip4-output",
+  "nat-ei-context-exit", tx)`, which hashes both names and walks the interface's
+  feature list. The result is now cached with the cursor position and redone
+  only when the TX interface changes within a frame.
+- `nat44 ei output-chain X` and `nat44 ei context X Y` each enabled the exit
+  feature, and VPP adds a second entry for a feature enabled twice, so every
+  packet on X ran context-exit twice and the cursor check was off there. Both
+  commands now enable the exit only when it is missing, and `context ... del`
+  keeps it while the output chain is set (the output chain has no del form).
+
+Deployed on the reference board on 2026-12-12 (plugin SHA-256 `59307bfb…`, built
+in the installer's tree; the previous `2e980fc0…` matched that tree's unmodified
+build byte for byte). The WAN VLAN with output chain and context went from two exit
+entries to one; no `cursor-mismatch` or `invalid-next-index` after full-load runs.
+TCP upload through NAT, 4 streams, A55 worker frequency pinned:
+
+| A55 frequency | Before | After |
+|---|---|---|
+| 1008 MHz | 1273 Mbit/s | 1471 Mbit/s |
+| 1200 MHz | 1477 Mbit/s | 1786 Mbit/s |
+| 1416 MHz | 1692 Mbit/s | 2255 Mbit/s |
+| 1608 MHz | 1982 Mbit/s | 2306 Mbit/s (line rate) |
+| 1800 MHz | 2273 Mbit/s | 2314 Mbit/s (line rate) |
+
+context-exit now runs once per packet at about 75 ns (scaled to 1.8 GHz), and a
+packet costs about 3.8 us instead of 4.65 us.
+
+`tests/unit/test_nat_ei_context_next.py` (`per-tx-lookups`) checks the lookup
+count; `tests/integration/integration_nat44_ei.py --chain-and-context` checks the
+single entry, `context ... del` and re-adding, translation through the shared
+exit, and that no packet is counted as `cursor-mismatch`.
 

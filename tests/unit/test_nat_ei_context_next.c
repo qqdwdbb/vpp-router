@@ -58,11 +58,16 @@ typedef struct
 
 static u32 workers, warnings, dropped, queued[VLIB_FRAME_SIZE];
 static int exit_enabled = 1;
+static u32 enabled_calls, cursor_calls, disabled_tx = ~0u;
 static int vnet_feature_is_enabled (const char *arc, const char *feature, u32 tx)
-{ (void) arc; (void) feature; (void) tx; return exit_enabled; }
+{
+  (void) arc; (void) feature;
+  enabled_calls++;
+  return tx == disabled_tx ? 0 : exit_enabled;
+}
 static u32 logged_next, logged_config, expected_cursor = ~0u, mismatches;
 static u32 context_exit_cursor (u32 tx, u32 node_index)
-{ (void) tx; (void) node_index; return expected_cursor; }
+{ (void) tx; (void) node_index; cursor_calls++; return expected_cursor; }
 static u32 context_values[] = { ~0u, ~0u, 101 };
 static u32 *contexts = context_values;
 
@@ -183,6 +188,8 @@ static void init (vlib_main_t *vm, vlib_node_runtime_t *node,
       vm->buffers[i].current_config_index = 100;
     }
   dropped = warnings = mismatches = 0;
+  enabled_calls = cursor_calls = 0;
+  disabled_tx = ~0u;
   expected_cursor = ~0u;
   return_enabled = return_out2in_enabled = 0;
   last_fq = ~0u;
@@ -209,6 +216,26 @@ int main (int argc, char **argv)
       context_exit (&vm, &node, &frame);
       assert (queued[0] == 1 && !dropped && !warnings);
       assert (vm.buffers[0].consumed == 0);
+    }
+  else if (!strcmp (argv[1], "per-tx-lookups"))
+    {
+      /* The feature lookups run once per TX change in a frame, not per packet. */
+      u32 tx[] = { 2, 2, 0, 0, 2, 2 };
+      init (&vm, &node, &frame, &ei_context_exit_node, ARRAY_LEN (tx));
+      disabled_tx = 0;
+      for (u32 i = 0; i < ARRAY_LEN (tx); i++)
+        {
+          vm.buffers[i].opaque.sw_if_index[VLIB_TX] = tx[i];
+          vm.buffers[i].feature_next[0] = 3;
+        }
+      context_exit (&vm, &node, &frame);
+      assert (enabled_calls == 3 && cursor_calls == 2);
+      for (u32 i = 0; i < ARRAY_LEN (tx); i++)
+        {
+          assert (queued[i] == (tx[i] ? 3 : 1));
+          assert (vm.buffers[i].consumed == (tx[i] ? 1 : 0));
+        }
+      assert (!dropped && !warnings);
     }
   else if (!strcmp (argv[1], "full-frame"))
     {

@@ -21,7 +21,9 @@ def run(*args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--plugin-path', default='/usr/lib/x86_64-linux-gnu/vpp_plugins')
-    parser.add_argument('--workers', type=int, choices=(0, 2), default=0)
+    parser.add_argument('--workers', type=int, choices=(0, 1, 2), default=0)
+    parser.add_argument('--chain-and-context', action='store_true',
+                        help='also enable the output chain on the context egress (tap3103)')
     parser.add_argument('--wan-identity', choices=('none','address','ports'), default='none')
     parser.add_argument('--nat-sessions', type=int, default=4096)
     parser.add_argument('--port-rollback-check', action='store_true')
@@ -65,6 +67,7 @@ def main():
                 'set interface nat44 ei out tap3103 output-feature',
                 f'nat44 ei add address {wan_pool} tenant-vrf 0',
                 'nat44 ei add address 10.250.2.1 tenant-vrf 101',
+                *(['nat44 ei output-chain tap3103'] if args.chain_and_context else []),
                 'nat44 ei context tap3103 loop101',
                 'ip route add 198.18.0.1/32 via 10.250.1.2 tap3102',
                 'ip route add 198.18.0.3/32 via 10.250.1.2 tap3102',
@@ -113,7 +116,7 @@ api-segment {{ prefix ei-test }}
 socksvr {{ socket-name {runtime}/api.sock }}
 statseg {{ socket-name {runtime}/stats.sock }}
 buffers {{ buffers-per-numa 8192 page-size 4k }}
-{'cpu { main-core 4 corelist-workers 5-6 }' if args.workers else ''}
+{f'cpu {{ main-core 4 corelist-workers {"5-6" if args.workers == 2 else "5"} }}' if args.workers else ''}
 plugins {{ path {args.plugin_path}
 plugin default {{ disable }}
 plugin tap_plugin.so {{ enable }}
@@ -442,6 +445,23 @@ except TimeoutError:
                         run('ip', 'netns', 'exec', names[0], 'ping', '-I', source, '-c', '2', '-W', '2', address)
                         code = f'import http.client,json; c=http.client.HTTPConnection("{address}",40001,timeout=3,source_address=("{source}",0)); c.request("GET","/"); data=json.loads(c.getresponse().read()); assert data[0]=="{expected}",data; c.close(); print("PASS TCP and ICMP", "{source}", data)'
                         print(run('ip', 'netns', 'exec', names[0], 'python3', '-c', code))
+                if args.chain_and_context:
+                    def exits():
+                        features = run('vppctl', '-s', str(runtime / 'cli.sock'), 'show interface features tap3103')
+                        return features.count('nat-ei-context-exit'), features.count('nat-ei-context-enter')
+                    # Output chain and context share one exit entry, so every
+                    # packet runs it once and its cursor check stays active.
+                    assert exits() == (1, 1), exits()
+                    run('vppctl', '-s', str(runtime / 'cli.sock'), 'nat44 ei context tap3103 loop101 del')
+                    assert exits() == (1, 0), f'the output chain must keep its exit: {exits()}'
+                    run('vppctl', '-s', str(runtime / 'cli.sock'), 'nat44 ei context tap3103 loop101')
+                    run('vppctl', '-s', str(runtime / 'cli.sock'), 'nat44 ei output-chain tap3103')
+                    assert exits() == (1, 1), exits()
+                    for source in ('10.250.0.2', '10.250.0.3'):
+                        print(run('ip', 'netns', 'exec', names[0], 'python3', '-c', client, source, wan_pool))
+                    errors = run('vppctl', '-s', str(runtime / 'cli.sock'), 'show errors')
+                    assert 'cursor-mismatch' not in errors and 'invalid-next-index' not in errors, errors
+                    print('PASS output chain and context share one exit entry; no cursor mismatches')
                 if args.reinit_nat:
                     # Exercise live pool reinitialization without restarting VPP,
                     # interfaces, namespace services or either egress context.
@@ -472,7 +492,7 @@ except TimeoutError:
                 if args.workers:
                     owners = {int(thread) for thread, count in re.findall(
                         r'thread (\d+) [^:]+: (\d+) sessions', sessions) if int(count)}
-                    assert owners == {1, 2}, f'Both workers must own sessions: {owners}'
+                    assert owners == set(range(1, args.workers + 1)), f'every worker must own sessions: {owners}'
                 print(sessions, flush=True)
     finally:
         for server in servers:

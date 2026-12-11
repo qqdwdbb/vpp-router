@@ -52,9 +52,9 @@ context_exit_cursor (u32 tx, u32 node_index)
     {
       if (f->node_index == node_index)
         {
-          /* Enabling both the output chain and a context on one interface adds
-           * this node twice. Either position is legitimate, so leave it to the
-           * range check. */
+          /* The commands keep this node once per chain; a second entry (from
+           * a hand-made feature change) has no unique position, so leave it
+           * to the range check. */
           if (expected != ~0) return ~0;
           expected = cursor;
         }
@@ -236,7 +236,11 @@ context_exit (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
   u32 thread = vm->thread_index, n_threads = vlib_num_workers () + 1;
   /* Per-frame room decision for each RX thread: 0 unknown, 1 room, 2 full. */
   u8 room[256] = {};
+  /* Per-TX lookups, redone only when the TX changes within the frame:
+   * vnet_feature_is_enabled hashes the arc and feature names, which per packet
+   * cost about a fifth of a small core's forwarding time. */
   u32 cached_tx = ~0, expected = ~0;
+  int exit_on = 0;
   vlib_get_buffers (vm, from, bufs, frame->n_vectors);
   for (u32 i = 0; i < frame->n_vectors; i++)
     {
@@ -252,10 +256,16 @@ context_exit (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
       CONTEXT_RX_THREAD (b) = 0;
       u32 next, discarded, tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
       local[n_local] = from[i];
+      if (tx != cached_tx)
+        {
+          cached_tx = tx;
+          exit_on = vnet_feature_is_enabled ("ip4-output", "nat-ei-context-exit", tx) != 0;
+          expected = exit_on ? context_exit_cursor (tx, node->node_index) : ~0;
+        }
       /* EI's output edges are redirected globally. An interface whose context
        * has not been enabled yet still finishes EI here, without an exit entry
        * in its feature string. Its pending value is a node index, not our edge. */
-      if (!vnet_feature_is_enabled ("ip4-output", "nat-ei-context-exit", tx))
+      if (!exit_on)
         {
           nexts[n_local++] = 1; /* EI's original interface-output destination. */
           continue;
@@ -265,11 +275,6 @@ context_exit (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
       /* Without handoff, EI jumps here without advancing the cursor. */
       if (!handoff) vnet_feature_next (&discarded, b);
       u32 config_index = b->current_config_index;
-      if (tx != cached_tx)
-        {
-          cached_tx = tx;
-          expected = context_exit_cursor (tx, node->node_index);
-        }
       if (PREDICT_FALSE (expected != ~0 && config_index != expected))
         {
           context_cursor_drop (vm, node, b, config_index, expected);
@@ -347,6 +352,22 @@ VNET_FEATURE_INIT (ei_context_exit_feature, static) = {
   .runs_before = VNET_FEATURES ("acl-plugin-out-ip4-fa", "tcp-mss-clamping-ip4-out", "wg4-output-tun", "interface-output"),
 };
 
+/* Interfaces with `nat44 ei output-chain`; it has no del form. */
+static uword *output_chains;
+
+/* Keep a context feature in an interface's feature string at most once.
+ * vnet_feature_enable_disable adds a duplicate entry when a feature is enabled
+ * twice: with both the output chain and a context on one interface, every
+ * packet then ran context-exit twice, and a duplicate entry also disables the
+ * cursor check. */
+static int
+context_feature_set (const char *feature, u32 sw_if_index, int enable)
+{
+  int on = vnet_feature_is_enabled ("ip4-output", feature, sw_if_index) == 1;
+  if (on == !!enable) return 0;
+  return vnet_feature_enable_disable ("ip4-output", feature, sw_if_index, enable, 0, 0);
+}
+
 static clib_error_t *
 context_command (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 {
@@ -360,8 +381,10 @@ context_command (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *c
   if (error) return error;
   vec_validate_init_empty (contexts, output, ~0);
   contexts[output] = context;
-  int rv = vnet_feature_enable_disable ("ip4-output", "nat-ei-context-enter", output, enable, 0, 0);
-  if (!rv) rv = vnet_feature_enable_disable ("ip4-output", "nat-ei-context-exit", output, enable, 0, 0);
+  int rv = context_feature_set ("nat-ei-context-enter", output, enable);
+  /* The output chain needs the exit too: keep it when only the context goes. */
+  if (!rv) rv = context_feature_set ("nat-ei-context-exit", output,
+                                     enable || clib_bitmap_get (output_chains, output));
   if (rv) return clib_error_return (0, "Unable to configure EI context (%d)", rv);
   if (!enable) contexts[output] = ~0;
   return 0;
@@ -380,8 +403,10 @@ output_chain_command (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command
     return clib_error_return (0, "Expected EI output interface");
   clib_error_t *error = wire_output_chain (vm);
   if (error) return error;
-  int rv = vnet_feature_enable_disable ("ip4-output", "nat-ei-context-exit", output, 1, 0, 0);
-  return rv ? clib_error_return (0, "Unable to configure EI output chain (%d)", rv) : 0;
+  int rv = context_feature_set ("nat-ei-context-exit", output, 1);
+  if (rv) return clib_error_return (0, "Unable to configure EI output chain (%d)", rv);
+  output_chains = clib_bitmap_set (output_chains, output, 1);
+  return 0;
 }
 VLIB_CLI_COMMAND (ei_output_chain_command, static) = {
   .path = "nat44 ei output-chain",
