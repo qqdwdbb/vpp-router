@@ -1,0 +1,93 @@
+tap: send a GSO packet that fits in one segment without GSO
+
+gro_fixup_header marks every flushed flow GSO, with gso_size set to the
+payload of its first buffer. A flow flushed while it holds one packet (at
+its timeout, or ahead of a packet that cannot be merged) thus leaves as a
+GSO packet whose gso_size equals its whole payload. The TAP passes that to
+Linux in the virtio header; tcp_gso_segment refuses a packet no longer
+than gso_size, so wherever Linux segments in software (cake with
+split-gso, the default, or a device without TSO) the packet is dropped.
+
+Bulk segments without PSH are held for merging, and a segment that arrives
+alone is most often a retransmission: once one segment of an upload is lost
+after the TAP, each retransmission is dropped again and the connection
+stalls until it times out. Seen on uploads from the LAN through vpp-host to
+a nebula tunnel with cake, while downloads were fine.
+
+Give such a packet checksum offload only, no gso_type, in the TAP's
+virtio header. The GSO mark itself must stay: the TAP TX node runs GRO on
+what it is given and skips packets marked GSO, and the flushed packet comes
+back through that node. An earlier version of this patch left the lone
+packet unmarked in gro_fixup_header instead; the TX node then held it
+again, flushed it again 10 us later, and so on forever: the packet was
+never sent and the thread holding the queue never slept.
+
+--- a/src/plugins/tap/tx_node.c
++++ b/src/plugins/tap/tx_node.c
+@@ -183,19 +183,37 @@
+ }
+ 
+ static void
+-set_gso_offsets (vlib_buffer_t *b, vnet_virtio_net_hdr_v1_t *hdr)
++set_gso_offsets (vlib_main_t *vm, vlib_buffer_t *b,
++		 vnet_virtio_net_hdr_v1_t *hdr)
+ {
+   vnet_buffer_oflags_t oflags = vnet_buffer (b)->oflags;
+   i16 l4_hdr_offset = vnet_buffer (b)->l4_hdr_offset - b->current_data;
+   typeof (b->flags) flags = b->flags;
++  u16 hdr_len = l4_hdr_offset + vnet_buffer2 (b)->gso_l4_hdr_sz;
++  u16 gso_size = vnet_buffer2 (b)->gso_size;
++
++  /*
++   * A GSO packet that fits in one segment, such as a GRO flow flushed while
++   * it held one packet, leaves as a plain packet with checksum offload.
++   * Linux refuses to segment a packet no longer than gso_size and drops it
++   * wherever it segments in software, as cake does with split-gso. Such a
++   * lone segment is most often a retransmission, so the same loss repeats
++   * until the connection dies. GRO must still mark it GSO: that is how the
++   * TX node knows a flushed packet and does not hold it again.
++   */
++  if (vlib_buffer_length_in_chain (vm, b) <= hdr_len + gso_size)
++    gso_size = 0;
+ 
+   if (flags & VNET_BUFFER_F_IS_IP4)
+     {
+       ip4_header_t *ip4;
+       hdr->flags = VIRTIO_NET_HDR_F_NEEDS_CSUM;
+-      hdr->gso_type = VIRTIO_NET_HDR_GSO_TCPV4;
+-      hdr->hdr_len = l4_hdr_offset + vnet_buffer2 (b)->gso_l4_hdr_sz;
+-      hdr->gso_size = vnet_buffer2 (b)->gso_size;
++      if (gso_size)
++	{
++	  hdr->gso_type = VIRTIO_NET_HDR_GSO_TCPV4;
++	  hdr->gso_size = gso_size;
++	}
++      hdr->hdr_len = hdr_len;
+       hdr->csum_start = l4_hdr_offset;
+       hdr->csum_offset = STRUCT_OFFSET_OF (tcp_header_t, checksum);
+       ip4 = (ip4_header_t *) (b->data + vnet_buffer (b)->l3_hdr_offset);
+@@ -209,9 +227,12 @@
+   else if (flags & VNET_BUFFER_F_IS_IP6)
+     {
+       hdr->flags = VIRTIO_NET_HDR_F_NEEDS_CSUM;
+-      hdr->gso_type = VIRTIO_NET_HDR_GSO_TCPV6;
+-      hdr->hdr_len = l4_hdr_offset + vnet_buffer2 (b)->gso_l4_hdr_sz;
+-      hdr->gso_size = vnet_buffer2 (b)->gso_size;
++      if (gso_size)
++	{
++	  hdr->gso_type = VIRTIO_NET_HDR_GSO_TCPV6;
++	  hdr->gso_size = gso_size;
++	}
++      hdr->hdr_len = hdr_len;
+       hdr->csum_start = l4_hdr_offset;
+       hdr->csum_offset = STRUCT_OFFSET_OF (tcp_header_t, checksum);
+     }
+@@ -255,7 +276,7 @@
+       if (flags & VNET_BUFFER_F_GSO)
+ 	{
+ 	  if (tif->gso_enabled)
+-	    set_gso_offsets (b, hdr);
++	    set_gso_offsets (vm, b, hdr);
+ 	  else
+ 	    {
+ 	      drop_reasons[TAP_TX_ERROR_GSO_PACKET_DROP]++;

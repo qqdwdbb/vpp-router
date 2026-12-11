@@ -52,7 +52,7 @@
 0053-dpdk-netvsc-rx-interrupts.patch
 0054-dhcp6-pd-skip-non-ra-interfaces.patch
 0055-dhcp6-pd-ignore-replies-without-prefixes.patch
-0056-gro-no-gso-for-a-lone-packet.patch
+0056-tap-gso-one-segment-without-gso.patch
 0057-gro-pseudo-header-checksum.patch
 0058-vlib-round-up-file-poll-timeout.patch
 0059-tap-refill-retry-on-demand.patch

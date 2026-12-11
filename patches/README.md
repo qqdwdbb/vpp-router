@@ -150,14 +150,17 @@ VPP 0055 让 DHCPv6-PD 客户端忽略不含前缀的 Advertise 和 Reply（RFC 
 Advertise 不采用；既没有前缀、IA_PD 也不是 NoPrefixAvail 的 Reply 也不采用。2026-12-08 一台 VPP 路由器
 接在另一台的 LAN 上，向上一台的 vpp-router-sync 要前缀（`ipv6.downstream_pd`）时发现，只改 dhcp_plugin。
 
-VPP 0056 让 GRO 冲刷时不给单独一个包打 GSO 标记。`gro_fixup_header` 原来给每个冲刷出去的流都打 GSO，
+VPP 0056 让 TAP 把只够一段的 GSO 包当普通包发出。`gro_fixup_header` 给每个冲刷出去的流都打 GSO，
 gso_size 取第一个 buffer 的载荷；流里只有一个包时（超时冲刷，或后一个包接不上），发出去的就是 gso_size
 等于整个载荷的 GSO 包。开了 `gso` 的 TAP 把它写进 virtio 头交给 Linux，`tcp_gso_segment` 不接受不长于
 gso_size 的包，凡是 Linux 要软件分段的地方（cake 默认的 split-gso，或不支持 TSO 的设备）都会丢掉它。
 不带 PSH 的批量数据段会先留着等合并，单独到达的多半是重传：上传途中 TAP 之后丢了一段，之后每次重传都再被
 丢掉，连接一直卡到超时。2026-12-09 从 LAN 经 vpp-host 进 nebula 隧道（cake）上传时发现，下载正常。
-现在没有和别的包合并过的包原样发出。改的是头文件 `gso/gro_func.h`，要重编 libvnet（virtio、pg）和
-tap_plugin。
+现在 TAP 写 virtio 头时，载荷不超过 gso_size 的 GSO 包只带校验和卸载，不带 gso_type。GSO 标记本身要留着：
+TAP 的发送节点对收到的包做 GRO，跳过已标 GSO 的包，而冲刷出来的包正是再经这个节点发出。0056 的第一版
+（2026-12-09）在 `gro_fixup_header` 里干脆不给单独的包打标记，结果发送节点又把它存回流表，10 µs 后再冲刷，
+如此往复：包永远发不出去，持有这个队列的线程也不再睡眠。2026-12-11 R6S 的 gate-tproxy TAP 上流表 16 项
+全被这样占住，worker 在几百 pps 时约 25%。只改 tap_plugin。
 
 VPP 0057 让 GRO 合并出的包带上伪首部校验和。合并后的包标成 GSO、TCP 校验和由下游补算，TAP 发出时带
 NEEDS_CSUM；按约定这时 TCP 校验和字段里应是伪首部的和，Linux 或之后分段的一方（开了卸载的 tun，如 nebula）

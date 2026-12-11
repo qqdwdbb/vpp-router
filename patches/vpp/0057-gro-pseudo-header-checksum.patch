@@ -30,7 +30,7 @@ length. Add the 16-bit words of the IP header directly instead.
  #include <vnet/udp/udp_packet.h>
  #include <vnet/tcp/tcp_packet.h>
  #include <vnet/vnet.h>
-@@ -422,6 +423,21 @@
+@@ -411,6 +412,21 @@
    vnet_buffer (b0)->l4_hdr_offset = (u8 *) tcp0 - b0->data;
    vnet_buffer2 (b0)->gso_l4_hdr_sz = tcp_header_bytes (tcp0);
    tcp0->ack_number = ack_number;
