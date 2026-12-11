@@ -2478,6 +2478,10 @@ gen_router_vpp() {
 	fi
 	tap_mac=$(stable_mac tap0)
 	echo "# 由 vpp-router-install.sh 生成于 $(date -Is)；重新运行 --config-only 会覆盖"
+	# 处理过两个以上包的一轮之后，线程要空转这么多轮才再查 epoll（可能睡眠）。VPP 默认 1024 在小核上
+	# 每次被唤醒都空转约 1 ms：R6S 几百 pps 时 worker 26% → 7%；这段时间里 TAP 和中断模式网卡的
+	# eventfd 也没人读，经 vpp-host 的 ping 3.5 → 1.1 ms。需要补丁 0022
+	echo "set file-poll busy-loops 16"
 	for i in "${SEL[@]}"; do
 		[ "${N_KIND[i]}" = afp ] && echo "create host-interface name ${N_IF[i]}"
 	done

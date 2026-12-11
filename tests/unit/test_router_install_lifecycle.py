@@ -631,6 +631,20 @@ IPV6_PD=1; gen_router_vpp
         self.assertEqual(disabled.returncode, 0, disabled.stderr)
         self.assertNotIn('dhcp6 pd client', disabled.stdout)
 
+    def test_router_vpp_shortens_the_file_poll_busy_window(self):
+        body = '''
+SEL=(0); LAN=(); N_KIND=(afp); N_IF=(eth0); V_NAME=(host-eth0)
+WAN_NIC=0; SINGLE=1; WAN_VLAN=100; LAN_VLAN=1
+LAN_CIDR=10.61.30.1/24; HOST_CIDR=; WAN_MODE=dhcp; IPV6_PD=0; IPSEC=0
+stable_mac(){ echo 02:00:00:00:00:01; }
+gen_router_vpp
+'''
+        result = self.run_shell(['gen_router_vpp'], body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines.count('set file-poll busy-loops 16'), 1)
+        self.assertLess(lines.index('set file-poll busy-loops 16'), lines.index('create host-interface name eth0'))
+
     def test_host_tap_is_a_gso_tap_only_with_the_sync_service(self):
         # vpp-router-sync gives the other interfaces feature gso; without it a GSO TAP's
         # 64 KiB segments would leave VPP uncut.
