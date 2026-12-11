@@ -24,6 +24,8 @@ var normalReasons = map[string]bool{
 
 	"checked packets": true, "existing session packets": true, "acl permit packets": true,
 	"valid input acl packets": true, "valid output acl packets": true,
+	// ip4-inacl and ip6-inacl: a miss passes (vpp-firewall's LAN filters), a hit drops.
+	"input acl misses": true,
 
 	"good ip6 local h-b-h packets": true, "ip4 source and port range check good packets": true,
 	"ipsec pkts received": true, "span incoming packets processed": true,

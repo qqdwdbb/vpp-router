@@ -130,8 +130,8 @@ func TestHostValuesContinueWhileVPPIsDown(t *testing.T) {
 
 func TestCounterClassification(t *testing.T) {
 	normal := []string{"no error", "replies_sent", "L2 input packets", "L2 flood packets", "L2 learn packets", "L2 output packets",
-		"DHCP discover packets sent", "DHCP bind success", "Extract", "ACL permit packets", "checked packets", "request_sent", "Classify hits after chain walk", "DHCPV6 packets relayed to clients"}
-	attention := []string{"unknown ethernet type", "unknown_protocol", "rpf_failure", "no translation", "blackholed packets", "ACL deny packets",
+		"DHCP discover packets sent", "DHCP bind success", "Extract", "ACL permit packets", "checked packets", "request_sent", "Classify hits after chain walk", "DHCPV6 packets relayed to clients", "input ACL misses"}
+	attention := []string{"unknown ethernet type", "unknown_protocol", "rpf_failure", "no translation", "blackholed packets", "ACL deny packets", "input ACL hits",
 		"time_expired", "L2 learn misses", "Warning: packets sent to the handoff trace node!", "DHCP packets which are too big.", "something new from a plugin"}
 	for _, reason := range normal {
 		if !isNormalCounter(reason) {
