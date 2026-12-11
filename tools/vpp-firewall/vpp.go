@@ -13,6 +13,7 @@ import (
 	"go.fd.io/govpp/api"
 	"go.fd.io/govpp/binapi/acl"
 	"go.fd.io/govpp/binapi/acl_types"
+	"go.fd.io/govpp/binapi/classify"
 	vppif "go.fd.io/govpp/binapi/interface"
 	"go.fd.io/govpp/binapi/interface_types"
 	"go.fd.io/govpp/binapi/ip"
@@ -151,6 +152,18 @@ type vppAPI interface {
 	ReplaceACL(index uint32, tag string, rules []acl_types.ACLRule) (uint32, error)
 	DeleteACL(index uint32) error
 	SetACLList(sw uint32, list aclList) error
+	// ClassifyTables reads every classify table with its sessions.
+	ClassifyTables() (map[uint32]*classifyTable, error)
+	// InputClassify gives an interface's IPv4 and IPv6 input ACL tables, noIndex for none.
+	InputClassify(sw uint32) ([2]uint32, error)
+	// AddClassifyTable adds a table matching from the IP header; a miss goes on to next.
+	AddClassifyTable(mask []byte, next uint32) (uint32, error)
+	// AddClassifySession adds a match that drops, marked lanOpaque.
+	AddClassifySession(table uint32, match []byte) error
+	DeleteClassifyTable(index uint32) error
+	SetInputClassify(sw uint32, is6 bool, table uint32, add bool) error
+	// UnicastFeatures lists an interface's ip4-unicast or ip6-unicast features in order.
+	UnicastFeatures(name string, is6 bool) ([]string, error)
 	Close()
 }
 
@@ -618,4 +631,100 @@ func (v *realVPP) SetACLList(sw uint32, list aclList) error {
 	err := v.ch.SendRequest(&acl.ACLInterfaceSetACLList{SwIfIndex: interface_types.InterfaceIndex(sw), Count: uint8(len(acls)),
 		NInput: uint8(len(list.Input)), Acls: acls}).ReceiveReply(reply)
 	return checkRetval("给接口挂 ACL", reply.Retval, err)
+}
+
+func (v *realVPP) ClassifyTables() (map[uint32]*classifyTable, error) {
+	ids := &classify.ClassifyTableIdsReply{}
+	if err := checkRetval("读取分类表", ids.Retval, v.ch.SendRequest(&classify.ClassifyTableIds{}).ReceiveReply(ids)); err != nil {
+		return nil, err
+	}
+	out := map[uint32]*classifyTable{}
+	for _, id := range ids.Ids {
+		info := &classify.ClassifyTableInfoReply{}
+		if err := checkRetval("读取分类表", info.Retval, v.ch.SendRequest(&classify.ClassifyTableInfo{TableID: id}).ReceiveReply(info)); err != nil {
+			return nil, err
+		}
+		t := &classifyTable{Index: id, Next: info.NextTableIndex, Miss: info.MissNextIndex, Skip: info.SkipNVectors,
+			Match: info.MatchNVectors, Mask: info.Mask}
+		sessions, err := dumpAll(v.ch, &classify.ClassifySessionDump{TableID: id}, func() (*classify.ClassifySessionDetails, api.Message) {
+			d := &classify.ClassifySessionDetails{}
+			return d, d
+		})
+		if err != nil {
+			return nil, fmt.Errorf("读取分类表 %d：%w", id, err)
+		}
+		for _, d := range sessions {
+			t.Sessions = append(t.Sessions, classifySession{Hit: d.HitNextIndex, Opaque: d.OpaqueIndex, Match: d.Match})
+		}
+		out[id] = t
+	}
+	return out, nil
+}
+
+func (v *realVPP) InputClassify(sw uint32) ([2]uint32, error) {
+	reply := &classify.ClassifyTableByInterfaceReply{}
+	err := v.ch.SendRequest(&classify.ClassifyTableByInterface{SwIfIndex: interface_types.InterfaceIndex(sw)}).ReceiveReply(reply)
+	return [2]uint32{reply.IP4TableID, reply.IP6TableID}, checkRetval("读取接口的分类表", reply.Retval, err)
+}
+
+func (v *realVPP) AddClassifyTable(mask []byte, next uint32) (uint32, error) {
+	reply := &classify.ClassifyAddDelTableReply{}
+	err := v.ch.SendRequest(&classify.ClassifyAddDelTable{IsAdd: true, TableIndex: noIndex, Nbuckets: lanBuckets,
+		MemorySize: lanTableMemory, MatchNVectors: uint32(len(mask) / 16), NextTableIndex: next, MissNextIndex: noIndex,
+		CurrentDataFlag: 1, MaskLen: uint32(len(mask)), Mask: mask}).ReceiveReply(reply)
+	return reply.NewTableIndex, checkRetval("添加分类表", reply.Retval, err)
+}
+
+func (v *realVPP) AddClassifySession(table uint32, match []byte) error {
+	reply := &classify.ClassifyAddDelSessionReply{}
+	err := v.ch.SendRequest(&classify.ClassifyAddDelSession{IsAdd: true, TableIndex: table, HitNextIndex: lanDeny,
+		OpaqueIndex: lanOpaque, MatchLen: uint32(len(match)), Match: match}).ReceiveReply(reply)
+	return checkRetval("添加分类规则", reply.Retval, err)
+}
+
+func (v *realVPP) DeleteClassifyTable(index uint32) error {
+	reply := &classify.ClassifyAddDelTableReply{}
+	err := v.ch.SendRequest(&classify.ClassifyAddDelTable{TableIndex: index}).ReceiveReply(reply)
+	return checkRetval("删除分类表", reply.Retval, err)
+}
+
+func (v *realVPP) SetInputClassify(sw uint32, is6 bool, table uint32, add bool) error {
+	req := &classify.InputACLSetInterface{SwIfIndex: interface_types.InterfaceIndex(sw), IP4TableIndex: table,
+		IP6TableIndex: noIndex, L2TableIndex: noIndex, IsAdd: add}
+	if is6 {
+		req.IP4TableIndex, req.IP6TableIndex = noIndex, table
+	}
+	reply := &classify.InputACLSetInterfaceReply{}
+	return checkRetval("给接口挂分类表", reply.Retval, v.ch.SendRequest(req).ReceiveReply(reply))
+}
+
+func (v *realVPP) UnicastFeatures(name string, is6 bool) ([]string, error) {
+	out, err := v.CLI("show interface features " + name)
+	if err != nil {
+		return nil, err
+	}
+	return unicastFeatures(out, is6), nil
+}
+
+// unicastFeatures reads one arc of `show interface features`: its header line, then one
+// indented feature per line until a blank line.
+func unicastFeatures(out string, is6 bool) []string {
+	arc := "ip4-unicast:"
+	if is6 {
+		arc = "ip6-unicast:"
+	}
+	var features []string
+	in := false
+	for _, line := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case trimmed == arc:
+			in = true
+		case in && trimmed == "":
+			return features
+		case in:
+			features = append(features, trimmed)
+		}
+	}
+	return features
 }

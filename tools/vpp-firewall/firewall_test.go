@@ -37,6 +37,14 @@ type fakeVPP struct {
 	default4, default6 []uint32
 	// topologies counts the two-second checks, natReads those that dumped NAT44 outside.
 	topologies, natReads int
+	// tables and inputs are classify tables and interfaces' input ACL tables (IPv4, IPv6).
+	tables    map[uint32]*classifyTable
+	inputs    map[uint32][2]uint32
+	nextTable uint32
+	// classifyReads counts classify readings; calls counts only changes.
+	classifyReads int
+	// features is every interface's ip4-unicast and ip6-unicast order with an input ACL.
+	features []string
 }
 
 func (f *fakeVPP) Topology(nat bool) (*vppState, error) {
@@ -59,9 +67,110 @@ func newFake() *fakeVPP {
 			{Index: 2, Name: "port0.100", Addrs: []netip.Prefix{netip.MustParsePrefix("10.61.10.3/24"), netip.MustParsePrefix("2001:db8:70::23/64"), netip.MustParsePrefix("fe80::1/64")}},
 			{Index: 3, Name: "wg100", Addrs: []netip.Prefix{netip.MustParsePrefix("10.62.10.1/24")}},
 		},
-		outside: []uint32{2},
-		lists:   map[uint32]aclList{},
+		outside:  []uint32{2},
+		lists:    map[uint32]aclList{},
+		tables:   map[uint32]*classifyTable{},
+		inputs:   map[uint32][2]uint32{},
+		features: []string{"acl-plugin-in-ip4-fa", "ip4-inacl", "nat44-ei-in2out", "dns-intercept-ip4", "abf-input-ip4"},
 	}
+}
+
+func (f *fakeVPP) ClassifyTables() (map[uint32]*classifyTable, error) {
+	f.classifyReads++
+	out := map[uint32]*classifyTable{}
+	for index, t := range f.tables {
+		c := *t
+		c.Sessions = slices.Clone(t.Sessions)
+		out[index] = &c
+	}
+	return out, nil
+}
+
+func (f *fakeVPP) InputClassify(sw uint32) ([2]uint32, error) {
+	f.classifyReads++
+	if heads, ok := f.inputs[sw]; ok {
+		return heads, nil
+	}
+	return [2]uint32{noIndex, noIndex}, nil
+}
+
+func (f *fakeVPP) AddClassifyTable(mask []byte, next uint32) (uint32, error) {
+	f.calls++
+	if len(mask)%16 != 0 {
+		return 0, errors.New("mask length")
+	}
+	index := f.nextTable
+	f.nextTable++
+	f.tables[index] = &classifyTable{Index: index, Next: next, Miss: noIndex, Match: uint32(len(mask) / 16), Mask: slices.Clone(mask)}
+	return index, nil
+}
+
+func (f *fakeVPP) AddClassifySession(table uint32, match []byte) error {
+	f.calls++
+	t := f.tables[table]
+	if t == nil || len(match) != len(t.Mask) {
+		return errors.New("no such table or match length")
+	}
+	t.Sessions = append(t.Sessions, classifySession{Hit: lanDeny, Opaque: lanOpaque, Match: slices.Clone(match)})
+	return nil
+}
+
+func (f *fakeVPP) DeleteClassifyTable(index uint32) error {
+	f.calls++
+	if f.tables[index] == nil {
+		return errors.New("no such table")
+	}
+	delete(f.tables, index)
+	return nil
+}
+
+// SetInputClassify keeps VPP's quirks: adding over a bound table does nothing, and removing
+// needs the bound table.
+func (f *fakeVPP) SetInputClassify(sw uint32, is6 bool, table uint32, add bool) error {
+	f.calls++
+	family := 0
+	if is6 {
+		family = 1
+	}
+	heads, ok := f.inputs[sw]
+	if !ok {
+		heads = [2]uint32{noIndex, noIndex}
+	}
+	switch {
+	case f.tables[table] == nil:
+		return errors.New("no such table")
+	case add && heads[family] != noIndex:
+		return nil
+	case !add && heads[family] != table:
+		return errors.New("not bound")
+	case add:
+		heads[family] = table
+	default:
+		heads[family] = noIndex
+	}
+	f.inputs[sw] = heads
+	return nil
+}
+
+func (f *fakeVPP) UnicastFeatures(name string, is6 bool) ([]string, error) {
+	if !is6 {
+		return slices.Clone(f.features), nil
+	}
+	var out []string
+	for _, feature := range f.features {
+		out = append(out, strings.ReplaceAll(feature, "ip4", "ip6"))
+	}
+	return out, nil
+}
+
+// bound gives the tables in the chain an interface has for one family.
+func (f *fakeVPP) bound(t *testing.T, sw uint32, family int) []*classifyTable {
+	t.Helper()
+	heads, ok := f.inputs[sw]
+	if !ok {
+		return nil
+	}
+	return chain(f.tables, heads[family])
 }
 
 // wireguard adds an identity mapping the way vpp-wireguard's CLI does: no tag.
@@ -189,6 +298,7 @@ func (f *fakeVPP) Close() {}
 // restart is VPP starting again: it keeps nothing of what was added at run time.
 func (f *fakeVPP) restart() {
 	f.mappings, f.acls, f.lists, f.nextACL = nil, nil, map[uint32]aclList{}, 0
+	f.tables, f.inputs, f.nextTable = map[uint32]*classifyTable{}, map[uint32][2]uint32{}, 0
 }
 
 func (f *fakeVPP) aclByTag(tag string) *aclEntry {
@@ -403,11 +513,14 @@ func TestPeriodicCheckAndPageSkipStaticDumps(t *testing.T) {
 	s.topology, s.natOutside, s.natAt = st.topology(), st.NATOutside, now
 	s.mu.Unlock()
 	// The periodic check: no static dump, nothing re-added, the ACL kept up.
-	reads, statics, calls := f.reads, f.staticReads, f.calls
+	reads, statics, calls, classify := f.reads, f.staticReads, f.calls, f.classifyReads
 	now = now.Add(checkEvery)
 	s.tick(now)
 	if f.reads == reads || f.staticReads != statics || f.calls != calls {
 		t.Fatalf("check: %d reads, %d static dumps, %d calls", f.reads-reads, f.staticReads-statics, f.calls-calls)
+	}
+	if f.classifyReads != classify {
+		t.Fatal("the periodic check read classify tables without LAN filters")
 	}
 	// A mapping someone removed by hand is not put back by it either; a VPP restart does that.
 	f.mappings = f.mappings[2:]
