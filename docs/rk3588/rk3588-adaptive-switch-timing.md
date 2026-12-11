@@ -14,6 +14,8 @@ vlib 每次调度 adaptive 输入节点后看上一个统计窗口（128 轮主�
 
 窗口按轮数而不是时间计。轮询时一轮不到 1 µs，128 轮约 150 µs；中断态下线程大部分时间在睡，
 一次唤醒只跑一两轮，同样 128 轮可能是几毫秒。
+每次唤醒实际跑几轮还取决于 `set file-poll busy-loops`（0022），所以切换点也随它变，
+实际转发负载下的数据见[实际 NAT 转发负载与 busy-loops](#实际-nat-转发负载与-busy-loops2026-12-12)。
 
 ## 方法
 
@@ -292,3 +294,131 @@ VPP 重启验证：停止 VPP 后把请求下限改回 408 MHz，再启动 VPP�
 同日部署到 RK3588 开发板：先不打补丁重编 libvnet，`.text`、`.rodata`、`.data`、`.eh_frame` 与已装文件相同，
 再打 0046 重编，由一次性脱离运行的部署脚本替换并重启 VPP（失败则回退），重启后 3 秒健康检查通过。
 之后重复 lan0、wan0 设为 polling 再按 lan0、wan0 设回 adaptive，dpdk-input 回到中断态，worker 约 2%。
+
+## 实际 NAT 转发负载与 busy-loops（2026-12-12）
+
+上面的结果用的是在开发板上终结的测试帧，cpu2 定在 1.8 GHz。这次测的是经 NAT 实际转发的流量。
+
+配置：单 worker 在 A55 cpu2，governor 是 schedutil（有负载时在 1.8 GHz）；DPDK 只剩一个口（单臂，LAN 未打标签进
+桥、WAN 是 VLAN 100 子接口），单 RX 队列，adaptive；NAT44-EI，带 ACL、ABF 等平时的全部功能；`busy-loops 16`。
+测试机从局域网侧用 iperf3 发往 WAN 侧的一个网络命名空间（同一张网卡的 VLAN 100 子接口），所以每个包都进出
+同一个 2.5G 口，经过 bridge、BVI、NAT 后从 WAN 子接口发出。每档跑 13–16 秒，取中间 7–8 秒，记 worker 线程的
+CPU（`/proc` 的 utime+stime）、dpdk-input 每秒调用次数（`show runtime` 两次快照之差，不清零）和主循环
+每秒轮数（tap-pre-input 每轮调用一次）。
+
+### 均匀间隔的 64B UDP
+
+| 输入 | worker CPU | dpdk-input 调用/秒 | 状态 |
+|---|---|---|---|
+| 背景（约 200 pps） | 4.5% | 约 600 | 中断 |
+| 2 / 5 / 7 kpps | 29% / 56% / 66% | 约等于包数 | 中断，偶尔短暂进轮询 |
+| 10 kpps | 88% | 1.2 万 | 中断为主 |
+| 11 kpps | 93% | 2.6 万 | 切换增多 |
+| 12 kpps | 96% | 15 万 | 大部分时间轮询 |
+| 13–200 kpps | 100% | 23 万（13 kpps）→ 1.3 万（200 kpps） | 一直轮询 |
+
+所以实际转发时，均匀小包在约 12–13 kpps 就一直轮询，比前面终结流量的 50 kpps 低得多。按 1500 字节换算约 150 Mbps，
+但这是最坏情况，见下面的 TCP。轮询时每轮约 4.3 µs，负载越高每轮越慢，调用次数随之下降。
+
+### 真实 TCP
+
+TCP 按批到达（一次唤醒约取 30 个包），worker 大部分时间仍在中断态：
+
+| TCP 经 NAT | worker CPU（busy-loops 16） | worker CPU（busy-loops 1） |
+|---|---|---|
+| 20 / 50 / 100 Mbps | 7–8% / 10–11% / 14% | 7% / 8–9% / 11–12% |
+| 200 Mbps | 24–25% | 19% |
+| 400 Mbps | 43–45% | 34–35% |
+| 1000 Mbps | 94–95% | 87–88% |
+| 1500 Mbps | 102%（轮询） | 102% |
+
+各档经开发板的 ping（每 10 ms 一个）平均 0.29–0.38 ms，两种设置没有差别。
+
+### 中断态每个包的开销和 busy-loops
+
+5 kpps 时 worker 56% CPU，约 100 µs 一个包。拆开看（用户态 45%、内核 11%，每秒约 4.8k 次主动切换，即每个包睡一次）：
+
+- `show runtime` 里 dpdk-input 在中断态显示约 87 µs 一次，这是统计假象：主循环在 `vlib_file_poll()`（epoll 睡眠）
+  之前取 `cpu_time_now`，醒来后第一个调度的节点把睡眠时间也算进去了。中断态下不要拿 dpdk-input 的 clocks 当开销。
+- 真正的开销在主循环：每个包要跑约 20 轮（busy-loops 16 时），每轮约 5 µs（检查 frame queue、定时器等），
+  加上一个包走完全部节点约 30 µs（每帧只有一个包时，每个节点的固定开销占大头），再加上 epoll 和唤醒的内核时间。
+- 单 worker 时 NAT44-EI 仍经 frame queue 把每个包交接给自己（`num_workers > 0` 就用 handoff 节点，NAT44-ED
+  是 `> 1`），`show errors` 里的 "same worker" 就是这个。它会多一次 frame queue 来回和几轮主循环，开销不大。
+- busy-loops 不是每个包都触发：判断"忙"用的是上一轮最大的帧（`internal_node_last_vectors_per_main_loop`），
+  单个包不算忙；额外的轮数主要来自 frame queue、屏障释放后 1 ms 和 adaptive 短暂进入轮询。
+
+实测每次唤醒的轮数和 CPU：
+
+| 条件 | 主循环轮/秒 | 唤醒/秒 | 轮/唤醒 | worker CPU |
+|---|---|---|---|---|
+| busy-loops 16，背景 | 2.1 万 | 330 | 62 | 8% |
+| busy-loops 16，2 kpps | 4.3 万 | 2.1k | 21 | 27% |
+| busy-loops 1，背景 | 0.96 万 | 230 | 42 | 4% |
+| busy-loops 1，2 kpps | 1.7 万 | 2.1k | 8 | 22% |
+
+切换规则数的是 128 轮，所以切换点跟每次唤醒跑几轮有关。busy-loops 16 时 128 轮约是 6 次唤醒，要 10 个包就得
+包成批到达，这在约 12 kpps 时出现。busy-loops 1 时 128 轮约是 16 次唤醒，2 kpps 也会频繁短暂进入轮询
+（dpdk-input 调用从 2.8k/秒增加到 8.4k/秒），但每次唤醒更省，总 CPU 仍然更低。均匀 UDP 下 busy-loops 1、4、16 的切换点
+都在 12–15 kpps：
+
+| 均匀 64B UDP | busy-loops 16 | busy-loops 4 | busy-loops 1 |
+|---|---|---|---|
+| 2 kpps | 28% | 23% | 21% |
+| 5 kpps | 56% | 46% | 40% |
+| 10 kpps | 88% | 74% | 71% |
+| 15 / 20 kpps | 100% | 100% | 100% |
+
+64B UDP 不限速时三种设置的饱和吞吐都约 320 kpps（每种只测了一次）。
+
+busy-loops 1 的代价：轮询时每两轮就调一次 `epoll_wait(0)`（16 时约每 17 轮一次），接近饱和时余量会少一点，
+但没测出差别；中断和轮询之间切换更频繁，每次切回中断都要重新武装 r8169 的一次性中断；一批包处理完后线程更快睡下，
+紧接着来的包要多一次唤醒（ping 平均值没有变化，p99 没有测）。这个值是全局的，主线程也用它。改动只需
+`set file-poll busy-loops 1`，2026-12-12 起在开发板上临时运行观察，安装器默认仍为 16。
+
+### TCP 跑满 2.5G 需要的 CPU 频率
+
+同样的路径（测试机主命名空间 → 开发板 bridge、NAT → WAN 子接口 → 测试机上 VLAN 100 子接口所在的命名空间），
+4 条 TCP 流不限速，每档 15 秒。把 worker 所在调频组（A55 cpu0–3）的 `scaling_min_freq` 和 `scaling_max_freq`
+固定成同一频率，测完恢复 schedutil、1.2–1.8 GHz。`busy-loops 1`。
+
+| A55 频率 | 上传（LAN→WAN） | 下载（WAN→LAN） |
+|---|---|---|
+| 1008 MHz | 1273 Mbps | 1782 Mbps |
+| 1200 MHz | 1477 Mbps | 2183 Mbps |
+| 1416 MHz | 1692 Mbps | 2285 Mbps |
+| 1608 MHz | 1982 Mbps | 2303 Mbps |
+| 1800 MHz | 2273 Mbps | 2314 Mbps |
+
+每档 worker 都是 100%，开发板的 rx missed、drops 不变，TCP 每 15 秒几千次重传（饱和时的正常拥塞反应）。
+
+- 上传每档都受 CPU 限制，吞吐和频率几乎成正比，约 1.26 Mbps/MHz。按线速约 2.31 Gbps 算需要约 1.83 GHz，
+  A55 最高 1.8 GHz，差约 2%。上传方向要经过 LAN 侧的 ACL、ABF、NAT in2out 和 context 节点，每包更贵。
+- 下载约 1.4 GHz 起基本到线速，1.2 GHz 时约 94%。
+- 1.8 GHz 上传时 `busy-loops 16` 和 `1` 各测两次，2271–2283 Mbps，没有差别。
+
+单臂接法下进出都走同一个 2.5G 口（全双工），这里的线速指一个方向。结果是单个源 IP、4 条流、MTU 1500；
+连接更多或规则更复杂时会更低。
+
+按节点统计，上传饱和时每包约 4.65 µs，最大的一项是 nat-ei-context-exit（约 830 ns）：每个包都按名字查一次
+feature 是否启用，而且 WAN 子接口上同时开了 output-chain 和 context，这个节点在特性链里出现两次。
+同日修复插件（见 [nat-ei-context](../../plugins/nat-ei-context/README.md#per-packet-cost-2026-12-12)）后重测上传：
+
+| A55 频率 | 修复前 | 修复后 |
+|---|---|---|
+| 1008 MHz | 1273 Mbps | 1471 Mbps |
+| 1200 MHz | 1477 Mbps | 1786 Mbps |
+| 1416 MHz | 1692 Mbps | 2255 Mbps |
+| 1608 MHz | 1982 Mbps | 2306 Mbps（线速） |
+| 1800 MHz | 2273 Mbps | 2314 Mbps（线速） |
+
+修复后上传约 1.5 GHz 就能跑满，A55 不必换到 A76；下载在 1.8 / 1.6 GHz 仍为线速（2318 / 2312 Mbps）。
+
+### 丢包核对
+
+低于饱和的各档开发板都没有丢包：wan0 的 rx missed、tx-error、drops 和 `show errors` 里的丢弃计数都不变。
+
+- iperf3 UDP 报的 0.006–0.3% 丢包全部在收端：命名空间里 `UdpRcvbufErrors` 的增量和 iperf3 的丢包数完全相同。
+- TCP 在 1–1.5 Gbps 时每 13 秒有 0–165 次重传，busy-loops 1、4、16 之间没有稳定差别，开发板上也没有对应的丢包；
+  最可能在交换机：测试机 10G 口突发进开发板的 2.5G 口，流控关闭。
+- 注意 iperf3 `-b 0` 表示不限速：一次脚本把 0 kpps 算成 `-b 0`，对开发板满速发了 3 次各 14 秒，
+  转发约 320 kpps、丢 25%，其间经开发板的 ping 约 4 ms。上面的饱和吞吐就来自这几次。
