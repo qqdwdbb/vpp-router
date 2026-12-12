@@ -14,6 +14,11 @@ LOG = logging.getLogger('vpp-router-sync')
 # finite lifetime down from the time it is configured and logs a BUG when it would advertise
 # valid 0, so the command is issued again every deprecate_refresh_seconds with at most
 # DEPRECATED_VALID, which clients cap at two hours anyway (RFC 4862 5.5.3 e).
+#
+# Only the latest few: every redial brings a new prefix, and clients hold a limited number
+# (macOS 16 prefixes, Linux 16 addresses per interface, two or more to a prefix). With that
+# many old ones announced they ignore the new one and have no IPv6 at all.
+DEPRECATED_KEEP = 4
 
 
 def consumed(prefixes, addresses, interface, group):
@@ -162,16 +167,18 @@ class Prefixes:
             active = {}
         # Remove expired publications before introducing the new pool.
         refresh = self.config.get('deprecate_refresh_seconds', DEPRECATE_REFRESH_SECONDS)
-        for prefix in list(self.managed):
-            if prefix in active:
-                continue
+        old = [prefix for prefix in self.managed if prefix not in active]
+        # One not withdrawn yet is withdrawn below, at now: it is the latest.
+        old.sort(key=lambda prefix: self.managed[prefix]['since']
+                 if self.managed[prefix]['phase'] == 'withdrawing' else now, reverse=True)
+        for position, prefix in enumerate(old):
             state = self.managed[prefix]
             if state['phase'] != 'withdrawing' or 'until' not in state:
                 # A withdrawal an older version started has no end yet: it gets one now.
                 state = self.withdrawal(state, now)
                 self.managed[prefix] = state
                 self.published.pop(prefix, None)
-            if now >= state['until']:
+            if now >= state['until'] or position >= DEPRECATED_KEEP:
                 self.cli(f"ip6 nd {self.config['lan_interface']} no prefix {prefix}")
                 del self.managed[prefix]
                 continue

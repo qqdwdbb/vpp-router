@@ -442,6 +442,20 @@ class WithdrawalTests(unittest.TestCase):
         publisher.sync(10)
         self.assertEqual(publisher.prefixes.managed['2001:db8:1::/64']['until'], 30)
 
+    def test_only_the_latest_old_prefixes_are_announced(self):
+        # Clients hold 16 prefixes: many redials in a day must not crowd out the new one.
+        self.config.update(deprecate_seconds=10000, deprecate_max_seconds=10000)
+        publisher = self.published()
+        for number in range(2, 9):
+            self.network = f'2001:db8:{number:x}::'
+            publisher.sync(number * 10)
+            publisher.sync(number * 10 + 6)
+        self.assertEqual({p for p, state in publisher.prefixes.managed.items() if state['phase'] == 'withdrawing'},
+                         {f'2001:db8:{number}::/64' for number in (4, 5, 6, 7)})
+        self.assertEqual(publisher.prefixes.managed['2001:db8:8::/64']['phase'], 'active')
+        removed = [c.split()[-1] for c in self.commands if ' no prefix ' in c]
+        self.assertEqual(removed, [f'2001:db8:{number}::/64' for number in (1, 2, 3)])
+
     def test_vpp_restart_announces_it_again_and_keeps_the_end(self):
         publisher = self.published()
         self.network = '2001:db8:2::'

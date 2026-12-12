@@ -31,6 +31,8 @@ dnsmasq 或 strongSwan。
   旧前缀做源地址，而运营商已经不再路由它。客户端按前缀更新地址的 lifetime，不管 RA 来自哪个路由器，所以
   VPP 的 RA 也废弃从 dnsmasq 学到的地址；dnsmasq 2.90 自己不会持续宣告废弃的前缀（只在 vpp-host 的地址
   消失时短暂发一次），它也不会再把它宣告成首选：vpp-host 的地址同样被 VPP 的 RA 废弃了。
+- 只宣告最近撤销的 4 个旧前缀，更早的直接删除 PIO：每次重拨都换前缀，而客户端容量有限（macOS 每接口 16 个前缀，
+  Linux 每接口 16 个地址，一个前缀至少占两个），旧前缀太多时客户端会忽略新前缀，IPv6 全断。
 - VPP 把写明的有限 lifetime 从配置时起倒数，到 0 时记 BUG 日志，所以撤销期间每
   `deprecate_refresh_seconds`（默认 30 分钟）重新下发一次，valid 最多 7200 秒（客户端反正只接受把 valid
   降到 2 小时，RFC 4862 5.5.3 e），撤销期结束后删除 PIO。
