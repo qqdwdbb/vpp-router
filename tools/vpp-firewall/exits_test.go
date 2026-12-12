@@ -30,6 +30,7 @@ type fakeEI struct {
 	sessions   map[string]bool // "addr proto port": a dynamic session holding the port
 	after      map[string]func()
 	calls      []string
+	dumps      int // NATMaps calls
 	nextIndex  uint32
 }
 
@@ -145,6 +146,7 @@ func (f *fakeEI) CLI(command string) (string, error) {
 }
 
 func (f *fakeEI) NATMaps() ([]natMap, error) {
+	f.dumps++
 	var out []natMap
 	for _, m := range f.maps {
 		if m.ExternalIf != noIndex {
@@ -500,6 +502,45 @@ func TestExitReleaseRestoresForwardTable(t *testing.T) {
 				t.Fatal("table 100 left behind")
 			}
 		})
+	}
+}
+
+// Listing the mappings stops VPP's workers, so the periodic check does not. A forward another
+// program adds in the default table is moved once a reading made for another reason shows it.
+func TestExitsPeriodicCheckDoesNotListMappings(t *testing.T) {
+	f, r := twoExits(), reconciler(t)
+	run, now := fileStamp{Ino: 1}, time.Unix(1000, 0)
+	f.sync(t, r, run, now)
+	addr := netip.MustParseAddr("198.51.100.7")
+	late := forward(noIndex, 6000, "10.0.0.8")
+	late.ExternalIP = addr
+	if err := f.SetNATMap(late, true); err != nil {
+		t.Fatal(err)
+	}
+	f.dumps = 0
+	for i := 1; i <= 100; i++ {
+		f.sync(t, r, run, now.Add(time.Duration(i)*watchEvery))
+	}
+	if f.dumps != 0 {
+		t.Fatalf("%d mapping dumps while nothing changed", f.dumps)
+	}
+	seen := func(vrf uint32) []mapping {
+		return []mapping{{Identity: true, Proto: protoUDP, ExternalPort: 500, ExternalIf: noIndex, ExternalIP: addr},
+			{Proto: protoTCP, ExternalPort: 6000, ExternalIf: noIndex, ExternalIP: addr, VRF: vrf}}
+	}
+	later := now.Add(101 * watchEvery)
+	r.checkTables(seen(100))
+	if f.sync(t, r, run, later) || f.dumps != 0 {
+		t.Fatal("a mapping in its exit's table is no reason to list them")
+	}
+	r.checkTables(seen(0))
+	if !f.sync(t, r, run, later) {
+		t.Fatal("not moved")
+	}
+	for _, m := range f.maps {
+		if m.ExternalPort == 6000 && m.VRF != 100 {
+			t.Fatalf("still in table %d", m.VRF)
+		}
 	}
 }
 

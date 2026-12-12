@@ -207,6 +207,9 @@ func (s *Service) remember(st *vppState) {
 	}
 	s.staticsAt = s.now()
 	s.staticsRun, _ = s.stamp(s.opts.APISocket)
+	if s.exits != nil && s.staticsRun == s.exits.run {
+		s.exits.checkTables(s.statics)
+	}
 }
 
 // State reads VPP and describes the firewall.

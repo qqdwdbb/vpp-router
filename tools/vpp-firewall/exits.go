@@ -235,7 +235,8 @@ func (r *exitsReconciler) sync(v exitsVPP, run fileStamp, names map[uint32]strin
 		exits, addrs[name] = append(exits, name), firstUsable(list)
 	}
 	signature := fmt.Sprint(exits, addrs, wireguard, r.exclude)
-	if signature == r.signature && now.Sub(r.checked) < exitsCheckEvery {
+	fresh := signature != r.signature
+	if !fresh && now.Sub(r.checked) < exitsCheckEvery {
 		return false, nil
 	}
 	for _, name := range exits {
@@ -292,10 +293,14 @@ func (r *exitsReconciler) sync(v exitsVPP, run fileStamp, names map[uint32]strin
 			}
 		}
 	}
-	rebound, err := w.rebindMappings(r.owned)
-	changed = changed || rebound
-	if err != nil {
-		errs = append(errs, err)
+	// The periodic check leaves the mappings alone: listing them stops the workers for
+	// milliseconds (2000 mappings: 7-10 ms on an A55). See checkTables.
+	if fresh || changed {
+		rebound, err := w.rebindMappings(r.owned)
+		changed = changed || rebound
+		if err != nil {
+			errs = append(errs, err)
+		}
 	}
 	r.save()
 	r.view = ExitsView{Status: "single", Unmanaged: unmanaged, Exits: map[string]ExitView{}}
@@ -553,6 +558,28 @@ func (w *exitsWork) add(m natMap, addr netip.Addr) error {
 	return w.v.SetNATMap(m, true)
 }
 
+// misplaced tells whether a mapping resolved to addr is the exit's but not in its table.
+func (o *ownedExit) misplaced(addr netip.Addr, vrf uint32) bool {
+	return o.Context && o.Address.IsValid() && addr == o.Address && vrf != o.Table
+}
+
+// checkTables has the next sync rebind the mappings when a full reading, made for another
+// reason, shows one in the wrong table. The firewall writes its own in the right one; this is
+// for those other programs add.
+func (r *exitsReconciler) checkTables(maps []mapping) {
+	for _, m := range maps {
+		if m.Identity || m.ExternalIf != noIndex {
+			continue
+		}
+		for _, o := range r.owned {
+			if o.misplaced(m.ExternalIP, m.VRF) {
+				r.signature = ""
+				return
+			}
+		}
+	}
+}
+
 // rebindMappings puts resolved forwards in the table their exit selects before EI's
 // in2out lookup. Otherwise an inbound session in table 0 and its reply in table N are
 // different sessions, and the reply takes a dynamic source port. Identity mappings
@@ -571,7 +598,7 @@ func (w *exitsWork) rebindMappings(owned map[string]*ownedExit) (bool, error) {
 			continue
 		}
 		for _, o := range owned {
-			if !o.Context || !o.Address.IsValid() || m.ExternalIP != o.Address || m.VRF == o.Table {
+			if !o.misplaced(m.ExternalIP, m.VRF) {
 				continue
 			}
 			if err := w.rebindMapping(m, o.Table); err != nil {
