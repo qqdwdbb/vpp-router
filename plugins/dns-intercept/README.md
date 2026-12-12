@@ -4,7 +4,8 @@ Steers client TCP/UDP to one destination port (53 by default) into a separate
 FIB table. It replaces the ABF policy that `deploy/dns-intercept` used on the
 LAN interface: ABF ran a full ACL match on every IPv4/IPv6 packet of that
 interface, while this feature reads only the L4 protocol and destination port
-of a packet and passes everything else on.
+of a packet and passes everything else on. Gate (`tools/vpp-egress-gate`) uses it
+for `hijack_vpp` when it is loaded, and ABF otherwise.
 
 ```
 dns intercept <interface> ip4|ip6 table <id> [port <n>] src <prefix>...
@@ -19,6 +20,11 @@ its source nor its destination is exempt. Steered packets get the table as
 their lookup FIB and go straight to `ip4-lookup`/`ip6-lookup`, as an ABF match
 leaves the arc. The table is created if missing and locked while configured;
 routes in it (normally a default route to the resolver) are added separately.
+Delete those routes before the table: VPP frees a table with its API routes still
+in it, and the next table in that slot then drops what is sent to it.
+
+It runs after the input ACLs (`acl-plugin-in-ip4-fa`, `ip4-inacl` and the IPv6
+ones), so a filter on the interface still sees the queries, and before ABF.
 
 Non-first IPv4 fragments and IPv6 packets whose first next header is not TCP
 or UDP have no readable port and are never steered. The `steered to intercept

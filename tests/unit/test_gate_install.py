@@ -100,7 +100,7 @@ class StatedConfigurationTests(unittest.TestCase):
     VPP = ('eth2.100 (up):\n  L3 10.61.20.253/24\nloop10 (up):\n  L3 10.61.50.2/24\n'
            'loop200 (up):\n  L3 10.61.30.1/24\n  L3 fd99:77::1/64\nwg7 (up):\n  L3 10.62.30.2/24\nlocal0 (dn):\n')
 
-    def generate(self, answers=None, links=(), vpp=None, proxy=('', ''), **flags):
+    def generate(self, answers=None, links=(), vpp=None, proxy=('', ''), replies=None, **flags):
         """Runs generate_config. Without answers there is no terminal, as in a script. The
         proxy answers come last, after the exits, and take the defaults unless given."""
         module = installer()
@@ -116,6 +116,7 @@ class StatedConfigurationTests(unittest.TestCase):
             startup.write_text(self.STARTUP)
             outputs = {'systemctl show': f'{{ argv[]=/usr/bin/vpp -c {startup} ; }}',
                        'vppctl -s /run/x.sock show interface addr': self.VPP if vpp is None else vpp,
+                       **{f'vppctl -s /run/x.sock {k}': v for k, v in (replies or {}).items()},
                        'vppctl': '', 'ip -j addr': json.dumps(list(links))}
             module.run = lambda *a: next(v for k, v in outputs.items() if ' '.join(a).startswith(k))
             options = {'vpp_service': 'n1-vpp.service', 'lan_prefix': None, 'upstream': None, 'vpp_exit': None, 'linux_exit': None,
@@ -328,11 +329,23 @@ class StatedConfigurationTests(unittest.TestCase):
         (document, _, _, _), prompts = self.generate(['10.61.30.0/24', '10.61.20.2', '', '', ''], lan)
         self.assertEqual(document['hijack_vpp'], [{'interface': 'loop200', 'via': ['10.61.30.2'], 'sources': ['10.61.30.0/24']}])
         explained = ''.join(prompts)
-        for text in ('8.8.8.8', '本机 LAN', 'DoH、DoT', 'acl、abf', 'ACL 匹配', '不再起作用', '[Y/n]'):
+        for text in ('8.8.8.8', '本机 LAN', 'DoH、DoT', 'dns_intercept', 'acl、abf', 'ACL 匹配', '不再起作用', '[Y/n]'):
             self.assertIn(text, explained)
         (document, _, _, notes), _ = self.generate(['10.61.30.0/24', '10.61.20.2', 'maybe', 'n', '', ''], lan)
         self.assertNotIn('hijack_vpp', document)
         self.assertIn('不会', notes[-1])
+
+    def test_public_dns_needs_dns_intercept_or_abf(self):
+        lan = [self.address('n1-lan', '10.61.30.2')]
+        unknown = 'show: unknown input'
+        for plugin, abf, works in ((True, True, True), (True, False, True), (False, True, True), (False, False, False)):
+            with self.subTest(dns_intercept=plugin, abf=abf):
+                replies = {'show dns intercept': '' if plugin else unknown, 'show abf policy': '' if abf else unknown}
+                (document, _, _, notes), _ = self.generate(
+                    None, lan, replies=replies, lan_prefix=['10.61.30.0/24'], upstream='10.61.20.2', hijack_public_dns=True)
+                self.assertIn('hijack_vpp', document)
+                self.assertEqual('没有加载' in notes[-1], not works, notes[-1])
+                self.assertEqual('都会经过 Gate' in notes[-1], works, notes[-1])
 
     def test_dns_sent_to_this_machine_always_goes_through_gate(self):
         lan = [self.address('n1-lan', '10.61.30.2')]

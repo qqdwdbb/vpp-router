@@ -96,10 +96,10 @@ DNS；脚本不会自行选择一个公网 DNS。已有 Gate 配置不会被重�
 "hijack_interfaces": ["lan0"]
 ```
 
-发到这些接口的 53 端口查询（TCP 和 UDP）会被重定向到本机缓存解析器的 53 端口，客户端不用改设置。`listen` 列出接口的所有全局地址，因为重定向的目标是内核选的入接口地址。这些地址是生成时的快照，变化后要手动更新 `listen`。同时生成 `hijack_vpp`（比如 `[{"interface": "loop0", "via": ["10.61.30.2"], "sources": ["10.61.30.0/24"]}]`）：VPP 用 ACL 和 ABF 把这些客户端发往任意地址的 53 端口查询先送到 Linux，再由上面的规则交给 dnsmasq，缓存未命中后才交给 Gate，所以手动设置了公网 DNS 的客户端也会经过 Gate。这一项是可选的：脚本先说明作用和限制（客户端自选的 DNS 不再起作用、DoH/DoT 不受影响、LAN 客户端的每个包多一次 ACL 匹配），再询问，回车即开启；不开启时不写 `hijack_vpp`，发到本机的查询仍然经过 Gate。回包的来源地址由 conntrack 还原。这需要两个条件，不满足时 Gate 照常运行，`install.py` 和日志（`DNS sent elsewhere is not going through Gate`）会提示，这时只有发给 Linux 的查询经过 Gate：
+发到这些接口的 53 端口查询（TCP 和 UDP）会被重定向到本机缓存解析器的 53 端口，客户端不用改设置。`listen` 列出接口的所有全局地址，因为重定向的目标是内核选的入接口地址。这些地址是生成时的快照，变化后要手动更新 `listen`。同时生成 `hijack_vpp`（比如 `[{"interface": "loop0", "via": ["10.61.30.2"], "sources": ["10.61.30.0/24"]}]`）：VPP 把这些客户端发往任意地址的 53 端口查询先送到 Linux，再由上面的规则交给 dnsmasq，缓存未命中后才交给 Gate，所以手动设置了公网 DNS 的客户端也会经过 Gate。这一项是可选的：脚本先说明作用和限制（客户端自选的 DNS 不再起作用、DoH/DoT 不受影响、VPP 没有 `dns_intercept` 插件时 LAN 客户端的每个包多一次 ACL 匹配），再询问，回车即开启；不开启时不写 `hijack_vpp`，发到本机的查询仍然经过 Gate。回包的来源地址由 conntrack 还原。这需要两个条件，不满足时 Gate 照常运行，`install.py` 和日志（`DNS sent elsewhere is not going through Gate`）会提示，这时只有发给 Linux 的查询经过 Gate：
 
-- VPP 加载了 `acl`、`abf` 插件。
-- NAT44 在 WAN 上用 `output-feature`。写 `set interface nat44 ei in LAN out WAN`（NAT44-ED 为 `set interface nat44 in LAN out WAN`）时，NAT 排在 ABF 之前，源地址已被改写，ACL 匹配不到客户端，VPP 也不能调整这个顺序。要改的话，把启动 CLI 里这一行换成 `set interface nat44 ei out WAN output-feature`（NAT44-ED 为 `set interface nat44 out WAN output-feature`），重启 VPP。
+- VPP 加载了 `dns_intercept` 插件（`plugins/dns-intercept`，安装器总是编译并启用）：它只看每个包的协议和目的端口，命中的查询转进名为 `gate-dns-<编号>` 的表，表里只有到 Linux 的默认路由。没有这个插件，或者同一个接口、地址族上有两条劫持配置时，改用 `acl` 和 `abf` 插件，效果相同，但接口上每个包都要匹配一次 ACL（RK3588 的 A55 上约 200 ns）。Gate 启动时自动从一种换到另一种，不用手动清理；换到插件时先装好插件再撤 ABF，中间不漏查询。插件在输入 ACL 和 `lan_deny` 的分类表之后，不会绕过它们。
+- NAT44 在 WAN 上用 `output-feature`。写 `set interface nat44 ei in LAN out WAN`（NAT44-ED 为 `set interface nat44 in LAN out WAN`）时，NAT 排在劫持之前，源地址已被改写，匹配不到客户端，VPP 也不能调整这个顺序。要改的话，把启动 CLI 里这一行换成 `set interface nat44 ei out WAN output-feature`（NAT44-ED 为 `set interface nat44 out WAN output-feature`），重启 VPP。
 
 安装器会自动将 `/etc/vpp/dnsmasq.conf` 及其引用配置接到 Gate：生成
 `/etc/vpp/dnsmasq-gate.conf`，使用 Gate 实际监听的地址和端口作为唯一转发上游，
@@ -123,7 +123,7 @@ Gate 的全局和规则上游必须指向实际解析器，不能再指回这个
 
 DoH、DoT 不会被劫持。
 
-当 `hijack_vpp.interface` 同时列在 `lan_interfaces` 中时，Gate 会把该接口当前的 IPv6 前缀，以及经该接口上的下一跳路由的 IPv6 网段（比如委派给下游路由器的前缀），加入 DNS 劫持的来源范围，并在变化时更新 ACL。下游路由器的 IPv6 客户端没有 NAT，查询保留自己的源地址，这样也会被劫持，和经 IPv4 NAT 后的查询一致。Linux 本机的 IPv6 源地址会排除，避免上游 DNS 查询循环。
+当 `hijack_vpp.interface` 同时列在 `lan_interfaces` 中时，Gate 会把该接口当前的 IPv6 前缀，以及经该接口上的下一跳路由的 IPv6 网段（比如委派给下游路由器的前缀），加入 DNS 劫持的来源范围，并在变化时更新 VPP 里的劫持规则。下游路由器的 IPv6 客户端没有 NAT，查询保留自己的源地址，这样也会被劫持，和经 IPv4 NAT 后的查询一致。Linux 本机的 IPv6 源地址会排除，避免上游 DNS 查询循环。
 
 `hijack_vpp` 的可选字段 `via_interface` 指定通向 Linux 下一跳的 VPP 接口。默认与 `interface` 相同；VPN 入接口与 Linux 所在 LAN 不同时，可用 `{"interface":"wg0","via_interface":"loop0","via":["10.61.30.2"],"sources":["10.10.0.0/24"]}`，避免把 DNS 下一跳错误地送回隧道。该选项不改变非 DNS 流量的路由。
 

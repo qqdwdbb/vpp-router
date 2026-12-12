@@ -80,7 +80,7 @@ HOST_TAP=vpp-host
 # 装上但默认不启用，加载它就会接管发给 VPP 的 ICMPv6 Packet Too Big。nat-ei-context 给 NAT44-EI 的出口
 # 单独的地址池：EI 按内网地址而不是按出口选地址，面板在 EI 下给第二个出口起这样的池
 # （tools/vpp-interfaces/nat.go），总是加载，没配置时它不在任何接口的功能链上
-REPO_PLUGINS="ipsec-ike-punt pppoeclient nat-ei-context"
+REPO_PLUGINS="ipsec-ike-punt pppoeclient nat-ei-context dns-intercept"
 # PPPoE 拨号时 VPP 的三层 WAN 接口：插件为每个客户端建一个 PPPoX 接口，名字由 create pppoe client 的
 # name 指定（默认的 pppoxN 随创建顺序变化，NAT、IPsec 等按名字找接口，所以固定下来）
 PPPOE_IF=pppoe0
@@ -92,7 +92,7 @@ fi
 extras=
 for extra in ${EXTRA_PLUGINS//,/ }; do
 	[[ "$extra" =~ ^[a-z][a-z0-9_]*$ ]] || { echo "无效的额外插件名: $extra" >&2; exit 2; }
-	# 以前要作为额外插件装的 nat_ei_context 现在总是装
+	# 以前要作为额外插件装的 nat_ei_context、dns_intercept 现在总是装
 	[[ " $REPO_PLUGINS " == *" ${extra//_/-} "* ]] && continue
 	extras+=${extras:+,}$extra
 	if [ -d "$REPO/plugins/${extra//_/-}" ]; then REPO_PLUGINS+=" ${extra//_/-}"; fi
@@ -2028,7 +2028,7 @@ build_vpp() {
 	local args
 	args=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX"
 		-DCMAKE_INSTALL_LIBDIR="$VPP_LIBDIR_REL" -DCMAKE_PREFIX_PATH="$DEPS" -DCMAKE_INSTALL_RPATH="$LIBDIR"
-		-DVPP_PLUGINS=dpdk,af_packet,tap,nat,nat44_ei,wireguard,acl,abf,dhcp,mss_clamp,ping,ipsec_ike_punt,pppoeclient,nat_ei_context,vxlan,gre${EXTRA_PLUGINS:+,$EXTRA_PLUGINS}
+		-DVPP_PLUGINS=dpdk,af_packet,tap,nat,nat44_ei,wireguard,acl,abf,dhcp,mss_clamp,ping,ipsec_ike_punt,pppoeclient,nat_ei_context,dns_intercept,vxlan,gre${EXTRA_PLUGINS:+,$EXTRA_PLUGINS}
 		-DVPP_DRIVERS=none -DVPP_CRYPTO_ENGINES=native,openssl -DVPP_USE_SYSTEM_DPDK=OFF
 		-DVPP_USE_LTO=OFF -DVPP_TESTS=none -DVPP_TOOLS=vppctl)
 	# arm64 只编通用版本：每个 CPU 变体都要把 vnet 和插件的热点代码再编一遍（N1 上占四分之一时间），
@@ -2304,7 +2304,7 @@ record_orig() {
 }
 
 gen_startup() {
-	local plugins rxq i q a enabled=(tap ping "$([ "${NAT_MODE:-ei}" = ed ] && echo nat || echo nat44_ei)" dhcp acl abf mss_clamp wireguard vxlan gre af_packet pppoeclient nat_ei_context) has_pci=0 has_plat=0 has_vmbus=0 heap extras=${EXTRA_PLUGINS:-}
+	local plugins rxq i q a enabled=(tap ping "$([ "${NAT_MODE:-ei}" = ed ] && echo nat || echo nat44_ei)" dhcp acl abf mss_clamp wireguard vxlan gre af_packet pppoeclient nat_ei_context dns_intercept) has_pci=0 has_plat=0 has_vmbus=0 heap extras=${EXTRA_PLUGINS:-}
 	for i in ${extras//,/ }; do enabled+=("$i"); done
 	plugins=$LIBDIR/vpp_plugins
 	for i in "${SEL[@]}"; do
@@ -2315,6 +2315,7 @@ gen_startup() {
 	# 面板可以把接口的 IPv4 改成 PPPoE 拨号。没有客户端时它只有一个空闲的 process 节点
 	# nat_ei_context 也是：NAT44-EI 下面板设第二个出口时用它；NAT44-ED 下它的命令不可用，加载了也不影响，
 	# 在系统页切换 NAT 模式不用改插件
+	# dns_intercept 给 Gate 的 DNS 劫持用（没有它时 Gate 改用 acl 和 abf，每个包多一次 ACL 匹配）；没有配置时不在接口上
 	[ "$IPSEC" = 1 ] && enabled+=(ipsec_ike_punt)
 	rxq=$((WORKERS > 0 ? WORKERS : 1))
 	heap=1G

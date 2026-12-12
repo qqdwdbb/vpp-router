@@ -132,13 +132,15 @@ func TestHijackVPPPoliciesPerFamily(t *testing.T) {
 	}
 }
 
-func TestNATRunsBeforeABF(t *testing.T) {
+func TestNATRunsBeforeHijack(t *testing.T) {
 	const after = "\nl2-output-nonip:\n  none configured\n"
 	for name, tc := range map[string]struct {
 		features string
 		want     bool
 	}{
 		"nat_inside":     {"ip4-unicast:\n  ip4-sv-reassembly-feature\n  nat44-ei-in2out\n  abf-input-ip4\n" + after, true},
+		"nat_first":      {"ip4-unicast:\n  nat44-ei-in2out\n  dns-intercept-ip4\n" + after, true},
+		"plugin_first":   {"ip4-unicast:\n  ip4-inacl\n  dns-intercept-ip4\n  nat44-ei-in2out\n" + after, false},
 		"output_feature": {"ip4-unicast:\n  abf-input-ip4\n" + after, false},
 		"no_abf":         {"ip4-unicast:\n  nat44-ei-in2out\n" + after, false},
 		"abf_first":      {"ip4-unicast:\n  abf-input-ip4\n  nat44-ei-in2out\n" + after, false},
@@ -146,7 +148,7 @@ func TestNATRunsBeforeABF(t *testing.T) {
 		"nothing":        {"", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := natRunsBeforeABF(tc.features); got != tc.want {
+			if got := natRunsBeforeHijack(tc.features); got != tc.want {
 				t.Fatalf("got %v", got)
 			}
 		})

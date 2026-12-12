@@ -214,7 +214,7 @@ cat "$SRC/vpp-configure.log"
                 plugins = next(line.split('=', 1)[1].split(',')
                                for line in result.stdout.splitlines()
                                if line.startswith('-DVPP_PLUGINS='))
-                self.assertTrue({'acl', 'abf'}.issubset(plugins), plugins)
+                self.assertTrue({'acl', 'abf', 'dns_intercept'}.issubset(plugins), plugins)
 
     def test_startup_enables_gate_dns_hijack_plugins(self):
         # Gate can be installed later, so its VPP dependencies must also be
@@ -231,7 +231,7 @@ gen_startup
 ''')
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn('plugin default { disable }', result.stdout)
-                    for plugin in ('acl', 'abf', 'nat_ei_context'):
+                    for plugin in ('acl', 'abf', 'nat_ei_context', 'dns_intercept'):
                         self.assertIn(f'plugin {plugin}_plugin.so {{ enable }}', result.stdout)
 
     def test_netvsc_startup_uses_vmbus_uuid_and_native_dpdk(self):
@@ -435,7 +435,7 @@ prep
 
     def test_optional_plugins_are_built_and_enabled(self):
         result = self.run_shell(['build_vpp', 'gen_startup'], '''
-EXTRA_PLUGINS=nat66,nat_ei_context,wg_nat_order,dns_intercept
+EXTRA_PLUGINS=nat66,wg_nat_order
 VPP_TAG=v26.06; VPP_LIBDIR_REL=lib/vpp-router; JOBS=1; ARCH=aarch64
 mkdir -p "$SRC/vpp/src/cmake"
 : >"$SRC/vpp/src/cmake/cpu.cmake"

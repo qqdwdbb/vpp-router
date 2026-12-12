@@ -204,11 +204,13 @@ VLIB_REGISTER_NODE (dnsi_ip6_node) = {
   .next_nodes = { [DNSI_NEXT_LOOKUP] = "ip6-lookup" },
 };
 
-/* The position ABF had: after input ACLs and reassembly, before ABF. */
+/* The position ABF had: after input ACLs and reassembly, before ABF. The
+ * classify input ACLs are named too: vpp-firewall's LAN filters are there, and
+ * a steered packet leaves the arc. */
 VNET_FEATURE_INIT (dnsi_ip4_feat, static) = {
   .arc_name = "ip4-unicast",
   .node_name = "dns-intercept-ip4",
-  .runs_after = VNET_FEATURES ("acl-plugin-in-ip4-fa",
+  .runs_after = VNET_FEATURES ("acl-plugin-in-ip4-fa", "ip4-inacl",
 			       "ip4-full-reassembly-feature",
 			       "ip4-sv-reassembly-feature"),
   .runs_before = VNET_FEATURES ("abf-input-ip4"),
@@ -217,7 +219,7 @@ VNET_FEATURE_INIT (dnsi_ip4_feat, static) = {
 VNET_FEATURE_INIT (dnsi_ip6_feat, static) = {
   .arc_name = "ip6-unicast",
   .node_name = "dns-intercept-ip6",
-  .runs_after = VNET_FEATURES ("acl-plugin-in-ip6-fa",
+  .runs_after = VNET_FEATURES ("acl-plugin-in-ip6-fa", "ip6-inacl",
 			       "ip6-full-reassembly-feature",
 			       "ip6-sv-reassembly-feature"),
   .runs_before = VNET_FEATURES ("abf-input-ip6"),

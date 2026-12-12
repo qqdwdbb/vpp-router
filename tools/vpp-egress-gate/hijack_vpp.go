@@ -29,8 +29,8 @@ const (
 	vppHijackFirstID   = 5300
 )
 
-// errVPPHijackUnsupported means VPP lacks the acl or abf plugin.
-var errVPPHijackUnsupported = errors.New("VPP has no usable acl and abf plugins")
+// errVPPHijackUnsupported means VPP lacks the dns_intercept plugin, and acl or abf too.
+var errVPPHijackUnsupported = errors.New("VPP has no usable dns_intercept plugin, nor acl and abf")
 
 // HijackVPPEntry sends DNS from Sources, arriving on a VPP interface, to Linux at Via.
 type HijackVPPEntry struct {
@@ -285,9 +285,9 @@ func (s *vppAPISession) removeVPPHijackPolicy(policy abf.AbfPolicy, attachments 
 	return checkRetval("ABF policy delete", reply.Retval, err)
 }
 
-// syncVPPHijack makes VPP hold exactly these policies among its own, found by their tag.
+// syncABFHijack makes VPP hold exactly these policies among its own, found by their tag.
 // It rebuilds what it finds, which is fine for something that runs once per VPP instance.
-func (s *vppAPISession) syncVPPHijack(wanted []vppHijackPolicy) error {
+func (s *vppAPISession) syncABFHijack(wanted []vppHijackPolicy) error {
 	if err := s.vppHijackSupported(); err != nil {
 		if len(wanted) == 0 {
 			return nil
@@ -401,7 +401,7 @@ func applyVPPHijack(cfg *Config, wanted []vppHijackPolicy) error {
 		dropAPICache()
 		return err
 	}
-	if err := sess.syncVPPHijack(wanted); err != nil {
+	if err := syncVPPHijack(sess, wanted); err != nil {
 		if !errors.Is(err, errVPPHijackUnsupported) && !errors.Is(err, errVPPInterfaceMissing) {
 			dropAPICache()
 		}
@@ -410,10 +410,10 @@ func applyVPPHijack(cfg *Config, wanted []vppHijackPolicy) error {
 	return nil
 }
 
-// natRunsBeforeABF reads show interface features. NAT44 on an inside interface rewrites the
-// source before ABF sees it, so the client networks in the ACL never match. VPP does not
-// let this be reordered; NAT as an output feature on the WAN runs after ABF instead.
-func natRunsBeforeABF(features string) bool {
+// natRunsBeforeHijack reads show interface features. NAT44 on an inside interface rewrites the
+// source before dns-intercept or ABF sees it, so the client networks never match. VPP does not
+// let this be reordered; NAT as an output feature on the WAN runs after them instead.
+func natRunsBeforeHijack(features string) bool {
 	nat, inArc := false, false
 	for _, line := range strings.Split(features, "\n") {
 		name := strings.TrimSpace(line)
@@ -425,7 +425,7 @@ func natRunsBeforeABF(features string) bool {
 			return false
 		case strings.Contains(name, "in2out"):
 			nat = true
-		case name == "abf-input-ip4":
+		case name == "dns-intercept-ip4" || name == "abf-input-ip4":
 			return nat
 		}
 	}
@@ -452,8 +452,8 @@ func newVPPHijackKeeper(cfg *Config, g *GateFile, backend Backend) *vppHijackKee
 			var problems []string
 			for _, entry := range g.HijackVPP {
 				features, err := backend.CLI("show interface features " + entry.Interface)
-				if err == nil && natRunsBeforeABF(features) {
-					problems = append(problems, fmt.Sprintf("NAT on %s runs before ABF, so IPv4 clients are not intercepted; "+
+				if err == nil && natRunsBeforeHijack(features) {
+					problems = append(problems, fmt.Sprintf("NAT on %s runs before DNS interception, so IPv4 clients are not intercepted; "+
 						"use NAT as an output feature on the WAN (set interface nat44 ei out WAN output-feature, or for NAT44-ED set interface nat44 out WAN output-feature)", entry.Interface))
 				}
 			}

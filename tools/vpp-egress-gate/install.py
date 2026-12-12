@@ -119,7 +119,7 @@ def vpp_interfaces_on(lans, address_output):
 
 
 def nat_on_ip4_input(features):
-    """NAT on an inside interface rewrites the source before ABF can match the client."""
+    """NAT on an inside interface rewrites the source before the interception can match the client."""
     section = re.search(r'^ip4-unicast:\n((?:[ \t]+\S.*\n?)*)', features, re.M)
     return bool(section and 'in2out' in section.group(1))
 
@@ -254,8 +254,8 @@ def public_dns_explanation():
             f'限制：\n'
             f'- 这些查询改由 Gate 和它的上游回答，客户端自己选的 DNS（比如带过滤的）不再起作用。\n'
             f'- DoH、DoT 和其他端口的 DNS 不会被劫持，这些域名仍不会下发路由。\n'
-            f'- VPP 要加载 acl、abf 插件，NAT44 要用 WAN 上的 output-feature；不满足时 Gate 照常运行，只是这些查询不经过 Gate。\n'
-            f'- LAN 客户端的每个包都要经过一次 ACL 匹配，转发会慢一些。\n'
+            f'- VPP 要加载 dns_intercept 插件（没有时用 acl、abf 插件代替），NAT44 要用 WAN 上的 output-feature；不满足时 Gate 照常运行，只是这些查询不经过 Gate。\n'
+            f'- LAN 客户端的每个包都要多看一眼端口；没有 dns_intercept 插件时是一次完整的 ACL 匹配，转发会慢一些。\n'
             f'- Gate 被强杀时劫持留到下次启动，这期间这些查询也不通，服务 5 秒后重启。\n'
             f'不开启时，只有发到本机的查询经过 Gate。')
 
@@ -583,10 +583,10 @@ def generate_config(args):
     if public_dns:
         config['hijack_vpp'] = entries
         elsewhere = '客户端直接发给其他地址（比如公网 DNS）的查询不经过 Gate'
-        if 'unknown input' in vpp_read('show', 'abf', 'policy'):
-            notes.append(f'VPP 没有加载 abf 插件，所以{elsewhere}；请加载 abf 和 acl 插件，然后重启 VPP 和 Gate')
+        if all('unknown input' in vpp_read('show', *feature) for feature in (('dns', 'intercept'), ('abf', 'policy'))):
+            notes.append(f'VPP 没有加载 dns_intercept 插件，也没有 abf 插件，所以{elsewhere}；请加载 dns_intercept（或者 abf 和 acl），然后重启 VPP 和 Gate')
         elif any(nat_on_ip4_input(vpp_read('show', 'interface', 'features', e['interface'])) for e in entries):
-            notes.append(f'LAN 接口上的 NAT 排在 ABF 之前，所以{elsewhere}；请把 NAT 改成 WAN 上的 output-feature'
+            notes.append(f'LAN 接口上的 NAT 排在 DNS 劫持之前，所以{elsewhere}；请把 NAT 改成 WAN 上的 output-feature'
                          f'（set interface nat44 ei out WAN output-feature，NAT44-ED 为 set interface nat44 out WAN output-feature），然后重启 VPP 和 Gate')
         else:
             notes.append('LAN 客户端的 DNS 查询都会经过 Gate，不管发给哪个地址')
