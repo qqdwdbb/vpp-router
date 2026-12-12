@@ -159,6 +159,8 @@ TPROXY 入站和 Fake-IP DNS 的地址、端口按询问的回答填写。代理
 并在 VPP 启动 CLI 文件（原文件备份为 `.gate-backup`）末尾加一行
 `exec /var/lib/vpp-egress-gate/vpp-devices.cli`。它不重启 VPP，也不修改已有的 `egress-gate.json`。可以重复运行，用于升级程序；重复运行也会应用当前的 JSON，且不会重启 Gate，完成后须手动重启 Gate 才会用上新程序和新单元。
 
+单独升级 Gate 时，如果本机有 `vpp-router-sync`，先用同一版仓库更新它（重新运行 `vpp-router-install.sh` 会更新，只更新 Gate 不会）。新 Gate 用 `dns_intercept` 时会建名为 `gate-dns-<编号>` 的表，旧的同步程序会把表里的默认路由当成上网出口，防火墙就把 WAN 规则挂到局域网口，开了 IPv6 防火墙的局域网 IPv6 会断。
+
 ### 两个模式
 
 | | `--setup-links` | `--config FILE --sync-devices` |
