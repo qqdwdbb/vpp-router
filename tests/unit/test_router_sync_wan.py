@@ -51,6 +51,16 @@ class RoutesFileTests(unittest.TestCase):
         self.assertEqual(s.default_interfaces(v4, 4), ['pppoe0', 'wan0'])
         self.assertEqual(s.default_interfaces(v6, 6), ['pppoe0'])
         self.assertEqual(s.default_interfaces('ipv6-VRF:0,\n forwarding:\n [0] dpo-drop ip6\n', 6), [])
+        # A table with a name of its own (Gate's DNS interception) is not table 0: taking its
+        # route for an uplink put the WAN firewall on the LAN.
+        for family, text in ((4, v4.split('ipv4-VRF:1,')[0]), (6, v6)):
+            gate = ('gate-dns-530%d, fib_index:7, flow hash:[src dst] locks:[API:1, ]\n' % (family == 6) +
+                    ('::/0' if family == 6 else '0.0.0.0/0') + ' fib:7 index:9 locks:3\n forwarding:   unicast-chain\n'
+                    '    [0] [@5]: ipv%d via 192.0.2.2 loop0: mtu:1500\n' % family)
+            self.assertNotIn('loop0', s.default_interfaces(text + gate, family))
+            self.assertTrue(s.default_interfaces(text + gate, family))
+            no_default = 'ipv%d-VRF:0, fib_index:0\n forwarding:\n [0] dpo-drop\n' % family
+            self.assertEqual(s.default_interfaces(no_default + gate, family), [])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             socket = root / 'cli.sock'

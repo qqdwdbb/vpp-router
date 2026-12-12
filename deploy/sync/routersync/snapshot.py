@@ -49,10 +49,11 @@ def default_interfaces(text, version=4):
     """Interfaces table 0's default route forwards through, in path order.
 
     The CLI prints defaults for every table and inactive paths too; only table
-    zero's forwarding chain is authoritative.
+    zero's forwarding chain is authoritative. A table may have any name (Gate's
+    are gate-dns-N), so the next heading is told by its fib_index.
     """
     family = 'ipv%d' % version
-    table = re.search(r'(?s)' + family + r'-VRF:0,.*?(?=' + family + r'-VRF:|\Z)', text)
+    table = re.search(r'(?ms)^' + family + r'-VRF:0,.*?(?=^(?:\S[^\n]*, fib_index:|' + family + r'-VRF:)|\Z)', text)
     if not table or 'forwarding:' not in table[0]:
         return []
     active = table[0].split('forwarding:', 1)[1]
