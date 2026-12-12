@@ -13,9 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"go.fd.io/govpp"
-	"go.fd.io/govpp/binapi/vlib"
 )
 
 // vpp-wireguard owns the WireGuard tunnels of a VPP router: what they are, whether they run,
@@ -64,30 +61,9 @@ func (s *realSystem) nft(batch string) error {
 	return nil
 }
 
-type realSystem struct{ apiSocket string }
+type realSystem struct{ vpp *connKeeper }
 
-// vppCLI runs one command over the API socket on a connection of its own, as changes are rare.
-func (s *realSystem) vppCLI(command string) (string, error) {
-	conn, err := govpp.Connect(s.apiSocket)
-	if err != nil {
-		return "", err
-	}
-	defer conn.Disconnect()
-	channel, err := conn.NewAPIChannel()
-	if err != nil {
-		return "", err
-	}
-	defer channel.Close()
-	channel.SetReplyTimeout(5 * time.Second)
-	reply := &vlib.CliInbandReply{}
-	if err := channel.SendRequest(&vlib.CliInband{Cmd: command}).ReceiveReply(reply); err != nil {
-		return "", err
-	}
-	if reply.Retval != 0 {
-		return "", fmt.Errorf("VPP CLI rejected command (code %d)", reply.Retval)
-	}
-	return reply.Reply, nil
-}
+func (s *realSystem) vppCLI(command string) (string, error) { return s.vpp.cli(command) }
 
 func (s *realSystem) unitActive(unit string) bool {
 	return exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil
@@ -257,7 +233,7 @@ func run(args []string) error {
 	if opts.Names == "" {
 		opts.Names = filepath.Join(opts.ConfigDir, "names.json")
 	}
-	service, err := NewService(opts, &realSystem{apiSocket: opts.APISocket})
+	service, err := NewService(opts, &realSystem{vpp: &connKeeper{socket: opts.APISocket, stamp: stampOf, connect: connectVPP}})
 	if err != nil {
 		return err
 	}
