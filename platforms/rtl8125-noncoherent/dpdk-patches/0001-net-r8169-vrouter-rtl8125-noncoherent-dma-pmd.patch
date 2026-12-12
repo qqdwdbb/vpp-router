@@ -399,7 +399,7 @@
  
  #include <rte_common.h>
  #include <rte_interrupts.h>
-@@ -25,6 +27,77 @@
+@@ -25,6 +27,81 @@
  #include "r8169_hw.h"
  #include "r8169_logs.h"
  
@@ -429,11 +429,15 @@
 +{
 +#if defined(RTE_ARCH_ARM64)
 +	uintptr_t start, end;
++	/* Keep the stride in a register: the asm memory clobber would otherwise
++	 * force a reload of rtl_nc_line after every cache operation. */
++	const unsigned int stride = rtl_nc_line;
++
 +	if (!rtl_nc_dma || !length)
 +		return;
-+	start = (uintptr_t)address & ~(uintptr_t)(rtl_nc_line - 1);
++	start = (uintptr_t)address & ~(uintptr_t)(stride - 1);
 +	end = (uintptr_t)address + length;
-+	for (; start < end; start += rtl_nc_line) {
++	for (; start < end; start += stride) {
 +		if (invalidate)
 +			__asm__ volatile("dc civac, %0" :: "r" (start) : "memory");
 +		else
@@ -477,7 +481,7 @@
  /* Bit mask to indicate what bits required for building TX context */
  #define RTL_TX_OFFLOAD_MASK (RTE_MBUF_F_TX_IPV6 |		\
  			     RTE_MBUF_F_TX_IPV4 |		\
-@@ -501,13 +574,59 @@
+@@ -501,13 +578,59 @@
  		rtl_map_to_asic(hw, rtl_get_rxdesc(hw, rxq->hw_ring, i),
  				dma_addr);
  		rxe[i].mbuf = mbuf;
@@ -537,7 +541,7 @@
  static void
  rtl8125_hw_set_features(struct rtl_hw *hw, uint64_t offloads)
  {
-@@ -520,6 +639,11 @@
+@@ -520,6 +643,11 @@
  	else
  		rx_config &= ~(EnableInnerVlan | EnableOuterVlan);
  
@@ -549,7 +553,7 @@
  	RTL_W32(hw, RxConfig, rx_config);
  
  	cp_cmd = RTL_R16(hw, CPlusCmd);
-@@ -565,11 +689,17 @@
+@@ -565,11 +693,17 @@
  rtl_hw_set_rx_packet_filter(struct rtl_hw *hw)
  {
  	int rx_mode;
@@ -568,7 +572,7 @@
  }
  
  static void
-@@ -594,7 +724,7 @@
+@@ -594,7 +728,7 @@
  	int i;
  
  	for (i = 0; i < RTL_MAX_INDIRECTION_TABLE_ENTRIES; i++)
@@ -577,7 +581,7 @@
  
  	for (i = 0; i < RTL_RSS_KEY_SIZE; i += sizeof(u64)) {
  		rand = rte_rand();
-@@ -628,6 +758,14 @@
+@@ -628,6 +762,14 @@
  	u16 nb_rx_queues = dev->data->nb_rx_queues;
  	u16 desc_start_addr_lo[QUEUE_NUM_LIMIT];
  
@@ -592,7 +596,7 @@
  	desc_start_addr_lo[0] = RxDescAddrLow;
  	for (i = 1; i < nb_rx_queues; i++)
  		desc_start_addr_lo[i] = (u16)(RDSAR_Q1_LOW_8125 + (i - 1) * 8);
-@@ -700,73 +838,67 @@
+@@ -700,73 +842,67 @@
  	else
  		rtl_clear_rdu = rtl8168_clear_rdu;
  
@@ -713,7 +717,7 @@
  }
  
  static u32
-@@ -809,6 +941,20 @@
+@@ -809,6 +945,20 @@
  	return rte_le_to_cpu_32(opts2);
  }
  
@@ -734,7 +738,7 @@
  static u32
  rtl_get_rx_desc_hash(struct rtl_hw *hw, struct rtl_rx_desc *desc)
  {
-@@ -826,6 +972,36 @@
+@@ -826,6 +976,36 @@
  	return rte_le_to_cpu_32(rss);
  }
  
@@ -771,7 +775,7 @@
  static inline int
  rtl_check_rx_desc_error(struct rtl_hw *hw, uint32_t opts1)
  {
-@@ -839,6 +1015,54 @@
+@@ -839,6 +1019,54 @@
  	}
  }
  
@@ -826,7 +830,7 @@
  /* PMD receive function */
  uint16_t
  rtl_recv_pkts(void *rx_queue, struct rte_mbuf **rx_pkts, uint16_t nb_pkts)
-@@ -861,11 +1085,30 @@
+@@ -861,11 +1089,30 @@
  	uint32_t opts1;
  	uint32_t opts2;
  	uint64_t dma_addr;
@@ -857,7 +861,7 @@
  
  		opts1 = rtl_rx_desc_opts1(hw, rxd);
  		if (opts1 & DescOwn)
-@@ -880,15 +1123,38 @@
+@@ -880,15 +1127,38 @@
  
  		if (unlikely(rtl_check_rx_desc_error(hw, opts1))) {
  			stats->rx_errors++;
@@ -899,7 +903,7 @@
  		if (!new_mb) {
  			PMD_RX_LOG(DEBUG, "RX mbuf alloc failed port_id=%u "
  				   "queue_id=%u",
-@@ -903,7 +1169,8 @@
+@@ -903,7 +1173,8 @@
  		rmb = rxe->mbuf;
  
  		/* Prefetch next mbufs */
@@ -909,7 +913,7 @@
  		rte_prefetch0(sw_ring[tail].mbuf);
  
  		/*
-@@ -921,38 +1188,57 @@
+@@ -921,38 +1192,57 @@
  		dma_addr = rte_cpu_to_le_64(rte_mbuf_data_iova_default(new_mb));
  
  		/* Setup RX descriptor */
@@ -975,7 +979,7 @@
  
  	nb_hold = (uint16_t)(nb_hold + rxq->nb_rx_hold);
  	if (nb_hold > rxq->rx_free_thresh) {
-@@ -1125,13 +1411,12 @@
+@@ -1125,13 +1415,12 @@
  		}
  
  		first_seg->port = rxq->port_id;
@@ -990,7 +994,7 @@
  
  		rte_prefetch1((char *)first_seg->buf_addr + first_seg->data_off);
  
-@@ -1394,6 +1679,8 @@
+@@ -1394,6 +1683,8 @@
  	u16 hw_clo_ptr0_reg, sw_tail_ptr0_reg, reg_len;
  	int i;
  
@@ -999,7 +1003,7 @@
  	desc_start_addr_lo[0] = TxDescStartAddrLow;
  	for (i = 1; i < nb_tx_queues; i++)
  		desc_start_addr_lo[i] = (u16)(TNPDS_Q1_LOW_8125 + (i - 1) * 8);
-@@ -1419,6 +1706,7 @@
+@@ -1419,6 +1710,7 @@
  
  	for (i = 0; i < nb_tx_queues; i++) {
  		txq = dev->data->tx_queues[i];
@@ -1007,7 +1011,7 @@
  
  		RTL_W32(hw, desc_start_addr_lo[i],
  			(u64)txq->hw_ring_phys_addr & DMA_BIT_MASK(32));
-@@ -1445,7 +1733,8 @@
+@@ -1445,7 +1737,8 @@
  
  	rtl_disable_cfg9346_write(hw);
  
@@ -1017,7 +1021,7 @@
  
  	RTL_W8(hw, ChipCmd, RTL_R8(hw, ChipCmd) | CmdTxEnb);
  
-@@ -1585,6 +1874,7 @@
+@@ -1585,6 +1878,7 @@
  	struct rtl_tx_entry *txe = NULL;
  	uint16_t desc_count = 0;
  	const uint16_t nb_tx_desc = txq->nb_tx_desc;
@@ -1025,7 +1029,7 @@
  	uint16_t tail;
  	u32 len;
  	u32 opts[2] = {0};
-@@ -1646,8 +1936,18 @@
+@@ -1646,8 +1940,18 @@
  		txe->mbuf = m_seg;
  
  		txd->opts2 = rte_cpu_to_le_32(opts2);
@@ -1045,7 +1049,7 @@
  
  		tail = (tail + 1) % nb_tx_desc;
  
-@@ -1931,7 +2231,7 @@
+@@ -1931,7 +2235,7 @@
  		else
  			RTL_W16(hw, txq->sw_tail_ptr_reg, txq->tx_tail);
  	else
@@ -1054,7 +1058,7 @@
  }
  
  static void
-@@ -1949,6 +2249,31 @@
+@@ -1949,6 +2253,31 @@
  		rtl8168_doorbell(hw);
  }
  
@@ -1086,7 +1090,7 @@
  /* PMD transmit function */
  uint16_t
  rtl_xmit_pkts(void *tx_queue, struct rte_mbuf **tx_pkts, uint16_t nb_pkts)
-@@ -1957,6 +2282,7 @@
+@@ -1957,6 +2286,7 @@
  	struct rtl_hw *hw = txq->hw;
  	struct rte_mbuf *tx_pkt;
  	uint16_t nb_tx;
@@ -1094,7 +1098,7 @@
  
  	RTE_ASSERT(RTL_R8(hw, ChipCmd) & CmdTxEnb);
  
-@@ -1968,21 +2294,31 @@
+@@ -1968,21 +2298,31 @@
  	for (nb_tx = 0; nb_tx < nb_pkts; nb_tx++) {
  		tx_pkt = *tx_pkts++;
  
