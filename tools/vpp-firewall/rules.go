@@ -515,8 +515,27 @@ func reconcile(v vppAPI, cfg *Config, st *vppState) error {
 					next.Output = append(next.Output, outIndex)
 				}
 			}
+			skip4 := outOK && canSkipIPv4(next, outIndex, out, ours)
+			managed := slices.ContainsFunc(old.Output, ours) || (outOK && isWAN(wanList, in.Index))
+			if !skip4 && managed && len(old.Output) > 0 && len(next.Output) > 0 {
+				// Before the list changes: what comes into it must not be passed by. The plugin
+				// itself adds its nodes with the first ACL and takes them off with the last.
+				if err := setOutputACL4(v, in, true); err != nil {
+					fail(err)
+					continue
+				}
+			}
 			if !slices.Equal(old.Input, next.Input) || !slices.Equal(old.Output, next.Output) {
-				fail(v.SetACLList(in.Index, next))
+				if err := v.SetACLList(in.Index, next); err != nil {
+					fail(err)
+					continue
+				}
+			}
+			if skip4 {
+				// Only speed is lost without it, so the firewall does not fail over it.
+				if err := setOutputACL4(v, in, false); err != nil {
+					log.Printf("%s: IPv4 still goes through the outbound ACL: %v", in.Name, err)
+				}
 			}
 		}
 		// Only once nothing uses them: VPP refuses to delete an ACL that is applied.

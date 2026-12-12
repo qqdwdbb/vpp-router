@@ -45,6 +45,10 @@ type fakeVPP struct {
 	classifyReads int
 	// features is every interface's ip4-unicast and ip6-unicast order with an input ACL.
 	features []string
+	// noACL4 are the interfaces whose IPv4 output ACL node was taken off by hand.
+	noACL4 map[uint32]bool
+	// failFeature refuses feature changes.
+	failFeature bool
 }
 
 func (f *fakeVPP) Topology(nat bool) (*vppState, error) {
@@ -71,6 +75,7 @@ func newFake() *fakeVPP {
 		lists:    map[uint32]aclList{},
 		tables:   map[uint32]*classifyTable{},
 		inputs:   map[uint32][2]uint32{},
+		noACL4:   map[uint32]bool{},
 		features: []string{"acl-plugin-in-ip4-fa", "ip4-inacl", "nat44-ei-in2out", "dns-intercept-ip4", "abf-input-ip4"},
 	}
 }
@@ -283,8 +288,43 @@ func (f *fakeVPP) DeleteACL(index uint32) error {
 	return nil
 }
 
+func (f *fakeVPP) OutputFeatures(name string) ([]string, error) {
+	for _, in := range f.ifaces {
+		if in.Name == name {
+			if len(f.lists[in.Index].Output) > 0 && !f.noACL4[in.Index] {
+				return []string{"nat-ei-context-enter", "acl-plugin-out-ip4-fa"}, nil
+			}
+			return []string{"nat-ei-context-enter"}, nil
+		}
+	}
+	return nil, errors.New("no such interface")
+}
+
+// SetFeature refuses what VPP takes but gets wrong: a second copy of a node, or one the ACL
+// plugin will add again by itself.
+func (f *fakeVPP) SetFeature(sw uint32, arc, name string, on bool) error {
+	f.calls++
+	switch {
+	case f.failFeature:
+		return errors.New("VPP refused")
+	case arc != "ip4-output" || name != "acl-plugin-out-ip4-fa":
+		return fmt.Errorf("unexpected feature %s %s", arc, name)
+	case len(f.lists[sw].Output) == 0:
+		return errors.New("no outbound ACL here")
+	case on != f.noACL4[sw]:
+		return errors.New("feature already so")
+	}
+	f.noACL4[sw] = !on
+	return nil
+}
+
+// SetACLList also does what the ACL plugin does to its nodes: they come with the first ACL of
+// a direction and go with the last; a change in between leaves them.
 func (f *fakeVPP) SetACLList(sw uint32, list aclList) error {
 	f.calls++
+	if len(list.Output) == 0 {
+		delete(f.noACL4, sw)
+	}
 	if len(list.Input)+len(list.Output) == 0 {
 		delete(f.lists, sw)
 	} else {
@@ -298,6 +338,7 @@ func (f *fakeVPP) Close() {}
 // restart is VPP starting again: it keeps nothing of what was added at run time.
 func (f *fakeVPP) restart() {
 	f.mappings, f.acls, f.lists, f.nextACL = nil, nil, map[uint32]aclList{}, 0
+	f.noACL4 = map[uint32]bool{}
 	f.tables, f.inputs, f.nextTable = map[uint32]*classifyTable{}, map[uint32][2]uint32{}, 0
 }
 

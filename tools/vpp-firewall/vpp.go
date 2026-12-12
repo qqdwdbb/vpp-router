@@ -164,6 +164,10 @@ type vppAPI interface {
 	SetInputClassify(sw uint32, is6 bool, table uint32, add bool) error
 	// UnicastFeatures lists an interface's ip4-unicast or ip6-unicast features in order.
 	UnicastFeatures(name string, is6 bool) ([]string, error)
+	// OutputFeatures lists an interface's ip4-output features in order.
+	OutputFeatures(name string) ([]string, error)
+	// SetFeature adds a feature to an interface's arc or takes it off.
+	SetFeature(sw uint32, arc, name string, on bool) error
 	Close()
 }
 
@@ -706,19 +710,22 @@ func (v *realVPP) UnicastFeatures(name string, is6 bool) ([]string, error) {
 	return unicastFeatures(out, is6), nil
 }
 
-// unicastFeatures reads one arc of `show interface features`: its header line, then one
-// indented feature per line until a blank line.
 func unicastFeatures(out string, is6 bool) []string {
-	arc := "ip4-unicast:"
 	if is6 {
-		arc = "ip6-unicast:"
+		return arcFeatures(out, "ip6-unicast")
 	}
+	return arcFeatures(out, "ip4-unicast")
+}
+
+// arcFeatures reads one arc of `show interface features`: its header line, then one
+// indented feature per line until a blank line.
+func arcFeatures(out, arc string) []string {
 	var features []string
 	in := false
 	for _, line := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
 		trimmed := strings.TrimSpace(line)
 		switch {
-		case trimmed == arc:
+		case trimmed == arc+":":
 			in = true
 		case in && trimmed == "":
 			return features
