@@ -111,6 +111,9 @@ dnsmasq 也不委派前缀，所以服务端在这里实现（RFC 8415，只做 
   所以一个新租约最多等一轮（`interval_seconds`）才有路由。
 - 到委派前缀的路由经客户端的 link-local 地址（它发消息的源地址）：`ip route add <前缀> via <fe80::…> <lan_interface>`。
   租约到期、客户端 Release、上游前缀变了，路由就删掉；VPP 重启后重新加。
+- 已加路由的委派前缀写在状态文件同目录的 `delegated.json`（`/run/vpp-router-sync/delegated.json`，
+  `{"prefixes": [{"prefix": …, "interface": <lan_interface>}]}`），变化时更新，关掉委派时删除。
+  vpp-egress-gate 读它，把这些网段当作客户端网段；它不再从 VPP 导出路由表，那会让 worker 停几毫秒。
 - 每个客户端记住同一个子网序号，重启或上游前缀变化后还是同一个位置。任何 VPP 接口的地址
   所在的子网和 `first_subnet` 之前的子网都不分出去。
 - 生存期不超过上游租约剩余的时间。上游前缀变了，客户端下一次 Renew/Rebind 拿到新前缀，

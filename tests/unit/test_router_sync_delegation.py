@@ -192,6 +192,21 @@ class DelegationTests(unittest.TestCase):
         self.sync(2)
         self.assertEqual(self.vpp.commands.count(f'ip route add 2001:db8:0:11::/64 via {CLIENT_LL} loop0'), 2)
 
+    def test_routed_prefixes_are_published_when_they_change(self):
+        path = self.server.publish_path = self.lease_file.with_name('delegated.json')
+        def published():
+            return json.loads(path.read_text())['prefixes']
+        self.sync()
+        self.assertEqual(published(), [])
+        self.server.handle(message(d.REQUEST, client_id(), server_id(), ia_pd()), CLIENT_LL, 0)
+        self.sync(1)
+        self.assertEqual(published(), [{'prefix': '2001:db8:0:11::/64', 'interface': 'loop0'}])
+        path.unlink()
+        self.sync(2)
+        self.assertFalse(path.exists(), 'written only when it changes')
+        self.sync(4000)
+        self.assertEqual(published(), [])
+
     def test_lifetimes_never_outlast_the_upstream_lease(self):
         self.vpp.prefixes = lease(preferred=600, valid=900, remaining=800.0)
         self.sync()
@@ -240,6 +255,8 @@ class DaemonTests(unittest.TestCase):
             with patch.object(d.Delegation, 'ensure_server'):
                 server = daemon.Daemon(config, vpp)
                 server.state_path = root / 'state.json'
+                self.assertEqual(server.delegation.publish_path, Path('/run/pd-test/delegated.json'))
+                server.delegation.publish_path = root / 'delegated.json'
                 server.delegation.server_duid = SERVER
                 status = server.sync(0)
             self.assertEqual(status['delegation']['parent'], '2001:db8:0:10::/60')

@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/netip"
@@ -12,7 +13,6 @@ import (
 	"sort"
 	"strings"
 
-	"go.fd.io/govpp/binapi/fib_types"
 	"go.fd.io/govpp/binapi/interface_types"
 	"go.fd.io/govpp/binapi/ip"
 )
@@ -21,15 +21,18 @@ import (
 // an IPv6 prefix delegated by the ISP changes with the lease, and a renumbered LAN would
 // lose the routes that take replies from Linux (proxies, Linux exits) back to its clients.
 // lan_interfaces names the VPP interfaces such a prefix is set on: the running Gate reads
-// their IPv6 prefixes and keeps those routes equal to them, beside the fixed ones. Networks
-// that table 0 routes through a next hop on those interfaces are client networks too: a
-// router on the LAN has them, such as a prefix delegated to it. Without NAT66 its clients'
-// queries keep their own source addresses, which IPv4 NAT would have made LAN addresses.
+// their IPv6 prefixes and keeps those routes equal to them, beside the fixed ones. Prefixes
+// delegated to a router on those interfaces are client networks too: without NAT66 its
+// clients' queries keep their own source addresses, which IPv4 NAT would have made LAN
+// addresses. vpp-router-sync delegates them and lists them in delegatedPrefixFile. They are
+// not looked up in VPP: dumping its IPv6 table stops the workers for milliseconds.
 //
 // What it found is written to lanPrefixFile, under /run: a device sync or a restart reads
 // it, so that the routes stay while Gate is away, and a reboot starts from the fixed ones.
 
 var lanPrefixFile = "/run/vpp-egress-gate/lan-prefixes.json"
+
+var delegatedPrefixFile = "/run/vpp-router-sync/delegated.json"
 
 // learnedLANs is what the running Gate last found on its LAN interfaces.
 type learnedLANs struct {
@@ -116,7 +119,7 @@ func usableLANPrefix(prefix netip.Prefix, others []netip.Prefix) bool {
 }
 
 // interfacePrefixes6 returns the IPv6 networks of the addresses on the interfaces that VPP
-// has and of table 0's routes through a next hop on them, and the names it does not have.
+// has, the prefixes delegated to routers behind them, and the names it does not have.
 func (s *vppAPISession) interfacePrefixes6(names []string) ([]netip.Prefix, []string, error) {
 	if err := s.ch.CheckCompatiblity((*ip.IPAddressDump)(nil), (*ip.IPAddressDetails)(nil)); err != nil {
 		return nil, nil, err
@@ -126,15 +129,14 @@ func (s *vppAPISession) interfacePrefixes6(names []string) ([]netip.Prefix, []st
 		return nil, nil, err
 	}
 	var found []netip.Prefix
-	var missing []string
-	indexes := map[uint32]bool{}
+	var present, missing []string
 	for _, name := range names {
 		index, ok := ifaces[name]
 		if !ok {
 			missing = append(missing, name)
 			continue
 		}
-		indexes[index] = true
+		present = append(present, name)
 		req := s.ch.SendMultiRequest(&ip.IPAddressDump{SwIfIndex: interface_types.InterfaceIndex(index), IsIPv6: true})
 		for {
 			details := &ip.IPAddressDetails{}
@@ -154,57 +156,39 @@ func (s *vppAPISession) interfacePrefixes6(names []string) ([]netip.Prefix, []st
 			found = append(found, netip.PrefixFrom(address.Unmap(), bits).Masked())
 		}
 	}
-	if len(indexes) == 0 {
-		return found, missing, nil
-	}
-	routes, err := s.routes6()
+	delegated, err := delegatedPrefixes6(present)
 	if err != nil {
 		return nil, nil, err
 	}
-	return append(found, routedPrefixes6(routes, indexes)...), missing, nil
+	return append(found, delegated...), missing, nil
 }
 
-// routes6 dumps table 0's IPv6 routes. A VPP without the message has none to offer.
-func (s *vppAPISession) routes6() ([]ip.IPRoute, error) {
-	if s.ch.CheckCompatiblity((*ip.IPRouteDump)(nil), (*ip.IPRouteDetails)(nil)) != nil {
+// delegatedPrefixes6 returns the networks vpp-router-sync has delegated to routers behind the
+// interfaces. Without its file there are none: it is not installed, or does not delegate.
+func delegatedPrefixes6(names []string) ([]netip.Prefix, error) {
+	raw, err := os.ReadFile(delegatedPrefixFile)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	req := s.ch.SendMultiRequest(&ip.IPRouteDump{Table: ip.IPTable{TableID: 0, IsIP6: true}})
-	var routes []ip.IPRoute
-	for {
-		details := &ip.IPRouteDetails{}
-		last, err := req.ReceiveReply(details)
-		if err != nil {
-			return nil, err
-		}
-		if last {
-			return routes, nil
-		}
-		routes = append(routes, details.Route)
+	if err != nil {
+		return nil, err
 	}
-}
-
-// routedPrefixes6 picks the routes with a path through a next hop on one of the interfaces:
-// networks behind a router there. Connected and attached routes have no next hop, and the
-// usual filter (usableLANPrefix) drops neighbours' host routes.
-func routedPrefixes6(routes []ip.IPRoute, indexes map[uint32]bool) []netip.Prefix {
+	var delegated struct {
+		Prefixes []struct {
+			Prefix    netip.Prefix `json:"prefix"`
+			Interface string       `json:"interface"`
+		} `json:"prefixes"`
+	}
+	if err := json.Unmarshal(raw, &delegated); err != nil {
+		return nil, fmt.Errorf("%s: %w", delegatedPrefixFile, err)
+	}
 	var found []netip.Prefix
-	for _, route := range routes {
-		prefix, err := netip.ParsePrefix(route.Prefix.String())
-		if err != nil || !prefix.Addr().Is6() {
-			continue
-		}
-		for _, path := range route.Paths {
-			hop := path.Nh.Address.GetIP6()
-			if path.Type != fib_types.FIB_API_PATH_TYPE_NORMAL || !indexes[path.SwIfIndex] ||
-				netip.AddrFrom16(hop).IsUnspecified() {
-				continue
-			}
-			found = append(found, prefix.Masked())
-			break
+	for _, d := range delegated.Prefixes {
+		if d.Prefix.IsValid() && d.Prefix.Addr().Is6() && slices.Contains(names, d.Interface) {
+			found = append(found, d.Prefix.Masked())
 		}
 	}
-	return found
+	return found, nil
 }
 
 // lanPrefixKeeper follows the LAN interfaces for the running Gate.

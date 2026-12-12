@@ -56,7 +56,10 @@ class Daemon:
         self.pool = VpnPool(ipv6, cli, saved) if enabled else None
         # Downstream PD needs the upstream lease, so it rides on the same switch.
         delegate = enabled and (ipv6.get('downstream_pd') or {}).get('enabled')
-        self.delegation = Delegation(ipv6, cli, saved) if delegate else None
+        delegated = self.state_path.with_name('delegated.json')
+        self.delegation = Delegation(ipv6, cli, saved, publish_path=delegated) if delegate else None
+        if not delegate:
+            delegated.unlink(missing_ok=True)  # /run outlives a restart that turned it off
         # Set by the installer when it creates a TAP with gso (vpp-host, Gate's TPROXY device).
         gso = (config.get('gso') or {}).get('enabled')
         self.gso = GsoFeature(cli) if gso else None

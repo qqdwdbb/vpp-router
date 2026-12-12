@@ -82,7 +82,7 @@ def duid_ll(mac):
 class Delegation:
     """Bindings and routes of the DHCPv6-PD server. handle() is safe from any thread."""
 
-    def __init__(self, ipv6, cli, saved=None, server_duid=None):
+    def __init__(self, ipv6, cli, saved=None, server_duid=None, publish_path=None):
         saved = saved or {}
         conf = dict(DEFAULTS, **(ipv6.get('downstream_pd') or {}))
         self.cli = cli
@@ -108,6 +108,9 @@ class Delegation:
         except (OSError, ValueError):
             self.indexes = {}
         self.dirty = False
+        # Where the routed prefixes are published (see publish), and what was last written.
+        self.publish_path = Path(publish_path) if publish_path else None
+        self.published = None
         self.warned = None
         self.thread = None
         self.stopping = threading.Event()
@@ -261,7 +264,20 @@ class Delegation:
                 self.cli(f'ip route add {prefix} via {via} {self.lan}')
                 self.routes[prefix] = via
                 LOG.info('Delegated prefix %s routed via %s', prefix, via)
+        self.publish()
         return {'parent': str(parent) if parent else None, 'bindings': bindings, 'routes': dict(self.routes)}
+
+    def publish(self):
+        """Write the prefixes routed to LAN routers, and the VPP interface they are behind, when they change.
+
+        vpp-egress-gate treats them as client networks. It reads this file because finding
+        them in VPP means dumping the whole IPv6 table, which stops the workers for
+        milliseconds each time.
+        """
+        prefixes = [{'prefix': prefix, 'interface': self.lan} for prefix in sorted(self.routes)]
+        if self.publish_path and prefixes != self.published:
+            write_atomic(self.publish_path, json.dumps({'prefixes': prefixes}) + '\n')
+            self.published = prefixes
 
     def used_subnets(self, snapshot):
         """Indexes of subnets holding an address of any VPP interface."""

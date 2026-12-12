@@ -4,14 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-
-	"go.fd.io/govpp/binapi/fib_types"
-	"go.fd.io/govpp/binapi/ip"
-	"go.fd.io/govpp/binapi/ip_types"
 )
 
 func useLANPrefixFile(t *testing.T) {
@@ -51,7 +48,7 @@ func TestPlanDevicesIPv6FromLANInterfaces(t *testing.T) {
 func TestUsableLANPrefix(t *testing.T) {
 	fixed := []netip.Prefix{netip.MustParsePrefix("10.64.30.0/24"), netip.MustParsePrefix("fd99:77::/64")}
 	for text, want := range map[string]bool{
-		"2001:db8:4b73::/64": true,
+		"2001:db8:4b73::/64":       true,
 		"fdab:c65c:8cbc:123c::/64": true,
 		"fd99:77::/64":             false, // listed already
 		"fd99::/16":                false, // covers a listed one
@@ -60,7 +57,7 @@ func TestUsableLANPrefix(t *testing.T) {
 		"::1/128":                  false,
 		"2001:db8::1/128":          false, // an address, not a network
 		deviceExitNet6:             false,
-		"10.61.50.0/24":          false, // IPv4 comes from lan_prefixes only
+		"10.61.50.0/24":            false, // IPv4 comes from lan_prefixes only
 	} {
 		if got := usableLANPrefix(netip.MustParsePrefix(text), fixed); got != want {
 			t.Errorf("%s: %v", text, got)
@@ -145,32 +142,28 @@ func TestLANPrefixKeeperFollowsTheDelegation(t *testing.T) {
 	}
 }
 
-// A router on the LAN has the networks routed through it: a delegated prefix counts, and
-// connected, attached and other interfaces' routes do not.
-func TestRoutedPrefixes6(t *testing.T) {
-	route := func(prefix string, index uint32, hop string, kind fib_types.FibPathType) ip.IPRoute {
-		parsed, err := ip_types.ParsePrefix(prefix)
-		if err != nil {
+// What vpp-router-sync delegated behind an interface counts for that interface only, and no
+// file means nothing was delegated.
+func TestDelegatedPrefixes6(t *testing.T) {
+	old := delegatedPrefixFile
+	t.Cleanup(func() { delegatedPrefixFile = old })
+	delegatedPrefixFile = filepath.Join(t.TempDir(), "delegated.json")
+	if got, err := delegatedPrefixes6([]string{"loop0"}); err != nil || len(got) != 0 {
+		t.Fatalf("without a file: %v, %v", got, err)
+	}
+	write := func(text string) {
+		if err := os.WriteFile(delegatedPrefixFile, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		path := fib_types.FibPath{SwIfIndex: index, Type: kind}
-		if hop != "" {
-			path.Nh.Address.SetIP6(ip_types.IP6Address(netip.MustParseAddr(hop).As16()))
-		}
-		return ip.IPRoute{Prefix: parsed, NPaths: 1, Paths: []fib_types.FibPath{path}}
 	}
-	normal := fib_types.FIB_API_PATH_TYPE_NORMAL
-	routes := []ip.IPRoute{
-		route("2001:db8:0:13::/64", 4, "fe80::1", normal),
-		route("2001:db8:0:20::/60", 4, "2001:db8::9", normal),
-		route("2001:db8::/64", 4, "", normal),
-		route("2001:db8:0:14::/64", 5, "fe80::1", normal),
-		route("2001:db8:0:15::/64", 4, "", fib_types.FIB_API_PATH_TYPE_DROP),
-		route("10.0.0.0/24", 4, "", normal),
+	write(`{"prefixes": [{"prefix": "2001:db8:0:13::/64", "interface": "loop0"},
+		{"prefix": "2001:db8:0:14::/64", "interface": "loop10"}]}`)
+	got, err := delegatedPrefixes6([]string{"loop0"})
+	if want := []netip.Prefix{netip.MustParsePrefix("2001:db8:0:13::/64")}; err != nil || !slices.Equal(got, want) {
+		t.Fatalf("delegated %v, %v, want %v", got, err, want)
 	}
-	got := routedPrefixes6(routes, map[uint32]bool{4: true})
-	want := []netip.Prefix{netip.MustParsePrefix("2001:db8:0:13::/64"), netip.MustParsePrefix("2001:db8:0:20::/60")}
-	if !slices.Equal(got, want) {
-		t.Fatalf("routed prefixes %v, want %v", got, want)
+	write(`{"prefixes": [`)
+	if _, err := delegatedPrefixes6([]string{"loop0"}); err == nil {
+		t.Fatal("a broken file must be an error, so that the routes stay as they are")
 	}
 }
