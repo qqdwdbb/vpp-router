@@ -138,7 +138,7 @@ func (s *vppState) byIndex(index uint32) *iface {
 	return nil
 }
 
-// vppAPI is what the service does to VPP. One value is one connection.
+// vppAPI is what the service does to VPP. Values share one connection (conn.go).
 type vppAPI interface {
 	// Read reads the state; addresses for every interface when all, else for wanted only.
 	// Static mappings only when statics: NAT44's dump holds VPP's worker barrier while it
@@ -202,7 +202,7 @@ func (v *realVPP) natMode() string {
 	return v.mode
 }
 
-func dialVPP(socket string, routes func() ([]string, []string, bool)) (vppAPI, error) {
+func dialVPP(socket string, routes func() ([]string, []string, bool)) (keptConn, error) {
 	conn, err := govpp.Connect(socket)
 	if err != nil {
 		return nil, err

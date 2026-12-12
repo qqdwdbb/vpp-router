@@ -116,9 +116,10 @@ func run(args []string) error {
 		return err
 	}
 	log.SetFlags(0)
-	service, err := NewService(opts, func() (vppAPI, error) {
+	keeper := &connKeeper{socket: opts.APISocket, stamp: stampOf, connect: func() (keptConn, error) {
 		return dialVPP(opts.APISocket, func() ([]string, []string, bool) { return readRoutes(opts.RoutesFile) })
-	})
+	}}
+	service, err := NewService(opts, keeper.dial)
 	if err != nil {
 		return err
 	}

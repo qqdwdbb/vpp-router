@@ -47,6 +47,7 @@ sudo systemctl enable --now vpp-firewall
 
 ACL 和 NAT 映射挂在 VPP 的接口编号上。接口删掉重建（比如删除再新建 PPPoE）后编号变了，VPP 也已经删掉了挂在旧接口上的映射。本服务每 2 秒检查一次接口列表和两条默认路由，每 10 秒加上 NAT44 出口，有变化就把所有规则重新装一遍，包括端口转发的静态映射，不管有没有开过滤。检查不列 NAT 映射，尽量不让 worker 停下：
 
+- 到 VPP 的 API 连接一直保留（VPP 重启或连接失效时重连）：每次新建连接，VPP 都要停住 worker 把整张消息表发过来，RK3588 上约 0.5 毫秒，RK3568 上约 2 毫秒；
 - 接口列表的 API 是 mp-safe 的，不停 worker；
 - 默认路由取自 `vpp-router-sync` 写的 `/run/vpp-router-sync/routes.json`（`--routes-file`），它每轮本来就读这两条路由。文件的写入进程不在了，或者 VPP 在文件写好之后重启过（CLI socket 换了），就自己用 `ip_route_lookup` 查，这个 API 不是 mp-safe，每次让 worker 短暂停一下（barrier）；
 - NAT44 出口列表也不是 mp-safe，只在接口页“设为出口”时才变，所以每 10 秒才读一次，设出口后最多 10 秒生效。
