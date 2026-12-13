@@ -251,6 +251,11 @@ daemon.main(['--config', sys.argv[2]])
         with patch.object(subprocess, 'run', side_effect=run(b'RTNETLINK answers: No such process\n')):
             gone.sync_host_pool_routes(['2001:db8:1::100/120'])
         self.assertEqual(gone.host_pool_routes, {'2001:db8:1::100/120': ['fd42::1', 'vpp-host']})
+        # The saved route named a host interface that no longer exists.
+        moved = pool()
+        with patch.object(subprocess, 'run', side_effect=run(b'Cannot find device "vpp-host"\n')):
+            moved.sync_host_pool_routes(['2001:db8:1::100/120'])
+        self.assertNotIn('2001:db8:2::100/120', moved.host_pool_routes)
         failed = pool()
         with patch.object(subprocess, 'run', side_effect=run(b'RTNETLINK answers: Operation not permitted\n')):
             with self.assertRaises(subprocess.CalledProcessError):

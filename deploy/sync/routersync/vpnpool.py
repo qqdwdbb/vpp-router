@@ -73,9 +73,11 @@ class VpnPool:
                                     'dev', path[1], 'metric', '100'],
                                    check=True, capture_output=True, timeout=10)
                 except subprocess.CalledProcessError as exc:
-                    # Already gone, e.g. VPP restarted and recreated the host interface.
+                    # Already gone: VPP restarted and recreated the host interface, or
+                    # the interface itself is gone (Linux moved from a TAP to its own NIC).
                     # Retrying would fail the same way and hold back the whole pool.
-                    if b'No such process' not in (exc.stderr or b''):
+                    stderr = exc.stderr or b''
+                    if b'No such process' not in stderr and b'Cannot find device' not in stderr:
                         raise
         self.host_pool_routes = desired
         self.host_pool_installed = True
