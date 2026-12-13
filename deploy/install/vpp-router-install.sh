@@ -1037,6 +1037,17 @@ lan_members() {
 
 # LAN 要不要网桥：VPP 的 LAN 接口和 Linux 的 TAP 加起来正好一个，并且它是 VPP 的接口时不要，网关直接配在
 # 这个接口上；其余情况网关是网桥的 BVI loop0
+# exec 行（每行“exec 文件”）执行的站点文件里放进二层网桥的接口，子接口取所属网卡，BVI 除外；
+# 每行一个名字。是不是本机网卡由 gen_router_vpp 判断（TAP、loop 之类不用混杂模式）
+site_bridged_nics() {
+	local f
+	for f in $(printf '%s\n' "$1" | awk '$1 == "exec" { print $2 }'); do
+		[ -r "$f" ] || continue
+		awk '$1 == "set" && $2 ~ /^int/ && $3 == "l2" && $4 == "bridge" && $7 != "bvi" {
+			sub(/\..*/, "", $5); print $5 }' "$f"
+	done | sort -u
+}
+
 lan_bridged() {
 	local n=0 tap=0
 	[ -z "${LAN+x}" ] || n=${#LAN[@]}
@@ -2664,12 +2675,19 @@ gen_router_vpp() {
 		case ${N_KIND[i]} in afp|netvsc) continue ;; esac
 		echo "set interface mac address ${V_NAME[i]} $(nic_mac "$i")"
 	done
-	# 网桥成员收别的 MAC 的帧要混杂模式；网关直接配在接口上时不要，否则交换机泛洪来的帧都要进 VPP 再丢
-	local promisc=:
-	lan_bridged && promisc=echo
+	# 网桥成员收别的 MAC 的帧要混杂模式；网关直接配在接口上时不要，否则交换机泛洪来的帧都要进 VPP 再丢。
+	# 站点文件（exec 执行的）把网卡或它的子接口放进二层网桥时也要，例如 VLAN 子接口接到 Linux 网桥
+	local promisc=: pif=() site
+	lan_bridged && promisc=pif_add
+	pif_add() { local x; for x in "${pif[@]}"; do [ "$x" = "$1" ] && return 0; done; pif+=("$1"); }
+	for site in ${SITE_BRIDGED:-}; do
+		for i in "${SEL[@]}"; do
+			[ "${V_NAME[i]}" = "$site" ] && pif_add "$site"
+		done
+	done
 	if [ "$SINGLE" = 1 ] || [ "${WAN_TRUNK:-0}" = 1 ]; then
 		base=${V_NAME[WAN_NIC]}
-		$promisc "set interface promiscuous on $base"
+		$promisc "$base"
 		echo "set interface state $base up"
 		if [ "$WAN_VLAN" = 1 ]; then wan=$base
 		else
@@ -2683,17 +2701,19 @@ gen_router_vpp() {
 		fi
 		if [ "${WAN_TRUNK:-0}" = 1 ]; then
 			for i in "${LAN[@]}"; do
-				$promisc "set interface promiscuous on ${V_NAME[i]}"
+				$promisc "${V_NAME[i]}"
 				lans+=("${V_NAME[i]}")
 			done
 		fi
 	else
 		wan=${V_NAME[WAN_NIC]}
 		for i in "${LAN[@]}"; do
-			$promisc "set interface promiscuous on ${V_NAME[i]}"
+			$promisc "${V_NAME[i]}"
 			lans+=("${V_NAME[i]}")
 		done
 	fi
+	for i in "${pif[@]}"; do echo "set interface promiscuous on $i"; done
+	unset -f pif_add
 	echo "set interface mtu packet 1500 $wan"
 	echo "set interface state $wan up"
 	echo
@@ -3936,6 +3956,7 @@ write_config() {
 	[ -n "${PINNED_MACS:-}" ] || PINNED_MACS=$(pinned_macs "$CONF/router.vpp")
 	[ -n "${LOOP_MAC:-}" ] || LOOP_MAC=$(pinned_loop_mac "$CONF/router.vpp")
 	[ -n "${LAN_LL:-}" ] || LAN_LL=$(pinned_lan_ll "$CONF/router.vpp")
+	SITE_BRIDGED=$(site_bridged_nics "$keep")
 	# PPPoE 的账号密码写在里面，只给 root 读（面板改它时保留文件权限）；备份也一样
 	(umask 077; : >>"$CONF/router.vpp")
 	chmod 600 "$CONF/router.vpp"

@@ -15,7 +15,7 @@ def function(name):
     return SOURCE[start:SOURCE.index('\n}', start) + 2]
 
 
-LAN_HELPERS = ['prev_env', 'lan_members', 'lan_bridged', 'lan_if', 'gen_lan_ll', 'eui64_ll', 'pinned_lan_ll']
+LAN_HELPERS = ['prev_env', 'lan_members', 'lan_bridged', 'lan_if', 'gen_lan_ll', 'eui64_ll', 'pinned_lan_ll', 'site_bridged_nics']
 
 
 class RouterInstallLifecycleTests(unittest.TestCase):
@@ -699,6 +699,37 @@ echo "kept $(pinned_lan_ll "$T/new.vpp")"
         self.assertIn('ip6 nd wan0 prefix fd12:3456:789a::/64 infinite', out)
         self.assertIn('set interface nat44 ei hairpinning wan0', out)
         self.assertIn('kept fe80::38c1:2eff:fe5b:6ae2', out)
+
+    def test_site_bridge_on_a_nic_subinterface_turns_on_promiscuous_mode(self):
+        # The LAN gateway sits directly on wan0, but a site file bridges wan0.10 with a TAP:
+        # frames for the MACs behind the bridge must reach VPP. TAPs, loops and BVIs need nothing.
+        body = '''
+SEL=(0); LAN=(); N_KIND=(dpdk); N_IF=(eth0); V_NAME=(wan0)
+WAN_NIC=0; SINGLE=1; WAN_VLAN=100; LAN_VLAN=1
+LAN_CIDR=10.61.30.1/24; HOST_LINK=nic; HOST_TAP=eth1; HOST_CIDR=10.61.30.2/24
+WAN_MODE=dhcp; IPSEC=0; IPV6_PD=0; NAT_MODE=ei
+stable_mac(){ echo 02:00:00:00:00:01; }
+cat >"$T/site.vpp" <<'SITE'
+create bridge-domain 10
+set interface l2 bridge loop10 10 bvi
+create sub-interface wan0 10 dot1q 10 exact-match
+set int l2 bridge wan0.10 10
+set interface l2 bridge tap2010 10
+SITE
+SITE_BRIDGED=$(site_bridged_nics "exec $T/site.vpp
+exec $T/missing.vpp"); echo "site [$(echo $SITE_BRIDGED)]"
+gen_router_vpp; echo ---
+SITE_BRIDGED=; gen_router_vpp
+'''
+        result = self.run_shell(['nat44', 'site_bridged_nics', 'gen_router_vpp'], body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with_site, without = result.stdout.split('---\n')
+        # The BVI is left out; the TAP is listed but is not one of the installer's NICs.
+        self.assertTrue(with_site.startswith('site [tap2010 wan0]\n'), result.stdout)
+        self.assertEqual(with_site.count('set interface promiscuous on wan0\n'), 1)
+        self.assertNotIn('promiscuous on tap2010', with_site)
+        self.assertNotIn('promiscuous on loop10', with_site)
+        self.assertNotIn('promiscuous', without)
 
     def test_lan_bridge_stays_for_a_tap_or_several_lan_interfaces(self):
         cases = {
