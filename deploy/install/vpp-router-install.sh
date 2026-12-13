@@ -1026,6 +1026,7 @@ PY
 # VPP 里的 LAN 接口（不含 Linux 的 TAP），与 gen_router_vpp 的规则相同。要在 assign_names 之后用
 lan_members() {
 	local base i
+	[ -n "${V_NAME+x}" ] || return 0
 	if [ "$SINGLE" = 1 ] || [ "${WAN_TRUNK:-0}" = 1 ]; then
 		base=${V_NAME[WAN_NIC]}
 		if [ "$LAN_VLAN" = 1 ]; then echo "$base"; else echo "$base.$LAN_VLAN"; fi
@@ -1034,20 +1035,23 @@ lan_members() {
 	for i in "${LAN[@]}"; do echo "${V_NAME[i]}"; done
 }
 
-# LAN 要不要网桥：VPP 的 LAN 接口和 Linux 的 TAP 加起来不止一个时要，网关是网桥的 BVI loop0；
-# 只有一个时网关直接配在这个接口上
+# LAN 要不要网桥：VPP 的 LAN 接口和 Linux 的 TAP 加起来正好一个，并且它是 VPP 的接口时不要，网关直接配在
+# 这个接口上；其余情况网关是网桥的 BVI loop0
 lan_bridged() {
-	local n=${#LAN[@]}
-	[ "$SINGLE" = 1 ] && n=1
-	[ "$SINGLE" != 1 ] && [ "${WAN_TRUNK:-0}" = 1 ] && n=$((n + 1))
-	[ -n "${HOST_CIDR:-}" ] && [ "$HOST_LINK" = tap ] && n=$((n + 1))
-	[ "$n" -gt 1 ]
+	local n=0 tap=0
+	[ -z "${LAN+x}" ] || n=${#LAN[@]}
+	[ "${SINGLE:-0}" = 1 ] && n=1
+	[ "${SINGLE:-0}" != 1 ] && [ "${WAN_TRUNK:-0}" = 1 ] && n=$((n + 1))
+	[ -n "${HOST_CIDR:-}" ] && [ "${HOST_LINK:-tap}" = tap ] && tap=1
+	[ "$n" != 1 ] || [ "$tap" = 1 ]
 }
 
 # VPP 里的 LAN 网关接口（地址、IPv6 RA、NAT 回流、Gate 和 vpp-router-sync 都用它）
 lan_if() {
-	local m
-	if lan_bridged; then echo loop0; else m=$(lan_members); echo "${m%%$'\n'*}"; fi
+	local m=
+	lan_bridged || m=$(lan_members)
+	m=${m%%$'\n'*}
+	echo "${m:-loop0}"
 }
 
 # 系统的 dnsmasq.service 已启用或正在运行

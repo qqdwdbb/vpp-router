@@ -15,6 +15,9 @@ def function(name):
     return SOURCE[start:SOURCE.index('\n}', start) + 2]
 
 
+LAN_HELPERS = ['prev_env', 'lan_members', 'lan_bridged', 'lan_if', 'gen_lan_ll', 'eui64_ll', 'pinned_lan_ll']
+
+
 class RouterInstallLifecycleTests(unittest.TestCase):
     def test_assignments_do_not_take_a_failing_condition_status(self):
         # In an assignment the status of $([ ... ] && echo ...) becomes the assignment's;
@@ -180,7 +183,7 @@ STATE="$T/state"; CONF="$T/conf"; PREFIX="$T/prefix"; SRC="$T/src"
 MANIFEST="$STATE/installed-files"; OLD_PREFIX="$T/old"
 LIBDIR="$PREFIX/lib/vpp-router"; DATADIR="$PREFIX/share/vpp-router"
 IDS_FILE="$DATADIR/dpdk-pci-ids"; DEPS="$SRC/deps"; REPO="$T"
-SERVICE=vpp-router; DNS_SERVICE=vpp-router-dnsmasq; HOST_TAP=vpp-host
+SERVICE=vpp-router; DNS_SERVICE=vpp-router-dnsmasq; HOST_TAP=vpp-host; HOST_LINK=tap
 STARTUP="$CONF/router.conf"; DISTRO_SERVICE=vpp.service; DISTRO_MASKED="$STATE/distro-vpp-masked"
 SSH_CONNECTION=; SSH_CLIENT=; NEED_MLX=0
 systemctl(){ return 1; }
@@ -193,6 +196,9 @@ panel_wanted(){ return 1; }
             if 'gen_router_vpp' in names:
                 # It pins every NIC's MAC; a body may still define its own stable_mac.
                 names = ['stable_mac', 'nic_mac'] + [n for n in names if n not in ('stable_mac', 'nic_mac')]
+            # Where the LAN gateway sits (bridge BVI or the one LAN interface). Only definitions;
+            # a body that needs its own version defines it after these.
+            names = [n for n in LAN_HELPERS if n not in names] + list(names)
             return subprocess.run(
                 ['bash', '-c', setup + '\n'.join(function(n) for n in names) + '\n' + body],
                 env=dict(os.environ, T=directory, LC_ALL='C'), capture_output=True, text=True)
@@ -583,7 +589,8 @@ NAT_MODE=@MODE@; HAIRPIN=@HAIRPIN@
 gen_router_vpp
 '''
         names = ['nat44', 'gen_router_vpp']
-        for mode, line in (('ei', 'set interface nat44 ei hairpinning loop0'), ('ed', 'set interface nat44 hairpinning loop0')):
+        # One NIC and no Linux TAP: the gateway, and so hairpinning, is on the NIC itself.
+        for mode, line in (('ei', 'set interface nat44 ei hairpinning host-eth0'), ('ed', 'set interface nat44 hairpinning host-eth0')):
             with self.subTest(mode=mode):
                 on = self.run_shell(names, body.replace('@MODE@', mode).replace('@HAIRPIN@', '1'))
                 self.assertEqual(on.returncode, 0, on.stderr)
@@ -624,8 +631,8 @@ IPV6_PD=1; gen_router_vpp
         result = self.run_shell(['gen_router_vpp'], body)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('dhcp6 pd client host-eth0.100 prefix group wan-pd', result.stdout)
-        self.assertIn('set ip6 address loop0 prefix group wan-pd ::1/64', result.stdout)
-        self.assertLess(result.stdout.index('enable ip6 interface loop0'), result.stdout.index('ip6 nd loop0 ra-interval 10 7'))
+        self.assertIn('set ip6 address host-eth0 prefix group wan-pd ::1/64', result.stdout)
+        self.assertLess(result.stdout.index('enable ip6 interface host-eth0\n'), result.stdout.index('ip6 nd host-eth0 ra-interval 10 7'))
         self.assertIn('ip6 nd address autoconfig host-eth0.100 default-route', result.stdout)
         disabled = self.run_shell(['gen_router_vpp'], body.replace('IPV6_PD=1', 'IPV6_PD=0'))
         self.assertEqual(disabled.returncode, 0, disabled.stderr)
@@ -664,13 +671,109 @@ IPV6_PD=@PD@; gen_router_vpp
                 self.assertEqual(line[0].endswith(' gso gro-coalesce'), gso, line[0])
         self.assertIn("config['gso'] = dict(config.get('gso') or {}, enabled=True)", SOURCE)
 
+    def test_one_lan_interface_and_a_linux_nic_need_no_bridge(self):
+        # Linux on its own NIC and one VPP LAN interface: the gateway goes on that interface,
+        # with no bridge, BVI, TAP or promiscuous mode, and keeps the old BVI link-local address.
+        body = '''
+SEL=(0); LAN=(); N_KIND=(dpdk); N_IF=(eth0); V_NAME=(wan0)
+WAN_NIC=0; SINGLE=1; WAN_VLAN=100; LAN_VLAN=1
+LAN_CIDR=10.61.30.1/24; HOST_LINK=nic; HOST_TAP=eth1; HOST_CIDR=10.61.30.2/24
+WAN_MODE=dhcp; IPSEC=0; IPV6_PD=1; LAN_ULA=fd12:3456:789a::/64; NAT_MODE=ei; HAIRPIN=1
+stable_mac(){ echo 02:00:00:00:00:01; }
+printf 'create loopback interface mac 3a:c1:2e:5b:6a:e2 instance 0\\n' >"$T/old.vpp"
+LAN_LL=$(pinned_lan_ll "$T/old.vpp"); echo "ll $LAN_LL lan $(lan_if)"
+gen_router_vpp >"$T/new.vpp"; cat "$T/new.vpp"
+echo "kept $(pinned_lan_ll "$T/new.vpp")"
+'''
+        result = self.run_shell(['nat44', 'pinned_loop_mac', 'gen_router_vpp'], body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = result.stdout
+        self.assertIn('ll fe80::38c1:2eff:fe5b:6ae2 lan wan0\n', out)
+        for absent in ('bridge', 'loopback', 'create tap', 'promiscuous', 'loop0'):
+            self.assertNotIn(absent, out.split('\n', 1)[1].replace('kept ', ''))
+        self.assertIn('set interface ip address wan0 10.61.30.1/24', out)
+        self.assertLess(out.index('enable ip6 interface wan0\n'),
+                        out.index('set interface ip address wan0 fe80::38c1:2eff:fe5b:6ae2/128'))
+        self.assertEqual(out.count('set interface ip address wan0 fe80::'), 1)
+        self.assertIn('set ip6 address wan0 prefix group wan-pd ::1/64', out)
+        self.assertIn('ip6 nd wan0 prefix fd12:3456:789a::/64 infinite', out)
+        self.assertIn('set interface nat44 ei hairpinning wan0', out)
+        self.assertIn('kept fe80::38c1:2eff:fe5b:6ae2', out)
+
+    def test_lan_bridge_stays_for_a_tap_or_several_lan_interfaces(self):
+        cases = {
+            'SINGLE=1; LAN=(); HOST_LINK=tap; HOST_CIDR=10.61.30.2/24': 'loop0',
+            'SINGLE=1; LAN=(); HOST_LINK=nic; HOST_CIDR=10.61.30.2/24': 'wan0',
+            'SINGLE=1; LAN=(); HOST_LINK=tap; HOST_CIDR=': 'wan0',
+            'SINGLE=1; LAN=(); LAN_VLAN=20; HOST_LINK=nic; HOST_CIDR=': 'wan0.20',
+            'SINGLE=0; LAN=(1); HOST_LINK=nic; HOST_CIDR=10.61.30.2/24': 'lan0',
+            'SINGLE=0; LAN=(1 2); HOST_LINK=nic; HOST_CIDR=10.61.30.2/24': 'loop0',
+            'SINGLE=0; LAN=(1); WAN_TRUNK=1; HOST_LINK=nic; HOST_CIDR=': 'loop0',
+        }
+        for setup, expected in cases.items():
+            with self.subTest(setup=setup):
+                result = self.run_shell([], '''
+V_NAME=(wan0 lan0 lan1); WAN_NIC=0; WAN_TRUNK=0; LAN_VLAN=1
+''' + setup + '''
+lan_if
+''')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+        # Before the NICs are named (the summary) and with no VPP LAN interface, still loop0.
+        result = self.run_shell([], 'SINGLE=0; LAN=(); HOST_LINK=tap; HOST_CIDR=10.61.30.2/24; lan_if')
+        self.assertEqual(result.stdout.strip(), 'loop0', result.stderr)
+
+    def test_renamed_lan_interfaces_follow_into_gate_and_the_firewall(self):
+        body = '''
+GATE_CONFIG="$T/egress-gate.json"; GATE_UNIT=vpp-egress-gate.service
+systemctl(){ :; }
+lan_if(){ echo wan0; }
+PREV_LAN_IF=loop0; PREV_HOST_TAP=vpp-host; HOST_LINK=nic; HOST_TAP=eth1; HOST_CIDR=10.61.30.2/24
+printf '{"upstream": ["10.61.30.2", 53], "lan_prefixes": ["10.61.30.0/24"], "lan_interfaces": ["loop0"],
+ "hijack_interfaces": ["vpp-host"], "hijack_vpp": [{"interface": "loop0", "via": ["10.61.30.2"]}]}' >"$GATE_CONFIG"
+gate_lan_ipv6
+cat "$GATE_CONFIG"; echo ---
+mkdir -p "$CONF"
+printf '{"lan_deny": [{"interface": "loop0", "dst": "8.8.8.8/32"}, {"interface": "lan9"}]}' >"$CONF/firewall.json"
+migrate_firewall_lan
+cat "$CONF/firewall.json"
+'''
+        result = self.run_shell(['gate_lan_ipv6', 'migrate_firewall_lan'], body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        import json
+        gate, firewall = result.stdout.split('---\n')
+        doc = json.loads(gate)
+        self.assertEqual(doc['lan_interfaces'], ['wan0'])
+        self.assertEqual(doc['hijack_interfaces'], ['eth1'])
+        self.assertEqual(doc['hijack_vpp'][0]['interface'], 'wan0')
+        rules = json.loads(firewall)['lan_deny']
+        self.assertEqual([r['interface'] for r in rules], ['wan0', 'lan9'])
+
+    def test_previous_layout_is_read_from_old_and_new_router_env(self):
+        body = '''
+mkdir -p "$CONF"
+printf 'HOST_TAP=vpp-host\\nHOST_GW=10.61.30.1\\n' >"$CONF/router.env"
+printf 'set interface ip address loop0 10.61.30.1/24\\n' >"$CONF/router.vpp"
+load_prev; echo "$PREV_LAN_IF $PREV_HOST_TAP $PREV_HOST_LINK"
+printf 'HOST_TAP=eth1\\nHOST_GW=10.61.30.1\\n' >"$CONF/router.env"
+printf 'set interface ip address wan0 10.61.30.1/24\\n' >"$CONF/router.vpp"
+load_prev; echo "$PREV_LAN_IF $PREV_HOST_TAP $PREV_HOST_LINK"
+printf 'HOST_LINK=tap\\nHOST_TAP=vpp-host\\nLAN_IF=lan0\\n' >"$CONF/router.env"
+load_prev; echo "$PREV_LAN_IF $PREV_HOST_TAP $PREV_HOST_LINK"
+printf 'set int nat44 ei hairpinning lan0\\n' >"$T/h.vpp"; router_hairpin "$T/h.vpp" && echo hairpin
+'''
+        result = self.run_shell(['load_prev', 'router_hairpin'], body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         ['loop0 vpp-host tap', 'wan0 eth1 nic', 'lan0 vpp-host tap', 'hairpin'])
+
     def test_lan_gateway_mac_is_kept_from_the_creating_line(self):
         # A MAC set after loop0 exists leaves IPv6 ND sending from the old one, so a fixed
         # gateway MAC lives in the create line and survives regeneration.
         body = '''
 SEL=(0); LAN=(); N_KIND=(afp); N_IF=(eth0); V_NAME=(host-eth0)
 WAN_NIC=0; SINGLE=1; WAN_VLAN=100; LAN_VLAN=1
-LAN_CIDR=10.61.30.1/24; HOST_CIDR=; WAN_MODE=dhcp; IPSEC=0; IPV6_PD=0
+LAN_CIDR=10.61.30.1/24; HOST_CIDR=10.61.30.2/24; WAN_MODE=dhcp; IPSEC=0; IPV6_PD=0
 stable_mac(){ echo 02:00:00:00:00:01; }
 printf 'create loopback interface mac 3A:C1:2E:5B:6A:E2 instance 0\\ncreate loopback interface mac 02:00:00:00:00:99 instance 1\\n' >"$T/old.vpp"
 LOOP_MAC=$(pinned_loop_mac "$T/old.vpp"); echo "pinned $LOOP_MAC"
@@ -708,7 +811,7 @@ IPV6_PD=1; gen_router_vpp
         self.assertIn('enable ip6 interface pppoe0', result.stdout)
         self.assertIn('dhcp6 pd client pppoe0 prefix group wan-pd', result.stdout)
         self.assertLess(result.stdout.index(create[0]), result.stdout.index('dhcp6 pd client pppoe0'))
-        self.assertIn('set ip6 address loop0 prefix group wan-pd ::1/64', result.stdout)
+        self.assertIn('set ip6 address host-eth0 prefix group wan-pd ::1/64', result.stdout)
         disabled = self.run_shell(['gen_router_vpp', 'wan_l3'], body.replace('IPV6_PD=1', 'IPV6_PD=0'))
         self.assertEqual(disabled.returncode, 0, disabled.stderr)
         self.assertIn(' use-peer-dns add-default-route4\n', disabled.stdout)
@@ -788,19 +891,19 @@ LAN_ULA=fd12:3456:789a::/64; IPV6_PD=0; gen_router_vpp
         alone = self.run_shell(['gen_router_vpp'], body)
         self.assertEqual(alone.returncode, 0, alone.stderr)
         out = alone.stdout
-        self.assertIn('set interface ip address loop0 fd12:3456:789a::1/64', out)
+        self.assertIn('set interface ip address host-eth0 fd12:3456:789a::1/64', out)
         # VPP does not advertise an address's prefix by itself.
-        self.assertIn('ip6 nd loop0 prefix fd12:3456:789a::/64 infinite', out)
-        self.assertLess(out.index('enable ip6 interface loop0'), out.index('set interface ip address loop0 fd12'))
-        self.assertIn('ip6 nd loop0 ra-interval 10 7', out)
+        self.assertIn('ip6 nd host-eth0 prefix fd12:3456:789a::/64 infinite', out)
+        self.assertLess(out.index('enable ip6 interface host-eth0\n'), out.index('set interface ip address host-eth0 fd12'))
+        self.assertIn('ip6 nd host-eth0 ra-interval 10 7', out)
         self.assertNotIn('dhcp6 pd client', out)
-        # With the delegation, loop0 is set up once.
+        # With the delegation, the LAN interface is set up once.
         both = self.run_shell(['gen_router_vpp'], body.replace('IPV6_PD=0', 'IPV6_PD=1'))
         self.assertEqual(both.returncode, 0, both.stderr)
-        self.assertEqual(both.stdout.count('enable ip6 interface loop0'), 1)
-        self.assertEqual(both.stdout.count('ip6 nd loop0 ra-interval'), 1)
-        self.assertIn('set ip6 address loop0 prefix group wan-pd ::1/64', both.stdout)
-        self.assertIn('ip6 nd loop0 prefix fd12:3456:789a::/64 infinite', both.stdout)
+        self.assertEqual(both.stdout.count('enable ip6 interface host-eth0\n'), 1)
+        self.assertEqual(both.stdout.count('ip6 nd host-eth0 ra-interval'), 1)
+        self.assertIn('set ip6 address host-eth0 prefix group wan-pd ::1/64', both.stdout)
+        self.assertIn('ip6 nd host-eth0 prefix fd12:3456:789a::/64 infinite', both.stdout)
         none = self.run_shell(['gen_router_vpp'], body.replace('LAN_ULA=fd12:3456:789a::/64', 'LAN_ULA='))
         self.assertNotIn('fd12', none.stdout)
         self.assertNotIn('ip6', none.stdout)
