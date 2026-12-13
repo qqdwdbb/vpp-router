@@ -36,7 +36,9 @@ Linux 到外部网络的默认出口指向 VPP .1。mgmt0 的管理桥接和持�
 IPv6 使用 `dnsmasq-ipv6.conf.example` 替换旧 `constructor:lan` 声明，
 `linux-ipv6.conf.example` 合入最终 br-mgmt 网络配置。Linux 仅持有固定 ULA
 `fd42:1111:2222:10::2/64`，关闭 accept_ra/autoconf，默认 IPv6 路由经 VPP
-`fd42:1111:2222:10::1`。不能让 constructor 消费 Linux 自动获取的公网前缀。
+`fd42:1111:2222:10::1`。dnsmasq 用固定的 ULA 地址段，不用 `constructor:`：
+constructor 会按接口上的每个地址各建一个地址段，用自己的有效期继续通告旧前缀，
+前缀弃用期间每收到一次路由请求就重建并记录一遍日志。
 VPP 发布公网 PD 的 SLAAC PIO 与默认路由；dnsmasq 只发布 ULA、RDNSS 和
 stateless DHCPv6 DNS 选项，辅助 RA 的 router lifetime 固定为 0。
 这些示例尚未应用到生产，不删除或重启现有 IPv6 配置。
