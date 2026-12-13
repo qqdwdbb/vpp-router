@@ -20,6 +20,31 @@
 
 `port0` 不打标签的部分加入 VPP 的网桥 `bd1`，局域网 `10.61.30.0/24` 的网关是 `loop0` 的 `10.61.30.1`；子接口 `port0.100` 是 WAN，经光猫上网；另有一条 WireGuard 隧道 `wg1` 连到 VPS。Linux 通过 TAP 接到 VPP：`vpp-host` 是 Linux 在局域网上的接口（`lan0`，`10.61.30.2`），上面运行 Gate、dnsmasq 和管理面板；`gate-tproxy` 和 `tap-tun0` 把流量交给 Linux 上的 sing-box 和 OpenVPN 隧道 `tun0`，VPP 不支持的协议就这样接进来。常规转发由 VPP 完成，代理或 Linux 隧道出口的流量经 TAP 交给 Linux 处理；DNS、DHCP 和管理面板等本地服务也运行在 Linux 上。
 
+### 推荐部署
+
+![推荐部署](docs/network-recommended.svg)
+
+设备有两个网口时，推荐这样接：
+
+- 一个网口（`port0`）交给 VPP，以 802.1Q trunk 接到交换机，同时承载 LAN（不打标签）和 WAN（VLAN 100）。
+- 另一个网口（`port1`）留给 Linux，接到交换机 VLAN 1 的 access 口，和局域网设备在同一个网段。
+- 局域网的网关地址直接配在 `port0` 上，不建网桥。
+- 安装时在“Linux 的 LAN 接口”一步选“Linux 用自己的网卡”，再选 `port1`。安装器发现 VPP 只剩一个 LAN 接口，就不建网桥，见 [安装说明](deploy/install/README.md)。
+
+这样部署的理由：
+
+- **转发更快。** 单网口部署里，局域网的包要先进网桥 `bd1`，经 MAC 学习、按 MAC 查表，再交给 BVI `loop0`，然后才开始三层转发。这三个二层节点（`l2-input`、`l2-learn`、`l2-fwd`）约占整条转发路径的 11.5%，而且开销分散，没有哪个配置能单独省掉。只有一个 LAN 接口、Linux 也不挂 TAP 时，网桥本来就用不着。在 R6S（单个 A55 小核 1.8 GHz）上，用同一套完整生产配置做 64 B 小包 NAT 饱和转发：10k 流从 658.7 kpps 提高到 734.6 kpps（+11.5%），单流从 674.8 kpps 提高到 757.2 kpps（+12.2%）。测量见 [R6S 单 A55 转发开销](docs/rk3588/r6s-a55-forwarding-cost.md)。
+- **Linux 不依赖 VPP。** `port1` 由 Linux 内核直接持有，VPP 停止、重启、升级甚至崩溃时，本机仍在局域网上：SSH 不断，dnsmasq 照常发 DHCP 租约，不用另接管理口：这个网口就是 Linux 在局域网上的接口，兼做管理口。
+- **本机程序的流量走网卡硬件。** sing-box 连代理服务器、系统更新等 Linux 自己发出的流量走 `port1` 的网卡硬件，不经 VPP 的 TAP 和 vhost 线程。R6S 上 sing-box 2.5G 上传时，少用约 35% 的 CPU。
+- **一个 VPP 网口就够。** 下载时 WAN 的包从 `port0` 收进来、LAN 的包从 `port0` 发出去，正好占全双工的两个方向，互不抢带宽。上传也一样，只有上下行同时跑满时才会共享。VPP 的单个 worker 也只需轮询一个网口。
+
+注意事项：
+
+- 交换机要支持 802.1Q VLAN。连接路由器的端口最好关闭流控（PAUSE 帧）：R6S 在 2.5G 满速上传时卡顿，原因就是交换机流控。
+- `port1` 的地址和默认路由由 `vpp-router-ctl` 在 VPP 每次启动后用 `ip` 命令设置。不要再让 DHCP 客户端、NetworkManager 或 ifupdown 管理它。
+- 有三个网口时，WAN 可以单独用一个口直连光猫，交换机就不需要 VLAN；LAN 和 Linux 仍按上面的方式接。
+- 局域网有不止一个 VPP 网口（比如多个 LAN 口直连设备）时，仍要用网桥，安装器会自动建。
+
 ### Gate：按目的域名和 IP 决定路由
 
 Gate 当前通过 VPP 的目的地址路由实现分流。规则有两种：按目的 IP 或网段的规则不依赖 DNS，Gate 直接写进 VPP 的路由表；按域名的规则依赖经过 Gate 的 DNS 查询。启用 DNS 接管后，已配置接口和来源网段发往任意 DNS 服务器的 TCP/UDP 53 查询由 VPP 的 `dns_intercept` 插件（没有时用 ABF）送到 Gate；DoH 和 DoT 不在此接管范围内。
