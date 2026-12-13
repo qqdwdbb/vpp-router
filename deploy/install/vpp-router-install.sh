@@ -49,7 +49,7 @@ CONF=/etc/vpp
 # 包升级会提示换成包里的版本，purge 会删除，rpm 卸载会改名为 .rpmsave
 STARTUP=$CONF/router.conf
 STATE=/var/lib/vpp-router
-# IPv6-PD 时让 Linux 的 vpp-host 即使开启转发也能接受 VPP 发出的 RA。
+# IPv6-PD 时让 Linux 的 LAN 接口（vpp-host 或它自己的网卡）即使开启转发也能接受 VPP 发出的 RA。
 SYSCTL_IPV6=/etc/sysctl.d/99-vpp-router-ipv6.conf
 # VPP worker 所在的 CPU 只留给 VPP：systemd 起的其他进程默认不用这些 CPU（见 gen_systemd_cpu）
 SYSTEMD_CPU=/etc/systemd/system.conf.d/90-vpp-router-cpu.conf
@@ -74,7 +74,12 @@ LANTOOL=$REPO/deploy/install/dnsmasq-lan.py
 # 安装时停用的系统 dnsmasq.service 原来的状态（is-enabled is-active），--restore、--uninstall 据此恢复
 SYSTEM_DNSMASQ=$STATE/system-dnsmasq
 IMPORT_DNSMASQ=0 IMPORT_RANGE= DHCP_LEASE=12h
+# Linux 怎样接入 LAN：tap 是 VPP 在 LAN 网桥上建的 TAP（Linux 侧名为 vpp-host）；nic 是 Linux 自己的网卡，
+# 和 VPP 的 LAN 口接在同一个交换机（二层网段）上。HOST_TAP 是 Linux 侧的接口名，nic 时为该网卡
+HOST_LINK=tap
 HOST_TAP=vpp-host
+# 上次安装的 LAN 接口和 Linux 接口（router.env），接口变了时据此改写 Gate、防火墙里引用的名字
+PREV_LAN_IF= PREV_HOST_TAP= PREV_HOST_LINK=
 # 和 VPP 一起编译的本仓库插件（plugins/ 下的目录）。ipsec-ike-punt 是 strongSwan + VPP 做 IPsec 服务器时
 # 用的：把 UDP 4500 上的 IKE 报文交给 Linux、解密后的流量换接收接口再走 NAT、处理隧道 PMTU。
 # 装上但默认不启用，加载它就会接管发给 VPP 的 ICMPv6 Packet Too Big。nat-ei-context 给 NAT44-EI 的出口
@@ -769,7 +774,7 @@ configure_roles() {
 # 网段按 RFC 4193 随机生成一次，之后从 router.vpp 读回
 ask_lan_ula() {
 	local prev
-	prev=$(awk '$1 == "set" && $3 == "ip" && $4 == "address" && $5 == "loop0" && tolower($6) ~ /^fd[0-9a-f][0-9a-f]:/ {print $6; exit}' "$CONF/router.vpp" 2>/dev/null || true)
+	prev=$(awk -v lan="${PREV_LAN_IF:-loop0}" '$1 == "set" && $3 == "ip" && $4 == "address" && $5 == lan && tolower($6) ~ /^fd[0-9a-f][0-9a-f]:/ {print $6; exit}' "$CONF/router.vpp" 2>/dev/null || true)
 	LAN_ULA=
 	if ask_yn "LAN 加一个固定的 IPv6 ULA 网段？（本地地址，不随运营商变化；Gate 的代理和出口用它走 IPv6）" y; then
 		if [ -n "$prev" ]; then
@@ -850,13 +855,13 @@ ask_network() {
 
 	echo
 	info "LAN 网关"
-	# 默认网段避开本机现有的所有 IPv4 网段（包括 WAN 上游）。上次安装的 $HOST_TAP 是本脚本自己的，
-	# 重装时会重建，不算占用
-	existing=$(ip -o -4 addr show | awk -v tap="$HOST_TAP" '$2 != tap && $4 !~ /^127\./ {print $4}' | tr '\n' ' ')
+	# 默认网段避开本机现有的所有 IPv4 网段（包括 WAN 上游）。上次安装的 Linux LAN 接口上的地址是本脚本
+	# 自己设的，重装时会重设，不算占用
+	existing=$(ip -o -4 addr show | awk -v tap="${PREV_HOST_TAP:-$HOST_TAP}" '$2 != tap && $4 !~ /^127\./ {print $4}' | tr '\n' ' ')
 	[ -n "$WAN_CIDR" ] && existing+=" $WAN_CIDR"
 	# 重装时优先沿用上次的 LAN；否则默认 10.61.30.0/24，与本机现有网段重叠时依次换用后面的候选
 	local prev
-	prev=$(awk '$1 == "set" && $3 == "ip" && $5 == "loop0" {print $6; exit}' "$CONF/router.vpp" 2>/dev/null || true)
+	prev=$(awk -v lan="${PREV_LAN_IF:-loop0}" '$1 == "set" && $3 == "ip" && $5 == lan && $6 ~ /^[0-9.]+\// {print $6; exit}' "$CONF/router.vpp" 2>/dev/null || true)
 	ipv4 cidr "$prev" 2>/dev/null || prev=
 	LAN_CIDR=10.61.30.1/24
 	for cand in $prev 10.61.30.1/24 10.61.60.1/24 10.64.30.1/24 192.168.88.1/24 10.10.0.1/24 172.20.0.1/24; do
@@ -873,12 +878,32 @@ ask_network() {
 
 	echo
 	info "Linux 的 LAN 接口"
-	note "VPP 在 LAN 网桥上创建 TAP，Linux 侧名为 ${HOST_TAP}，用于管理本机和运行 DHCP/DNS。"
-	local need_tap=0 i
+	note "Linux 在 LAN 上的接口用于管理本机和运行 DHCP/DNS，有两种接法："
+	note "1) VPP 在 LAN 网桥上创建 TAP，Linux 侧名为 vpp-host"
+	local need_tap=0 i reply def=1 cands=()
 	for i in "${SEL[@]}"; do [ "${N_SSH[i]}" = 1 ] && need_tap=1; done
 	[ "$SINGLE" = 1 ] && need_tap=1
+	# 没交给 VPP 的网卡：Linux 可以用它接在 LAN 交换机上
+	for i in $(seq 0 $((NIC_N - 1))); do
+		[[ " ${SEL[*]} " == *" $i "* ]] && continue
+		[ "${N_IF[i]}" != - ] && [ -e "/sys/class/net/${N_IF[i]}" ] && cands+=("$i")
+	done
+	if [ ${#cands[@]} -gt 0 ]; then
+		note "2) Linux 用自己的网卡，和 VPP 的 LAN 口接在同一个交换机（同一 VLAN）上。VPP 只剩一个 LAN 接口时"
+		note "   不用网桥，网关直接配在该接口上，每个包少走网桥的三个节点（R6S 单 A55 小包转发约快 12%）；"
+		note "   VPP 停止或重启时本机仍在 LAN 上，DHCP、DNS 和 SSH 不断"
+		[ "${PREV_HOST_LINK:-}" = nic ] && def=2
+	fi
+	note "0) 不接入"
+	while :; do
+		ask reply "Linux 接入 LAN 的方式" "$def"
+		case $reply in 0|1) break ;; 2) [ ${#cands[@]} -gt 0 ] && break ;; esac
+	done
+	HOST_LINK=tap HOST_TAP=vpp-host
+	[ "$reply" = 2 ] && choose_host_nic "${cands[@]}"
 	HOST_CIDR= HOST_DEFAULT=0 DNSMASQ=0 IMPORT_DNSMASQ=0 DNS_LISTEN=
-	if ask_yn "创建 ${HOST_TAP}？$([ $need_tap = 1 ] && echo '（单网卡或 SSH 网卡交给 VPP 时强烈建议）')" y; then
+	[ "$reply" = 0 ] && [ $need_tap = 1 ] && warn "单网卡或 SSH 网卡交给 VPP 时，没有 Linux 的 LAN 接口就只能从屏幕或串口管理本机"
+	if [ "$reply" != 0 ]; then
 		HOST_CIDR=$(ipv4 peer "$LAN_CIDR")
 		while :; do
 			ask HOST_CIDR "$HOST_TAP 的地址/前缀" "$HOST_CIDR"
@@ -886,12 +911,15 @@ ask_network() {
 			warn "必须是 $LAN_CIDR 网段内的另一个地址"
 		done
 		# Linux 还有不经过 VPP 网卡的默认路由（例如 Wi-Fi，它不在网卡列表里）时默认保留
-		local keep_default=0 def=n dev gone=" "
+		local keep_default=0 dev gone=" "
+		def=n
 		for i in "${SEL[@]}"; do
 			[ "${N_IF[i]}" != - ] || continue
 			gone+="${N_IF[i]} "
 			[ -e "/sys/class/net/${N_IF[i]}/master" ] && gone+="$(basename "$(readlink -f "/sys/class/net/${N_IF[i]}/master")") "
 		done
+		# Linux 的网卡接在 LAN 上：它原来的默认路由（上一级路由器）以后就在 VPP 后面
+		[ "$HOST_LINK" = nic ] && gone+="$HOST_TAP "
 		for dev in $(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}'); do
 			[[ $gone == *" $dev "* ]] || keep_default=1
 		done
@@ -903,9 +931,123 @@ ask_network() {
 			ask_dhcp_range
 		fi
 	elif system_dnsmasq; then
-		warn "系统 dnsmasq 在运行，但没有 ${HOST_TAP}，无法让它服务 LAN；它原来绑定的网卡交给 VPP 后会失效。"
+		warn "系统 dnsmasq 在运行，但没有 Linux 的 LAN 接口，无法让它服务 LAN；它原来绑定的网卡交给 VPP 后会失效。"
 	fi
 	return 0
+}
+
+# 参数：可选网卡的序号。选中的网卡名放进 HOST_TAP
+choose_host_nic() {
+	local cands=("$@") k i reply def= prev
+	prev=${PREV_HOST_TAP:-}
+	echo
+	for k in "${!cands[@]}"; do
+		i=${cands[k]}
+		printf '  %s) %-16s %-10s %s\n' "$((k + 1))" "${N_IF[i]}" "${N_LINK[i]}" "${N_ADDR[i]:--}"
+		# 默认：上次选的，其次是承载当前 SSH 的，再次是第一个有链路的
+		[ "${N_IF[i]}" = "$prev" ] && def=$((k + 1))
+	done
+	if [ -z "$def" ]; then
+		for k in "${!cands[@]}"; do [ "${N_SSH[${cands[k]}]}" = 1 ] && { def=$((k + 1)); break; }; done
+	fi
+	if [ -z "$def" ]; then
+		for k in "${!cands[@]}"; do [[ ${N_LINK[${cands[k]}]} == up* ]] && { def=$((k + 1)); break; }; done
+	fi
+	while :; do
+		ask reply "Linux 接入 LAN 的网卡" "${def:-1}"
+		[[ $reply =~ ^[0-9]+$ ]] && [ "$reply" -ge 1 ] && [ "$reply" -le ${#cands[@]} ] && break
+	done
+	i=${cands[reply - 1]}
+	HOST_LINK=nic HOST_TAP=${N_IF[i]}
+	note "${HOST_TAP} 必须和 VPP 的 LAN 口在同一个二层网段（同一交换机、同一 VLAN），否则 DHCP 和本机都连不上 LAN。"
+	note "VPP 每次启动后由 vpp-router-ctl 用 ip 命令给它设地址和路由；VPP 停止时保留，--restore 时删除。"
+	if [ "${N_ADDR[i]:--}" != - ]; then
+		warn "${HOST_TAP} 现在有地址 ${N_ADDR[i]}：DHCP 客户端、NetworkManager 或 ifupdown 若还管理它，请自行停用，"
+		note "免得它们另设地址或默认路由。"
+	fi
+	return 0
+}
+
+# 上次安装写在 router.env 里的一项，没有时为空
+prev_env() {
+	[ -r "$CONF/router.env" ] || return 0
+	awk -v k="$1" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }' "$CONF/router.env"
+}
+
+# 上次安装的 LAN 网关接口和 Linux 的 LAN 接口。2026-12 以前的 router.env 没有 LAN_IF、HOST_LINK：
+# 网关接口取 router.vpp 里配了网关地址的接口（手工改成直接配在接口上的也认得），Linux 接口不叫 vpp-host
+# 时就是它自己的网卡
+load_prev() {
+	local gw
+	PREV_HOST_TAP=$(prev_env HOST_TAP)
+	PREV_LAN_IF=$(prev_env LAN_IF)
+	PREV_HOST_LINK=$(prev_env HOST_LINK)
+	[ -r "$CONF/router.env" ] || return 0
+	if [ -z "$PREV_LAN_IF" ] && [ -r "$CONF/router.vpp" ]; then
+		gw=$(prev_env HOST_GW)
+		[ -n "$gw" ] && PREV_LAN_IF=$(awk -v gw="$gw" '$1 == "set" && $2 == "interface" && $3 == "ip" && $4 == "address" && index($6, gw "/") == 1 { print $5; exit }' "$CONF/router.vpp")
+		PREV_LAN_IF=${PREV_LAN_IF:-loop0}
+	fi
+	if [ -z "$PREV_HOST_LINK" ] && [ -n "$PREV_HOST_TAP" ]; then
+		if [ "$PREV_HOST_TAP" = vpp-host ]; then PREV_HOST_LINK=tap; else PREV_HOST_LINK=nic; fi
+	fi
+	return 0
+}
+
+# LAN 网关接口这次换了名字时，防火墙里禁止 LAN 访问的规则（firewall.json 的 lan_deny）跟着改
+migrate_firewall_lan() {
+	local lan out
+	lan=$(lan_if)
+	[ -n "${PREV_LAN_IF:-}" ] && [ "$PREV_LAN_IF" != "$lan" ] && [ -e "$CONF/firewall.json" ] || return 0
+	out=$(python3 -I - "$CONF/firewall.json" "$PREV_LAN_IF" "$lan" <<'PY'
+import json, os, sys
+path, old, new = sys.argv[1:4]
+with open(path) as f:
+    doc = json.load(f)
+n = 0
+for rule in doc.get('lan_deny') or []:
+    if isinstance(rule, dict) and rule.get('interface') == old:
+        rule['interface'] = new
+        n += 1
+if n:
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+        f.write(json.dumps(doc, indent=2, ensure_ascii=False) + '\n')
+    os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+    os.replace(tmp, path)
+    print(n)
+PY
+) || { warn "没能把 $CONF/firewall.json 里的 $PREV_LAN_IF 改成 $lan"; return 0; }
+	[ -n "$out" ] || return 0
+	note "$CONF/firewall.json：$out 条 LAN 禁止规则的接口 $PREV_LAN_IF 改为 $lan"
+	systemctl try-restart vpp-firewall.service 2>/dev/null || true
+}
+
+# VPP 里的 LAN 接口（不含 Linux 的 TAP），与 gen_router_vpp 的规则相同。要在 assign_names 之后用
+lan_members() {
+	local base i
+	if [ "$SINGLE" = 1 ] || [ "${WAN_TRUNK:-0}" = 1 ]; then
+		base=${V_NAME[WAN_NIC]}
+		if [ "$LAN_VLAN" = 1 ]; then echo "$base"; else echo "$base.$LAN_VLAN"; fi
+	fi
+	[ "$SINGLE" = 1 ] && return 0
+	for i in "${LAN[@]}"; do echo "${V_NAME[i]}"; done
+}
+
+# LAN 要不要网桥：VPP 的 LAN 接口和 Linux 的 TAP 加起来不止一个时要，网关是网桥的 BVI loop0；
+# 只有一个时网关直接配在这个接口上
+lan_bridged() {
+	local n=${#LAN[@]}
+	[ "$SINGLE" = 1 ] && n=1
+	[ "$SINGLE" != 1 ] && [ "${WAN_TRUNK:-0}" = 1 ] && n=$((n + 1))
+	[ -n "${HOST_CIDR:-}" ] && [ "$HOST_LINK" = tap ] && n=$((n + 1))
+	[ "$n" -gt 1 ]
+}
+
+# VPP 里的 LAN 网关接口（地址、IPv6 RA、NAT 回流、Gate 和 vpp-router-sync 都用它）
+lan_if() {
+	local m
+	if lan_bridged; then echo loop0; else m=$(lan_members); echo "${m%%$'\n'*}"; fi
 }
 
 # 系统的 dnsmasq.service 已启用或正在运行
@@ -1229,13 +1371,16 @@ ask_nat_mode() {
 }
 
 # NAT 回流（hairpinning）：局域网里的设备用 WAN 地址访问本网的端口转发时把流量转回局域网。
-# 在 loop0 上开，只有能被 NAT 映射回内网的包才进 NAT（补丁 0043/0044）；网关收到的每个 IPv4 包
+# 在 LAN 网关接口上开，只有能被 NAT 映射回内网的包才进 NAT（补丁 0043/0044）；网关收到的每个 IPv4 包
 # 多一次检查，满负荷时 NAT 吞吐约降低 8%，所以默认关。重新运行时默认沿用 router.vpp 里的
 HAIRPIN=0
 
-# 已有 router.vpp 是否在 loop0 上开了回流
+# 已有 router.vpp 是否在（上次的）LAN 网关接口上开了回流
 router_hairpin() {
-	[ -r "$1" ] && grep -Eq '^[[:space:]]*set[[:space:]]+int[a-z]*[[:space:]]+nat44[[:space:]]+(ei[[:space:]]+)?hairpinning[[:space:]]+loop0[[:space:]]*$' "$1"
+	[ -r "$1" ] && awk -v lan="${PREV_LAN_IF:-loop0}" '
+		$1 == "set" && $2 ~ /^int/ && $3 == "nat44" &&
+		(($4 == "hairpinning" && $5 == lan && NF == 5) || ($4 == "ei" && $5 == "hairpinning" && $6 == lan && NF == 6)) { found = 1 }
+		END { exit !found }' "$1"
 }
 
 # 装好的 NAT 插件有没有回流命令。完整安装时按本仓库的补丁重新编译，总是有
@@ -1662,11 +1807,11 @@ summary() {
 		for i in "${LAN[@]}"; do note "LAN      ${N_IF[i]} (${N_PCI[i]})"; done
 	fi
 	note "WAN 地址 $(case $WAN_MODE in dhcp) echo DHCP ;; pppoe) echo "PPPoE 拨号（账号 $PPPOE_USER，接口 $PPPOE_IF）" ;; *) echo "$WAN_CIDR 网关 $WAN_GW" ;; esac)，$([ "${NAT_MODE:-ei}" = ed ] && echo NAT44-ED || echo NAT44-EI)$([ "${HAIRPIN:-0}" = 1 ] && echo "，NAT 回流")"
-	note "LAN 网关 $LAN_CIDR"
+	note "LAN 网关 $LAN_CIDR$(lan_bridged && echo "，网桥的 BVI loop0" || echo "，直接配在 LAN 接口上（不建网桥）")"
 	[ "$IPV6_PD" = 1 ] && note "IPv6     WAN DHCPv6-PD，LAN RA/SLAAC$([ "${IPV6_PD_DOWNSTREAM:-0}" = 1 ] && echo "，向 LAN 上的路由器委派前缀")"
 	[ -n "$LAN_ULA" ] && note "IPv6     LAN 固定 ULA $LAN_ULA（RA/SLAAC）"
 	if [ -n "$HOST_CIDR" ]; then
-		note "Linux    $HOST_TAP $HOST_CIDR$([ "$HOST_DEFAULT" = 1 ] && echo "，默认路由经 $LAN_GW")"
+		note "Linux    $HOST_TAP $HOST_CIDR$([ "$HOST_LINK" = nic ] && echo "（本机网卡，和 VPP 的 LAN 口接在同一交换机上）")$([ "$HOST_DEFAULT" = 1 ] && echo "，默认路由经 $LAN_GW")"
 		if [ "$HOST_DEFAULT" = 1 ] && ! gate_present && [ "$WANT_GATE" != 1 ]; then note "本机 DNS  ${HOST_DNS_PUBLIC//,/ }"; fi
 		[ "$DNSMASQ" = 1 ] && note "DHCP     $DHCP_START – ${DHCP_END}，租期 ${DHCP_LEASE}（dnsmasq，监听 ${DNS_LISTEN}）"
 		[ "$IMPORT_DNSMASQ" = 1 ] && note "dnsmasq  导入系统 dnsmasq 的配置，然后停用并屏蔽它"
@@ -2455,6 +2600,25 @@ pinned_macs() {
 	awk '$1 == "set" && $2 == "interface" && $3 == "mac" && $4 == "address" { print $5, $6 }' "$1"
 }
 
+# MAC 按 EUI-64 生成的 IPv6 链路本地地址
+eui64_ll() {
+	local o
+	IFS=: read -r -a o <<<"${1,,}"
+	printf 'fe80::%x:%xff:fe%s:%s%s\n' $(((16#${o[0]} ^ 2) << 8 | 16#${o[1]})) $((16#${o[2]})) "${o[3]}" "${o[4]}" "${o[5]}"
+}
+
+# 已有 router.vpp 里 LAN 网关的 IPv6 链路本地地址：网关不在网桥上时写明的那个，其次由 BVI loop0 的 MAC
+# 算出。从网桥改成网关直接配在接口上时沿用它，客户端记住的 IPv6 默认路由（链路本地地址）仍然有效
+pinned_lan_ll() {
+	[ -e "$1" ] || return 0
+	local ll mac
+	ll=$(awk '$1 == "set" && $2 == "interface" && $3 == "ip" && $4 == "address" && tolower($6) ~ /^fe80:.*\/128$/ { print $6; exit }' "$1")
+	if [ -n "$ll" ]; then echo "${ll%/128}"; return 0; fi
+	mac=$(pinned_loop_mac "$1")
+	[[ $mac =~ ^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$ ]] && eui64_ll "$mac"
+	return 0
+}
+
 # 已有 router.vpp 里固定的 WAN MAC（重新生成时沿用）
 pinned_wan_mac() {
 	[ -e "$1" ] || return 0
@@ -2470,7 +2634,7 @@ pinned_loop_mac() {
 }
 
 gen_router_vpp() {
-	local i base wan l3 lans=() pop= loop_mac tap_mac
+	local i base wan l3 lans=() pop= loop_mac tap_mac lan
 	loop_mac=${LOOP_MAC:-}
 	loop_mac=${loop_mac,,}
 	if [[ ! $loop_mac =~ ^[0-9a-f]{2}(:[0-9a-f]{2}){5}$ ]] || [ "$loop_mac" = 00:00:00:00:00:00 ] ||
@@ -2496,9 +2660,12 @@ gen_router_vpp() {
 		case ${N_KIND[i]} in afp|netvsc) continue ;; esac
 		echo "set interface mac address ${V_NAME[i]} $(nic_mac "$i")"
 	done
+	# 网桥成员收别的 MAC 的帧要混杂模式；网关直接配在接口上时不要，否则交换机泛洪来的帧都要进 VPP 再丢
+	local promisc=:
+	lan_bridged && promisc=echo
 	if [ "$SINGLE" = 1 ] || [ "${WAN_TRUNK:-0}" = 1 ]; then
 		base=${V_NAME[WAN_NIC]}
-		echo "set interface promiscuous on $base"
+		$promisc "set interface promiscuous on $base"
 		echo "set interface state $base up"
 		if [ "$WAN_VLAN" = 1 ]; then wan=$base
 		else
@@ -2512,33 +2679,43 @@ gen_router_vpp() {
 		fi
 		if [ "${WAN_TRUNK:-0}" = 1 ]; then
 			for i in "${LAN[@]}"; do
-				echo "set interface promiscuous on ${V_NAME[i]}"
+				$promisc "set interface promiscuous on ${V_NAME[i]}"
 				lans+=("${V_NAME[i]}")
 			done
 		fi
 	else
 		wan=${V_NAME[WAN_NIC]}
 		for i in "${LAN[@]}"; do
-			echo "set interface promiscuous on ${V_NAME[i]}"
+			$promisc "set interface promiscuous on ${V_NAME[i]}"
 			lans+=("${V_NAME[i]}")
 		done
 	fi
 	echo "set interface mtu packet 1500 $wan"
 	echo "set interface state $wan up"
 	echo
-	echo "# LAN：桥域 1，BVI loop0 为网关"
-	echo "create bridge-domain 1"
-	echo "create loopback interface mac $loop_mac instance 0"
-	echo "set interface l2 bridge loop0 1 bvi"
-	echo "set interface mtu packet 1500 loop0"
-	echo "set interface ip address loop0 $LAN_CIDR"
-	echo "set interface state loop0 up"
-	for i in "${lans[@]}"; do
-		echo "set interface l2 bridge $i 1"
-		[ "$i" = "$pop" ] && echo "set interface l2 tag-rewrite $i pop 1"
-		echo "set interface state $i up"
-	done
-	if [ -n "$HOST_CIDR" ]; then
+	lan=$(lan_if)
+	if [ "$lan" != loop0 ]; then
+		echo "# LAN：只有一个 LAN 接口，网关直接配在 $lan 上，不用网桥"
+		[ "$HOST_LINK" = nic ] && [ -n "$HOST_CIDR" ] &&
+			echo "# Linux 经自己的网卡 $HOST_TAP 接在同一个 LAN 上；地址和路由由 vpp-router-ctl post 用 ip 命令设置"
+		echo "set interface mtu packet 1500 $lan"
+		echo "set interface ip address $lan $LAN_CIDR"
+		echo "set interface state $lan up"
+	else
+		echo "# LAN：桥域 1，BVI loop0 为网关"
+		echo "create bridge-domain 1"
+		echo "create loopback interface mac $loop_mac instance 0"
+		echo "set interface l2 bridge loop0 1 bvi"
+		echo "set interface mtu packet 1500 loop0"
+		echo "set interface ip address loop0 $LAN_CIDR"
+		echo "set interface state loop0 up"
+		for i in "${lans[@]}"; do
+			echo "set interface l2 bridge $i 1"
+			[ "$i" = "$pop" ] && echo "set interface l2 tag-rewrite $i pop 1"
+			echo "set interface state $i up"
+		done
+	fi
+	if [ -n "$HOST_CIDR" ] && [ "$HOST_LINK" = tap ]; then
 		echo
 		echo "# Linux 的 LAN 接口；地址和路由由 vpp-router-ctl post 用 ip 命令设置"
 		# gso gro-coalesce：Linux 和 VPP 之间传 64 KiB 的 TCP 段而不是一个个包，sing-box、Gate 等
@@ -2580,9 +2757,10 @@ gen_router_vpp() {
 		# ra-suppress 报错，启动文件执行到报错的一行就停，后面的配置都不生效；SLAAC 也收不到 RA。
 		# 默认路由由拨号行的 add-default-route6 装，LAN 前缀照样用 DHCPv6-PD 从 PPPoX 接口取
 		echo "dhcp6 pd client $l3 prefix group wan-pd"
-		echo "enable ip6 interface loop0"
-		echo "set ip6 address loop0 prefix group wan-pd ::1/64"
-		echo "ip6 nd loop0 ra-interval 10 7"
+		echo "enable ip6 interface $lan"
+		gen_lan_ll "$lan"
+		echo "set ip6 address $lan prefix group wan-pd ::1/64"
+		echo "ip6 nd $lan ra-interval 10 7"
 	fi
 	if [ -n "${LAN_ULA:-}" ]; then
 		echo
@@ -2590,11 +2768,12 @@ gen_router_vpp() {
 		echo "# 用 infinite：VPP 把写明的有限 lifetime 从配置时起倒数，不会每次 RA 重新宣告，"
 		echo "# 写 86400 14400 时 VPP 启动 4 小时后网段被废弃，24 小时后以 valid 0 宣告"
 		if [ "${IPV6_PD:-0}" != 1 ]; then
-			echo "enable ip6 interface loop0"
-			echo "ip6 nd loop0 ra-interval 10 7"
+			echo "enable ip6 interface $lan"
+			gen_lan_ll "$lan"
+			echo "ip6 nd $lan ra-interval 10 7"
 		fi
-		echo "set interface ip address loop0 ${LAN_ULA%/64}1/64"
-		echo "ip6 nd loop0 prefix $LAN_ULA infinite"
+		echo "set interface ip address $lan ${LAN_ULA%/64}1/64"
+		echo "ip6 nd $lan prefix $LAN_ULA infinite"
 	fi
 	echo
 	if [ "${NAT_MODE:-ei}" = ed ]; then
@@ -2615,10 +2794,17 @@ gen_router_vpp() {
 	echo "set interface $(nat44) out $l3 output-feature"
 	if [ "${HAIRPIN:-0}" = 1 ]; then
 		echo "# NAT 回流：局域网用 WAN 地址访问端口转发时转回局域网"
-		echo "set interface $(nat44) hairpinning loop0"
+		echo "set interface $(nat44) hairpinning $lan"
 	fi
 	[ "$IPSEC" = 1 ] && gen_ipsec_vpp "$l3"
 	return 0
+}
+
+# 网关不在网桥上时沿用原来的 IPv6 链路本地地址（LAN_LL，见 pinned_lan_ll）：客户端的默认路由是它。
+# VPP 没有单独设链路本地地址的命令，接口地址命令收到 fe80::/128 时替换接口的链路本地地址
+gen_lan_ll() {
+	[ "$1" != loop0 ] && [ -n "${LAN_LL:-}" ] || return 0
+	echo "set interface ip address $1 $LAN_LL/128"
 }
 
 # IPsec 服务器的 VPP 侧。命名空间由 vpp-router-ctl prep 在 VPP 启动前建好，
@@ -2660,7 +2846,9 @@ gen_env() {
 	echo "NOIOMMU=$NOIOMMU"
 	echo "HUGE_KB=$HUGE_KB"
 	echo "HUGEPAGES=$pages"
+	echo "HOST_LINK=$HOST_LINK"
 	echo "HOST_TAP=$HOST_TAP"
+	echo "LAN_IF=$(lan_if)"
 	echo "HOST_CIDR=$HOST_CIDR"
 	echo "HOST_GW=$LAN_GW"
 	echo "HOST_DEFAULT=$HOST_DEFAULT"
@@ -2694,9 +2882,9 @@ gen_ipv6_sysctl() {
 	[ "${IPV6_PD:-0}" = 1 ] || [ -n "${LAN_ULA:-}" ] || return 0
 	echo "# 由 vpp-router-install.sh 生成；LAN 的 IPv6 RA/SLAAC（委派前缀或 ULA）"
 	# 有的系统镜像（如 Armbian）在 sysctl.conf 里关掉所有接口的 IPv6，新建的 TAP 继承 default 的值
-	echo "net.ipv6.conf.vpp-host.disable_ipv6 = 0"
-	echo "net.ipv6.conf.vpp-host.accept_ra = 2"
-	echo "net.ipv6.conf.vpp-host.autoconf = 1"
+	echo "net.ipv6.conf.$HOST_TAP.disable_ipv6 = 0"
+	echo "net.ipv6.conf.$HOST_TAP.accept_ra = 2"
+	echo "net.ipv6.conf.$HOST_TAP.autoconf = 1"
 }
 
 # 参数：暂存目录（安装时先写进暂存目录，和其他文件一起记入清单）
@@ -2705,7 +2893,7 @@ write_ctl() {
 	mkdir -p "$root$PREFIX/sbin"
 	cat >"$root$CTL" <<'CTL'
 #!/usr/bin/env bash
-# vpp-router-ctl prep|post|release|restore|rollback|confirm|status|ipsec
+# vpp-router-ctl prep|post|release|restore|host-down|rollback|confirm|status|ipsec
 set -Eeuo pipefail
 CONF=/etc/vpp
 STATE=/var/lib/vpp-router
@@ -2955,8 +3143,8 @@ post() {
 	fi
 	ip link set dev "$HOST_TAP" up
 	ip addr replace "$HOST_CIDR" dev "$HOST_TAP"
-	# Linux 自己算校验和再交给 VPP（与 N1 验收时的配置相同）
-	ethtool -K "$HOST_TAP" tx off >/dev/null 2>&1 || true
+	# TAP：Linux 自己算校验和再交给 VPP（与 N1 验收时的配置相同）。Linux 自己的网卡照常由硬件算
+	[ "${HOST_LINK:-tap}" = tap ] && { ethtool -K "$HOST_TAP" tx off >/dev/null 2>&1 || true; }
 	[ "$HOST_DEFAULT" = 1 ] && ip route replace default via "$HOST_GW" dev "$HOST_TAP"
 	host_dns
 	return 0
@@ -3059,6 +3247,15 @@ intr_fifo() {
 		[ "$(cat "$t/comm" 2>/dev/null)" = dpdk-intr ] || continue
 		${CHRT:-chrt} -f -p 10 "${t##*/}" && log "dpdk-intr 使用 SCHED_FIFO 10"
 	done
+	return 0
+}
+
+# Linux 自己的 LAN 网卡在 VPP 停止、重新配置和自动回退时都保留 post 设的地址（本机仍在 LAN 上，
+# 也可能正从它登录），只有 --restore、--uninstall 才删掉
+host_down() {
+	[ "${HOST_LINK:-tap}" = nic ] && [ -n "${HOST_CIDR:-}" ] && [ -e "/sys/class/net/$HOST_TAP" ] || return 0
+	ip route del default via "$HOST_GW" dev "$HOST_TAP" 2>/dev/null || true
+	ip addr del "$HOST_CIDR" dev "$HOST_TAP" 2>/dev/null || true
 	return 0
 }
 
@@ -3170,6 +3367,7 @@ prep) prep ;;
 post) post ;;
 release) release ;;
 restore) restore ;;
+host-down) host_down ;;
 # 自动回退：只停止、禁用并还原网卡，绝不重新启动 VPP
 rollback) systemctl disable vpp-router.service vpp-router-dnsmasq.service vpp-router-sync.service 2>/dev/null || true; restore ;;
 confirm)
@@ -3187,7 +3385,7 @@ ipsec)
 	ipsec_ns 0 ;;
 # 设置本机的 DNS：接到 Gate 的 dnsmasq，否则公网 DNS（装好 Gate 后执行一次）
 host-dns) host_dns ;;
-*) echo "用法: $0 prep|post|release|restore|rollback|confirm|status|ipsec|host-dns" >&2; exit 2 ;;
+*) echo "用法: $0 prep|post|release|restore|host-down|rollback|confirm|status|ipsec|host-dns" >&2; exit 2 ;;
 esac
 CTL
 	chmod 0755 "$root$CTL"
@@ -3493,13 +3691,16 @@ start_panel() {
 	note "面板 https://$(panel_listen):${PANEL_PORT}/，用户 admin（自签证书，第一次打开时浏览器会提示）"
 }
 
-# 已有的 Gate 配置补上 LAN 的 IPv6：固定 ULA 写进 lan_prefixes，loop0 写进 lan_interfaces
-# （Gate 跟随它上面会变的委派前缀）。已有的或重叠的不动，别的内容不碰
+# 已有的 Gate 配置补上 LAN 的 IPv6：固定 ULA 写进 lan_prefixes，LAN 网关接口写进 lan_interfaces
+# （Gate 跟随它上面会变的委派前缀）。已有的或重叠的不动。LAN 网关接口或 Linux 的 LAN 接口这次换了
+# （例如网桥改成网关直接配在接口上），Gate 配置里引用旧名字的地方改成新名字；别的内容不碰
 gate_lan_ipv6() {
 	local out
-	out=$(python3 -I - "$GATE_CONFIG" "${LAN_ULA:-}" "$(sync_wanted && echo 1 || echo 0)" <<'PY'
+	out=$(python3 -I - "$GATE_CONFIG" "${LAN_ULA:-}" "$(sync_wanted && echo 1 || echo 0)" "$(lan_if)" "${PREV_LAN_IF:-}" \
+		"$([ -n "$HOST_CIDR" ] && echo "$HOST_TAP")" "${PREV_HOST_TAP:-}" <<'PY'
 import ipaddress, json, os, sys
 path, ula, gso = sys.argv[1], sys.argv[2], sys.argv[3] == '1'
+lan, old_lan, host, old_host = sys.argv[4:8]
 with open(path) as f:
     doc = json.load(f)
 changed = []
@@ -3509,9 +3710,27 @@ if ula and isinstance(lans, list):
     if not any(isinstance(x, str) and ipaddress.ip_network(x, strict=False).overlaps(network) for x in lans):
         lans.append(str(network))
         changed.append(f'lan_prefixes 加上 {network}')
-if 'lan_interfaces' not in doc:
-    doc['lan_interfaces'] = ['loop0']
-    changed.append('lan_interfaces 设为 loop0')
+def rename(names, old, new):
+    return [new if x == old else x for x in names] if isinstance(names, list) else names
+if old_lan and lan and old_lan != lan:
+    before = json.dumps(doc, sort_keys=True)
+    doc['lan_interfaces'] = rename(doc.get('lan_interfaces'), old_lan, lan) if 'lan_interfaces' in doc else None
+    if doc['lan_interfaces'] is None:
+        del doc['lan_interfaces']
+    for entry in doc.get('hijack_vpp') or []:
+        for key in ('interface', 'via_interface'):
+            if isinstance(entry, dict) and entry.get(key) == old_lan:
+                entry[key] = lan
+    if json.dumps(doc, sort_keys=True) != before:
+        changed.append(f'LAN 接口 {old_lan} 改为 {lan}')
+if old_host and host and old_host != host and isinstance(doc.get('hijack_interfaces'), list):
+    renamed = rename(doc['hijack_interfaces'], old_host, host)
+    if renamed != doc['hijack_interfaces']:
+        doc['hijack_interfaces'] = list(dict.fromkeys(renamed))
+        changed.append(f'hijack_interfaces 的 {old_host} 改为 {host}')
+if 'lan_interfaces' not in doc and lan:
+    doc['lan_interfaces'] = [lan]
+    changed.append(f'lan_interfaces 设为 {lan}')
 # vpp-router-sync gives every other interface feature gso; a value the user wrote stays.
 if gso and 'proxy_gso' not in doc:
     doc['proxy_gso'] = True
@@ -3712,6 +3931,7 @@ write_config() {
 	[ -n "${WAN_MAC:-}" ] || WAN_MAC=$(pinned_wan_mac "$CONF/router.vpp")
 	[ -n "${PINNED_MACS:-}" ] || PINNED_MACS=$(pinned_macs "$CONF/router.vpp")
 	[ -n "${LOOP_MAC:-}" ] || LOOP_MAC=$(pinned_loop_mac "$CONF/router.vpp")
+	[ -n "${LAN_LL:-}" ] || LAN_LL=$(pinned_lan_ll "$CONF/router.vpp")
 	# PPPoE 的账号密码写在里面，只给 root 读（面板改它时保留文件权限）；备份也一样
 	(umask 077; : >>"$CONF/router.vpp")
 	chmod 600 "$CONF/router.vpp"
@@ -3748,7 +3968,7 @@ write_config() {
 		install -m 644 "$REPO/tools/ipsec/ipsec-prefix-sync.py" "$LIBEXEC/ipsec/ipsec-prefix-sync.py"
 		install -m 644 "$REPO/tools/vpp-egress-nat.py" "$LIBEXEC/vpp-egress-nat.py"
 		manifest_add "$LIBEXEC/ipsec/ipsec-prefix-sync.py" "$LIBEXEC/vpp-egress-nat.py"
-		python3 -I - "$REPO/deploy/sync" "$CONF" "$(wan_l3)" "$IPSEC" "$CTL" "$WAN_MODE" "${IPV6_PD:-0}" "$(panel_wanted && echo 1 || echo 0)" "${IPV6_PD_DOWNSTREAM:-0}" <<'PY'
+		python3 -I - "$REPO/deploy/sync" "$CONF" "$(wan_l3)" "$IPSEC" "$CTL" "$WAN_MODE" "${IPV6_PD:-0}" "$(panel_wanted && echo 1 || echo 0)" "${IPV6_PD_DOWNSTREAM:-0}" "$(lan_if)" "$([ -n "$HOST_CIDR" ] && echo "$HOST_TAP")" <<'PY'
 import json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
@@ -3763,12 +3983,15 @@ config.update(vpp_socket='/run/vpp/cli.sock', interval_seconds=2,
 # vpp-host (and Gate's TPROXY device) are GSO TAPs; every other interface needs feature gso.
 config['gso'] = dict(config.get('gso') or {}, enabled=True)
 ipv6 = config.setdefault('ipv6', {})
-ipv6.update(enabled=ipv6_pd, lan_interface='loop0', wan_interface=wan,
+ipv6.update(enabled=ipv6_pd, lan_interface=sys.argv[10], wan_interface=wan,
             pppoe_pd=mode == 'pppoe' and ipv6_pd, prefix_group='wan-pd',
             ra_max_interval_seconds=10, withdraw_seconds=12)
 # DHCPv6-PD server for routers on the LAN; other downstream_pd settings stay as set.
 if sys.argv[9] == '1' or 'downstream_pd' in ipv6:
     ipv6['downstream_pd'] = dict(ipv6.get('downstream_pd') or {}, enabled=ipv6_pd and sys.argv[9] == '1')
+    # The server answers routers on the LAN on Linux's LAN interface (vpp-host or Linux's own NIC).
+    if sys.argv[11]:
+        ipv6['downstream_pd']['interface'] = sys.argv[11]
 config['wan'] = dict(config.get('wan') or {}, config_dir=str(conf),
                      state_dir='/run/vpp-router-sync/wan',
                      wireguard_unit='vpp-wireguard.service')
@@ -3793,7 +4016,7 @@ PY
 	if [ "${IPV6_PD:-0}" = 1 ] || [ -n "${LAN_ULA:-}" ]; then
 		mkdir -p "$(dirname "$SYSCTL_IPV6")"
 		gen_ipv6_sysctl >"$SYSCTL_IPV6"
-		note "$SYSCTL_IPV6    vpp-host 的 IPv6 RA/SLAAC sysctl"
+		note "$SYSCTL_IPV6    $HOST_TAP 的 IPv6 RA/SLAAC sysctl"
 	fi
 	# systemd 的 [Manager] 设置要 daemon-reexec 才生效，write_units 据 CPU_CONF_CHANGED 执行
 	local cpu_old=
@@ -3914,14 +4137,34 @@ check_management_path() {
 	old_ifs=$(
 		if [ -r "$CONF/router.env" ]; then
 			. "$CONF/router.env"
-			printf '%s\n' "$HOST_TAP"
+			# Linux 自己的 LAN 网卡不经过 VPP，从它登录不受停服影响
+			[ "${HOST_LINK:-tap}" = tap ] && printf '%s\n' "$HOST_TAP"
 			for rest in "${NICS[@]}"; do read -r port client dev rest <<<"$rest"; echo "$dev"; done
 		fi
 	)
-	if [ "$dev" = "$HOST_TAP" ] || [ "$local_dev" = "$HOST_TAP" ] ||
+	if { [ "$HOST_LINK" = tap ] && { [ "$dev" = "$HOST_TAP" ] || [ "$local_dev" = "$HOST_TAP" ]; }; } ||
 		{ [ -n "$old_ifs" ] && { grep -qxF -- "$dev" <<<"$old_ifs" || { [ -n "$local_dev" ] && grep -qxF -- "$local_dev" <<<"$old_ifs"; }; }; }; then
 		die "当前 SSH 经过 VPP，停止旧 VPP 会断连且无法由 Linux 网卡回退恢复；请从屏幕、串口或不经过 VPP 的网口执行"
 	fi
+}
+
+# 上次 Linux 用自己的网卡接入 LAN，这次换了接法或网卡：删掉上次 post 在它上面设的地址和默认路由，
+# 免得和新的 Linux LAN 接口地址冲突。当前 SSH 正经过它时不删，只提示
+release_prev_host_nic() {
+	[ "${PREV_HOST_LINK:-}" = nic ] && [ -n "${PREV_HOST_TAP:-}" ] || return 0
+	[ "$HOST_LINK" = nic ] && [ -n "$HOST_CIDR" ] && [ "$HOST_TAP" = "$PREV_HOST_TAP" ] && return 0
+	local cidr gw server local_dev
+	cidr=$(prev_env HOST_CIDR) gw=$(prev_env HOST_GW)
+	[ -n "$cidr" ] && [ -e "/sys/class/net/$PREV_HOST_TAP" ] || return 0
+	read -r _ _ server _ <<<"${SSH_CONNECTION:-}"
+	local_dev=$(ip -o addr show | awk -v ip="${server:-}" '{split($4,a,"/"); if (a[1] == ip) {print $2; exit}}')
+	if [ -n "$local_dev" ] && [ "$local_dev" = "$PREV_HOST_TAP" ]; then
+		warn "当前 SSH 经过 ${PREV_HOST_TAP}，没有删除它上面上次设的 ${cidr}；换好连接后用 ip addr del 手动删"
+		return 0
+	fi
+	[ -n "$gw" ] && { ip route del default via "$gw" dev "$PREV_HOST_TAP" 2>/dev/null || true; }
+	ip addr del "$cidr" dev "$PREV_HOST_TAP" 2>/dev/null || true
+	note "已删除 $PREV_HOST_TAP 上次设的 $cidr"
 }
 
 # 必须在覆盖控制脚本、router.env 和内核模块之前执行，使用旧配置释放旧设备。
@@ -3947,6 +4190,7 @@ do_restore() {
 	ask_yn "停止并禁用 ${SERVICE}，把网卡还给安装前的内核驱动？" y || exit 0
 	systemctl stop vpp-router-rollback.timer 2>/dev/null || true
 	"$ctl" rollback
+	"$ctl" host-down 2>/dev/null || true
 	info "已还原。Linux 侧的地址需要由原来的网络配置重新获取。"
 }
 
@@ -3955,7 +4199,10 @@ do_uninstall() {
 	ask_yn "停止 VPP、把网卡还给原驱动，并删除本脚本安装的程序、内核模块和服务？（保留 $CONF 和 $STATE）" y || exit 0
 	local ctl f bin
 	systemctl stop vpp-router-rollback.timer 2>/dev/null || true
-	if ctl=$(installed_ctl); then "$ctl" rollback || warn "还原网卡时出错，继续卸载"; fi
+	if ctl=$(installed_ctl); then
+		"$ctl" rollback || warn "还原网卡时出错，继续卸载"
+		"$ctl" host-down 2>/dev/null || true
+	fi
 	[ -e "/run/netns/$IPSEC_NS" ] && { ip netns del "$IPSEC_NS" 2>/dev/null || warn "无法删除命名空间 $IPSEC_NS"; }
 	systemctl disable --now "$SYNC_SERVICE" "$OLD_PD_SERVICE" "$DNS_SERVICE" "$SERVICE" 2>/dev/null || true
 	rm -f "$UNIT_DIR/$SERVICE.service" "$UNIT_DIR/$DNS_SERVICE.service" "$UNIT_DIR/$SYNC_SERVICE.service" "$UNIT_DIR/$OLD_PD_SERVICE.service"
@@ -3987,6 +4234,7 @@ main() {
 	[ "$MODE" = restore ] && { do_restore; exit 0; }
 	[ "$MODE" = uninstall ] && { do_uninstall; exit 0; }
 	load_ports
+	load_prev
 	detect_platform
 	[ "$MODE" = install ] || [ -x "$PREFIX/bin/vpp" ] || die "$PREFIX 中没有 VPP，请先完整安装"
 	detect_nics
@@ -4038,8 +4286,10 @@ main() {
 	verify_nics
 	assign_names
 	record_orig
+	release_prev_host_nic
 	write_ctl
 	write_config
+	migrate_firewall_lan
 	write_units
 	migrate_startup
 	start_or_not
