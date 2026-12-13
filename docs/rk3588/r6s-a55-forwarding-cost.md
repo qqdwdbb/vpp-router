@@ -152,3 +152,118 @@ R6S 的 CPU2 固定 1.8 GHz，单 worker，RTL8125 单队列 adaptive，同一�
 - 未重测 L2 xconnect、下行、PPPoE 和功耗。
 
 改动已并入上述 PMD 补丁，R6S 保留 stride（SHA-256 前缀 e4847e91）。原版与回退脚本在 `/var/lib/vpp-router/backups/stride-ab-20261212-01/`，原始数据在本机 `artifacts/r6s-stride-ab-20261212/`。
+
+## 2026-12-13 步长优化后的完整生产 NAT 采样
+
+工作区 c361d3d。R6S 实际映射的 DPDK、NAT44-EI、libvnet SHA-256 前缀分别为 e4847e91、06071f3b、527d9813。VPP PID 2185043，唯一 worker 2185049 在 CPU2，主线程 CPU1，RTL8125 单队列 adaptive。保持 schedutil，8 轮各采 16 次频率，全部 1.8 GHz。没有替换插件、重启服务、改动防火墙或路由。结束后核对进程映射、文件哈希及重启计数，发包机临时网络命名空间已撤销。
+
+沿用无标签 LAN → BD 1 → loop0 → IPv4 策略和路由 → 多出口 context、输出 NAT → wan0.100。入口 UDP 64 B 含 FCS，源端口 40000–49999，固定目的端口 45996。双线程每轮发送 5,952,000 包，实际 989.7–991.4 kpps。接收端按 SNAT 后唯一序号数除以接收时间跨度。每个目的地址预热 32,000 包收齐。接收环无丢弃、冻结、重复或无效包，跨流有乱序。供包超过容量，端到端有损失。以下均为饱和吞吐。前次固定频率 A/B 的发包速率和采样开销不同，不能按两次之差判断回退。
+
+每轮发包约 6 秒，中间 4 秒做 1,999 Hz worker 用户态 CPU-clock 采样。8 轮共 63,784 样本，perf 报失 0。按 24 MHz 架构计时器换算 worker 的 show runtime 累计 Packet-Clocks × Vectors 差分。每个窗口内 NAT 快路径处理 243–253 万包。采样占比和节点计时是两种口径，不能相加。采样 PC 可能落在停顿指令之后，未测硬件 cache miss。
+
+| 轮次 | 目的地址 | 唯一实收 kpps | ip4-inacl ns/包 | 内联 entry_is_equal 样本 |
+|---|---|---:|---:|---:|
+| 0–3 | 接收地址 A | 606.1 / 604.6 / 605.7 / 607.0 | 123.8–126.3 | 697 |
+| 4 | 接收地址 A | 605.7 | 126.6 | 175 |
+| 5 | 接收地址 B | 627.9 | 59.4 | 0 |
+| 6 | 接收地址 B | 629.0 | 60.5 | 0 |
+| 7 | 接收地址 A | 603.6 | 126.8 | 156 |
+
+### 目的地址带来的系统性差异
+
+线上 IPv4 输入分类表只有一条 TCP 到 8.8.8.8 的规则。输入掩码覆盖协议和目的 IP，轮换一万个源端口仍只得到一个分类键。libvnet 的 ip4_inacl_node_fn 在 0x357c38–0x357c90 做掩码、异或折叠和 crc32cx，0x357e18、0x358194 附近可见 NEON 键比较。按相同初值 0 和 CRC32C 重算如下。
+
+| 键 | CRC32C | 16 桶 | 32 桶 | 64 桶 |
+|---|---|---:|---:|---:|
+| TCP 8.8.8.8 | dc917646 | 6 | 6 | 6 |
+| UDP 接收地址 A | f437f566 | 6 | 6 | 38 |
+| UDP 接收地址 B | 9926f0b3 | 3 | 19 | 51 |
+
+第 4–7 轮用同一接收 MAC、物理口和出口，按 ABBA 顺序改变目的 IP。两组均未命中规则。同桶均值 604.7 kpps，空桶 628.5 kpps，相差 3.93%，约 63 ns/包。分类节点本身相差约 67 ns/包。其他节点和邻接也可能受地址影响。这是不同目的地址的实测差值，尚未修改桶数验证。
+
+[lanBuckets](../../tools/vpp-firewall/lan.go) 从 16 改为 64 是最小候选。32 桶仍相撞。[建表调用](../../tools/vpp-firewall/vpp.go) 只在新建表时传入桶数，已有同规则表可能被复用，测试须确认实际 nbuckets。建议在隔离环境固定目的地址，比较 16/64 桶并覆盖真实目的地址分布和阻断命中。若仅一条规则且哈希均匀，按 (1/16 − 1/64) × 67 ns 估算平均只省约 3.1 ns/包，约 0.2%。不能把特定测试流的 3.93% 推广到整网。
+
+### 原目的地址四轮共 31,902 样本
+
+| 模块 | 占比 | 热点函数，占全体样本 |
+|---|---:|---|
+| libvnet | 38.20% | ip4_inacl 7.16%，l2fwd 5.34%，ip4_input 3.77%，gso_ip4 3.16% |
+| DPDK | 28.81% | rtl_recv_pkts 9.56%，rtl_nc_rearm 7.72%，rtl_xmit_pkts 5.39%，rtl8125_tx_clean 3.83% |
+| NAT44-EI | 15.53% | in2out_output 12.51%，worker_handoff 1.86% |
+| libvlib | 6.98% | put_next_frame 和 get_next_frame_internal 各 1.56% |
+| 多出口 context | 4.07% | exit 2.48%，enter 1.45% |
+| PPPoE / DNS | 2.23% / 1.89% | 分派及 DNS 检查 |
+
+DPDK 使用实际 stride 候选源码重编调试对象，核对四个热点函数共 2,574 条指令，除重定位外全部吻合。以下地址均为对应 ELF 内偏移。
+
+1. **优先测 NAT 会话预取。** [已有批量查表补丁](../../patches/vpp/0010-nat44-ei-in2out-batch-lookup.patch) 每 16 包预取桶、数据和会话。nat44_ei_plugin.so 的 0x382a0、0x38cac 按 117 B 步长计算会话地址，0x38cb0 和 0x38cb4 发出两条 pstl1keep，偏移 0、128。CPU2 物理缓存行为 64 B。0x38904、0x3890c 更新前读取 total_bytes、total_pkts，偏移 72、80。会话起始偏移会变化，现有两次预取可能跳过计数器所在行。0x38908 和 0x3869c 的 fmov 合计 592 样本，不能认定为浮点指令慢。会话更新内联范围合计 2.40%。先只改第二次预取为字段地址 &session->total_bytes，保留首地址预取。原 +128 可能覆盖尾部，需实测单流、万流和多目的流，不能保证获益。无需更改 ABI 或会话布局。
+2. **其次测 TX 回收预取。** dpdk_plugin.so 的 0x1909dc 加载 mbuf 引用计数，0x190a0c 加载偏移 64 的 next，紧随的 and 和 cbz 共 576 样本。可在已确认完成的连续区间内提前 2–4 个条目预取非空 mbuf 头和 next 所在行。保留引用计数、分段释放、回绕和完成检查。整个回收函数只占 3.83%，收益空间有限。
+3. **HA 暂缓。** 已核实 NAT HA 关闭，但 0x3894c 仍调用 nat_ha_sref，进入后检查 dst_port 才返回。函数本身约 0.51%，传参加载与必须执行的统计更新交织。为此引入一份 HA 状态或绕过运行时开关不划算。
+4. **PMD 循环展开暂缓。** rtl_nc_rearm 的 0x18f698–0x18f6a4 为 dc civac、add、cmp、b.hi，1,443 样本，占完整 NAT 的 4.52%。在 CPU3 离线运行相同 RX 模拟环、包头改写和 TX 数据清理，GCC -O3，原版/4 倍/8 倍/8 倍/4 倍/原版，每项 14 轮中位数。60 B 分别为 351.0/353.0/353.7 ns，60 与 1514 B 交替为 405.6/407.6/409.3 ns。反汇编确认展开。模拟内存池和描述符，不含真实 NIC DMA。没有加速证据。rtl_rx_scan_ready 占 2.81%，0x18fdd8 和主循环 0x18fb64 都检查 OWN，但扫描仅服务批量分配，删除检查会牵涉错误、部分分配及硬件所有权，不列入小改动。
+
+原始资料在本机 artifacts/r6s-nat-perf-20261213/。运行 python3 stats.py 复核各轮，python3 agg.py 查看首四轮，python3 bucket.py 验证哈希，python3 micro.py 汇总离线对照。R6S 端留档在 /var/lib/vpp-router/backups/nat-perf-20261213.0h5b/。
+
+## 2026-12-13 NAT 会话预取物理 A/B/C：无收益，不采纳
+
+上节 P0 候选。会话结构体 packed 117 B，热字段（out2in、in2out、LRU、last_heard、计数器、ext_host）集中在前 90 B。现有补丁 0010 按 `2 × CLIB_CACHE_LINE_BYTES` 预取，在 128 B 构建下只发出 +0、+128 两条 `prfm pstl1keep`。A55 物理行 64 B，+64 所在行始终没有预取。两个候选只改 `nat44_ei_in2out_batch_lookup` 里这一处：
+
+- full：预取 +0、+64、+116，覆盖会话可能跨越的全部 64 B 行（3 条 prfm）。
+- two64：预取 +0、+64（2 条 prfm）。
+
+在 R6S 原地用 build-vpp 的编译命令只重编 nat44_ei_in2out.c，然后重新链接。原样重编的基线与线上 06071f3b 的 .text、.rodata、.data、.eh_frame 完全一致。full 和 two64 的 SHA-256 前缀分别为 1822804b 和 a2755780。
+
+13:32–13:43 按 A/B/C/C/B/A 的顺序依次替换插件，每次都重启 VPP。路径为完整生产配置，CPU2 performance 1.8 GHz。64 B UDP 发往接收地址 B（输入分类空桶），每阶段先预热 32,000 包，然后发 4 轮 10k 流和 2 轮单流。每轮 5,952,000 包，发包约 990 kpps。接收端统计唯一序号，无丢弃、冻结或重复。
+
+| 64 B 饱和 kpps | 原版 A1 / A2 | full B1 / B2 | two64 C1 / C2 |
+|---|---:|---:|---:|
+| 10k 流 | 658.7 / 658.6 | 659.8 / 659.3 | 656.0 / 660.4 |
+| 单流 | 675.5 / 674.1 | 614.6 / 613.2 | 675.3 / 674.5 |
+
+- 10k 流：full +0.14%，two64 −0.07%，均在轮间波动之内。nat44-ei-in2out-output 节点的计时也一样，三者都是 4.39–4.44 个 24 MHz 周期/包，差别不到 2 ns。原因可能是 10k 会话（约 1.2 MB）在 L3 内，加上批量查表前后间隔足够，缺失的那一行没有显著停顿。
+- 单流：full 稳定下降 9%（约 147 ns/包），两次独立重启都复现。two64 不受影响。未深究：full 本身没有收益，可能与多一条 prfm 或代码布局有关。
+
+结论：放弃该改动，补丁 0010 不变。线上已恢复原版（06071f3b，最后一个阶段即原版），deadman 已撤销，调频恢复 schedutil。原始数据见本机 artifacts/r6s-nat-prefetch-ab-20261213/，R6S 端在 /var/lib/vpp-router/backups/nat-prefetch-ab-20261213/（含原版副本和 swap.py）。
+
+副作用：测试共重启 VPP 11 次（5 次是脚本参数错误导致的空跑）。每次 PPPoE 重拨都分到新的 PD 前缀。旧前缀已在 RA 中标为 deprecated，但主机按 RFC 4862 两小时规则保留到期，macOS（maxifprefixes 16）和 Linux（max_addresses 16）因此地址数满，无法配置当前前缀，LAN IPv6 中断，到约 15:30 旧地址过期后自愈。以后在 R6S 上做需要重启 VPP 的 A/B，两小时内的重启次数应远少于 16 次。
+
+剩余候选（TX 回收预取约 3.8% 的函数上限、LAN 分类表桶数平均约 0.2%、NAT HA 提前判断约 0.5%）收益都不超过这次的量级，按“收益太小不做”的原则暂不推进。
+
+## 2026-12-13 二层桥接（bridge 1 + BVI）指令级拆分
+
+数据沿用上面 12-13 完整 NAT 采样的前四轮（31,902 样本），按 libvnet（527d9813）的 ELF 符号归到图节点。三个二层节点合计 9.15%：l2-fwd 5.34%、l2-learn 2.08%、l2-input 1.73%。show runtime 测得约 184 ns/包，占整条路径约 11.5%。
+
+| 节点内部 | 占全部样本 | 说明 |
+|---|---:|---|
+| l2_to_bvi（在 l2-fwd 内） | 1.61% | 每包单独执行：查 BVI 的 hw/ethernet 接口、比对目的 MAC、剥二层头、更新 loop0 接收计数 |
+| l2-fwd 其余（循环、l2fwd_process、计数、接口查找） | 约 3.7% | 分散，最热单条指令 25 样本 |
+| MAC 表查找（l2fib_lookup_4 + make_key，fwd 和 learn 合计） | 约 0.4% | 21 条 MAC，表本身不是问题 |
+| l2-learn 其余 | 约 1.9% | 学习检查、MAC 拷贝、节点计数 |
+| l2-input classify_and_dispatch | 约 1.0% | 按特性位图分派 |
+
+开销是三次节点调度、逐包的 BVI 处理和计数器的固定成本，没有集中热点，也不在 MAC 表上，没有可调的配置项。改 VPP 让 l2_to_bvi 按帧缓存接口查找，最多省约 0.5–1%，不值得。要拿到这 9–11%，只能在单 LAN 口时去掉桥（LAN 地址直接配在网口上，vpp-host 改为路由接入）。多 LAN 口时这是必须付的成本，或者用外部交换机把多口收敛成一个口。
+
+符号表和归类结果在本机 artifacts/r6s-nat-perf-20261213/（nm-libvnet.txt、libvnet-bysym.json）。
+
+## 2026-12-13 去掉 LAN 桥：LAN 直接配在 wan0 上，Linux 经 eth1 接入
+
+R6S 的 eth1（Linux 内核网卡）本来就接在交换机的 LAN VLAN 上。14:51 改为：
+
+- VPP：删除 bridge 1、loop0、tap0。LAN 网关地址（10.61.30.1/24 这类）、ULA、PD 的 /64 和 RA 都改到 wan0（不带标签的部分）上。链路本地地址沿用原 BVI 的链路本地地址（`set interface ip address wan0 fe80::…/128`），客户端的 IPv6 默认路由不变。wan0.100、wan0.10、bridge 10 不变。
+- Linux：router.env 的 `HOST_TAP=eth1`，vpp-router-ctl post 把 Linux 的 LAN 地址（例如 10.61.30.2/24）和默认路由配到 eth1 上。host-links 给 eth1 设原 vpp-host 的 MAC，客户端的 ARP 缓存和 SLAAC 地址不变。dnsmasq（DHCP、RA）、nft、host-services、router-sync 的 host_interface 都从 vpp-host 改为 eth1。
+- VPP 侧引用 loop0 的配置都改为 wan0：router-local.vpp 和 host-path.vpp 的 punt 与路由、wireguard.json 的 wg0 punt、firewall.json 的 lan_deny、egress-gate.json 的劫持接口和 LAN 接口、source-routes.json、router-sync.json 的 lan_interface、host-services.json 的 lan_bvi、nginx-hoststack 的 app namespace。
+
+改动由 /var/lib/vpp-router/backups/lan-direct-20261213/cutover.sh 执行：先替换文件，重启 VPP 及相关服务，然后做健康检查，未确认则自动回滚。原文件在同目录的 orig/。切换后已验证以下各项：
+
+- VPP 在 wan0 上挂了 ip4-inacl、dns-intercept 和 gso，punt redirect 指向 eth1 上 Linux 的 LAN 地址。
+- Mac 能经 Linux 的 LAN 地址正常解析 DNS，发往 8.8.8.8 的 DNS 被 Gate 劫持，到 8.8.8.8 的 TCP 被 lan_deny 拦截。
+- 面板和网页访问正常。新客户端能从 eth1 上的 dnsmasq 拿到 DHCP 租约。
+- RA 来自 VPP 原链路本地地址，dnsmasq 的 RA 从 eth1 发出。
+
+同一套 64 B 饱和测试（完整生产路径，CPU2 1.8 GHz，发往接收地址 B）：
+
+| kpps | 桥 + BVI（上午 A1/A2） | LAN 直接在 wan0 | 变化 |
+|---|---:|---:|---:|
+| 10k 流 | 658.7 | 734.6（736.9/733.6/735.6/732.2） | +11.5% |
+| 单流 | 674.8 | 757.2（755.7/758.6） | +12.2% |
+
+与指令级拆分的估计（二层约 11.5%）一致。尚未做重启 R6S 后的开机验证。
