@@ -156,6 +156,7 @@ type Target struct {
 }
 
 type Rule struct {
+	Source       string
 	Pattern      string
 	Targets      []Target
 	Upstream     *Upstream
@@ -952,6 +953,8 @@ func DomainRoutesFromFile(path string, cfg *Config) ([]Rule, error) {
 		if err != nil {
 			return nil, err
 		}
+		var sources []string
+		inline := len(domains)
 		for _, filename := range domainFiles {
 			text, err := os.ReadFile(filename)
 			if err != nil {
@@ -971,6 +974,7 @@ func DomainRoutesFromFile(path string, cfg *Config) ([]Rule, error) {
 					continue
 				}
 				domains = append(domains, domain)
+				sources = append(sources, filepath.Base(filename))
 			}
 		}
 		var ipPrefixes []string
@@ -1189,12 +1193,16 @@ func DomainRoutesFromFile(path string, cfg *Config) ([]Rule, error) {
 		}
 		mappings = append(mappings, mapping)
 		targets := []Target{{Mapping: mapping}}
-		for _, rawDomain := range domains {
+		for i, rawDomain := range domains {
 			domain := strings.ToLower(strings.TrimRight(rawDomain, "."))
 			if err := checkDomain(rawDomain); err != nil {
 				return nil, err
 			}
-			rules = append(rules, Rule{Pattern: domain, Targets: append([]Target{}, targets...), Upstream: upstream, UpstreamMark: upstreamMark, Match: "suffix"})
+			var source string
+			if i >= inline {
+				source = sources[i-inline]
+			}
+			rules = append(rules, Rule{Source: source, Pattern: domain, Targets: append([]Target{}, targets...), Upstream: upstream, UpstreamMark: upstreamMark, Match: "suffix"})
 		}
 		for _, rawKw := range keywords {
 			keyword := strings.ToLower(strings.TrimSpace(rawKw))

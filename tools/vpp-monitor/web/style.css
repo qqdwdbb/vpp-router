@@ -288,3 +288,12 @@ a.button-link.strong { color: var(--page); }
 .log-view .p4 { color: var(--serious); }
 .log-view .src { color: var(--muted); }
 .test-view { min-height: 0; }
+
+#routes-diagnose #routes-target { width: min(320px, 55vw); }
+#routes-decisions p { margin: 8px 0; overflow-wrap: anywhere; }
+#routes-matches :is(th, td) { text-align: left; }
+#routes-decisions { overflow-wrap: anywhere; }
+.route-answer { background: var(--page); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; margin: 6px 0; line-height: 1.65; }
+.route-answer > strong { margin-right: 12px; }
+.route-answer > span { display: inline-block; }
+.route-answer summary { cursor: pointer; }

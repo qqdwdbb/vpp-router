@@ -172,24 +172,9 @@ func (g *Gate) exchange(query []byte, tcp bool) []byte {
 	if selected != nil {
 		upstream = *selected
 	}
-	// UDP first whichever way the client asked: some resolvers answer only over UDP, and a
-	// client's TCP says nothing about the upstream. TCP only for an answer that did not fit.
-	// A rule's own DNS usually sits behind a proxy or VPN, where loss is common
-	// and a lost datagram costs a long round trip: query it eagerly. The default
-	// upstream and loopback services (a local Fake-IP DNS) keep the plain schedule.
-	eager := eagerUpstream(selected)
-	answer, reply, err := g.queryUpstream(query, msg, upstream, mark, false, eager)
+	answer, reply, err := g.resolveUpstream(query, msg, upstream, mark, eagerUpstream(selected))
 	if err != nil {
 		return fail(err)
-	}
-	if reply.Flags&0x0200 != 0 {
-		answer, reply, err = g.queryUpstream(query, msg, upstream, mark, true, false)
-		if err != nil {
-			return fail(err)
-		}
-		if reply.Flags&0x0200 != 0 {
-			return fail(errors.New("invalid TCP retry answer"))
-		}
 	}
 	var ttl *uint32
 	if reply.Flags&15 == 0 {
@@ -203,6 +188,28 @@ func (g *Gate) exchange(query []byte, tcp bool) []byte {
 		return fail(errors.New("cannot safely rewrite DNS response"))
 	}
 	return answer
+}
+
+func (g *Gate) resolveUpstream(query []byte, msg Message, upstream Upstream, mark uint32, eager bool) ([]byte, Message, error) {
+	// UDP first whichever way the client asked: some resolvers answer only over UDP, and a
+	// client's TCP says nothing about the upstream. TCP only for an answer that did not fit.
+	// A rule's own DNS usually sits behind a proxy or VPN, where loss is common
+	// and a lost datagram costs a long round trip: query it eagerly. The default
+	// upstream and loopback services (a local Fake-IP DNS) keep the plain schedule.
+	answer, reply, err := g.queryUpstream(query, msg, upstream, mark, false, eager)
+	if err != nil {
+		return nil, Message{}, err
+	}
+	if reply.Flags&0x0200 != 0 {
+		answer, reply, err = g.queryUpstream(query, msg, upstream, mark, true, false)
+		if err != nil {
+			return nil, Message{}, err
+		}
+		if reply.Flags&0x0200 != 0 {
+			return nil, Message{}, errors.New("invalid TCP retry answer")
+		}
+	}
+	return answer, reply, nil
 }
 
 // Replaced by tests, which cannot set socket marks without Linux and privileges.

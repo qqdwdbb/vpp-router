@@ -29,6 +29,15 @@ Gate 的配置解析通过 `vpp-egress-gate` 模块的 `admin_shared.go` 共用�
 或未开启 Linux DNS 重定向时不可切换。此操作重启 Gate，并沿用确认和自动回退流程。
 部署时需同时更新 Gate、gate-admin 和嵌入页面的 vpp-monitor。
 
+## 策略路由命中诊断
+
+面板「路由」页的「规则与优先级」下方可以输入域名或单个 IP。面板调用 `POST /api/gate/diagnose`，转发到 `POST /gate/diagnose`，请求体如 `{"target":"www.example.org"}`。
+
+- 域名查询分别显示 A、AAAA 的预期规则、DNS 上游、出口和 Fake-IP 地址池。按策略向上游并行查询，显示 A、AAAA、CNAME、TTL 和耗时。跳过被抑制的 AAAA。查询可能在 Fake-IP 上游分配地址，但不向 VPP 安装路由，也不刷新 Gate 租约。
+- IP 查询显示静态网段、地址池和未过期的 DNS 学习记录。学习记录保存的是规则匹配模式，无法据此还原准确的查询域名。诊断按每张表比较配置预期与 Gate 账本中的最长匹配路由。单个 IP 和 DNS 返回的前 64 个不同地址还会通过 VPP Binary API 按目的地址查询当前 FIB。结果是查询时的路由快照，未跟踪实际数据包。
+
+诊断通过运行中 Gate 的 `state_socket` 加 `.diagnose` 后缀访问。发布时一起更新 vpp-egress-gate、gate-admin 和 vpp-monitor。
+
 ## 测试
 
 ```sh

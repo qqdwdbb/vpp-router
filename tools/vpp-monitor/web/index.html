@@ -533,6 +533,19 @@
         <div class="scroll"><table id="routes-groups"><thead><tr><th>优先级</th><th class="text">规则</th><th class="text">地址族</th><th class="text">出口</th><th class="text">DNS</th><th>域名 / 关键词 / 网段</th><th>调整</th></tr></thead><tbody></tbody></table></div>
       </section>
       <section class="card route-card">
+        <h2>策略路由命中诊断</h2>
+        <p class="note section-help">输入域名，按 Gate 规则向上游查询 A 和 AAAA，逐个核对当前 VPP 路由。诊断不安装路由、不续租。也可直接查客户端拿到的 IP。</p>
+        <form id="routes-diagnose" class="form-row">
+          <label>查询目标 <input id="routes-target" required maxlength="254" autocomplete="off" spellcheck="false" placeholder="域名、IPv4 或 IPv6"></label>
+          <button id="routes-check" class="close strong" type="submit">查询命中</button>
+        </form>
+        <p id="routes-result" class="note" role="status"></p>
+        <div id="routes-details" hidden>
+          <div id="routes-decisions"></div>
+          <div class="scroll"><table id="routes-matches"><thead><tr><th>优先级</th><th>规则</th><th>来源</th><th>匹配内容</th><th>出口接口</th><th>下一跳</th><th>FIB 表</th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </section>
+      <section class="card route-card">
         <h2>出口</h2>
         <p class="note section-help">规则和默认出口把流量送到这里的出口。VPP 接口的出口可以设置下一跳：可以是它的网关，也可以是经它能到达的其他地址。同一个接口要走不同的下一跳时，给出口起个名称，一个接口可以有多个出口，各用各的下一跳；名称留空就是接口本身的出口。用 DHCP 网关时下一跳跟着租约变，这样的出口只能做默认出口。有规则在用这个出口时，修改会同时改这些规则并重启 Gate，60 秒内要确认。Linux 出口和代理的下一跳由 Gate 的设备配置生成，这里只显示。</p>
         <div class="scroll"><table id="routes-exits"><thead><tr><th class="text">出口</th><th class="text">IPv4 下一跳</th><th class="text">IPv6 下一跳</th><th class="text">用途</th><th>操作</th></tr></thead><tbody></tbody></table></div>

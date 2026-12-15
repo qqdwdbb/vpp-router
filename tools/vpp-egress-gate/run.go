@@ -116,6 +116,9 @@ func Run(args []string) (err error) {
 	if err = startListReloadServer(cfg, gate, controller, stop); err != nil {
 		return err
 	}
+	if err = startDiagnosisServer(cfg, controller, gate, stop); err != nil {
+		return err
+	}
 	// Subscribe before the first reconciliation so that no link change falls between them.
 	var linkEvents chan struct{}
 	if hasLinuxExits(cfg) {

@@ -67,11 +67,21 @@ func (g *Gate) ReloadLists(ctx context.Context, c *Controller) ListReloadResult 
 }
 
 func startListReloadServer(cfg *Config, gate *Gate, c *Controller, stop <-chan struct{}) error {
+	return startControlServer(cfg, ".reload", stop, func(conn net.Conn) {
+		ctx, cancel := context.WithTimeout(gate.context(), 30*time.Second)
+		result := gate.ReloadLists(ctx, c)
+		cancel()
+		conn.SetWriteDeadline(time.Now().Add(time.Second))
+		json.NewEncoder(conn).Encode(result)
+	})
+}
+
+func startControlServer(cfg *Config, suffix string, stop <-chan struct{}, serve func(net.Conn)) error {
 	path := cfg.StateSocket
 	if path == "" {
 		path = "/run/vpp-egress-gate/state.sock"
 	}
-	path += ".reload"
+	path += suffix
 	_ = os.Remove(path)
 	ln, err := net.Listen("unix", path)
 	if err != nil {
@@ -88,11 +98,7 @@ func startListReloadServer(cfg *Config, gate *Gate, c *Controller, stop <-chan s
 			if err != nil {
 				return
 			}
-			ctx, cancel := context.WithTimeout(gate.context(), 30*time.Second)
-			result := gate.ReloadLists(ctx, c)
-			cancel()
-			conn.SetWriteDeadline(time.Now().Add(time.Second))
-			json.NewEncoder(conn).Encode(result)
+			serve(conn)
 			conn.Close()
 		}
 	}()

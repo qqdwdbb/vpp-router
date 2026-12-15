@@ -691,7 +691,166 @@ async function applyFile() {
   if (done) $('routes-file-dialog').close();
 }
 
+const MATCH_KIND = { suffix: '域名后缀', contains: '关键词', range: '静态网段', pool: 'Fake-IP 地址池', learned: 'DNS 学习记录', answer: '本次 DNS 应答' };
+
+function matchSource(hit) {
+  if (hit.source) return hit.source;
+  if (hit.lease_seconds == null) return MATCH_KIND[hit.kind];
+  const seconds = hit.lease_seconds;
+  const left = seconds >= 3600 ? Math.floor(seconds / 3600) + ' 小时' : seconds >= 60 ? Math.floor(seconds / 60) + ' 分钟' : seconds + ' 秒';
+  return `DNS 学习记录 · 剩余 ${left}`;
+}
+
+function renderAddress(host, check) {
+  if (!check) {
+    host.append('本次只核对前 64 个地址，可单独查询此 IP。');
+    return;
+  }
+  const family = check.target.includes(':') ? 6 : 4;
+  const expected = check.expected || [];
+  const note = document.createElement('div');
+  note.className = 'note';
+  if (check.excluded) note.textContent = '已排除，不安装策略路由';
+  else if (check.conflict) note.textContent = '规则冲突，无法确定预期出口';
+  else if (!expected.length) note.textContent = '未命中专用路由，按系统路由表转发';
+  else note.textContent = expected.map(h => `预期 · ${h.rule} → ${exitName(h.interface)} via ${h['via' + family]}（表 ${h.table}）`).join('、');
+  host.append(note);
+  for (const path of check.fib || []) {
+    const actual = document.createElement('div');
+    const hit = expected.find(h => h.table === path.table);
+    const parts = [`VPP 表 ${path.table}`, path.prefix, path.interface && exitName(path.interface), path.via && 'via ' + path.via, path.status];
+    actual.textContent = parts.filter(Boolean).join(' · ');
+    if (hit && path.prefix) {
+      const same = hit.interface === path.interface && hit['via' + family] === path.via;
+      const label = document.createElement('strong');
+      label.className = same ? 'ok' : 'error';
+      label.textContent = same ? '　与预期一致' : '　与预期不同';
+      actual.append(label);
+    }
+    host.append(actual);
+  }
+  if (!check.fib?.length) host.append('暂时无法读取 VPP 路由');
+}
+
+function renderRecords(host, decision, addresses) {
+  for (const record of decision.records || []) {
+    const box = document.createElement('div');
+    box.className = 'route-answer';
+    const value = document.createElement('strong');
+    value.textContent = record.type + '　' + record.value;
+    const ttl = document.createElement('span');
+    ttl.className = 'note';
+    ttl.textContent = `TTL ${record.ttl} 秒 · ${record.owner}`;
+    box.append(value, ttl);
+    if (record.type !== 'CNAME') {
+      const check = addresses?.[record.value];
+      renderAddress(box, check);
+      if (check?.matches?.length) {
+        const details = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = `地址命中明细（${check.matches.length}）`;
+        details.append(summary);
+        for (const h of check.matches) {
+          const row = document.createElement('div');
+          row.textContent = `${h.rule} · ${matchSource(h)} · ${h.pattern || '历史迁移'} → ${exitName(h.interface)}`;
+          details.append(row);
+        }
+        box.append(details);
+      }
+    }
+    host.append(box);
+  }
+}
+
+function renderDiagnosis(result) {
+  const hits = result.matches || [];
+  const family = result.target.includes(':') ? 6 : 4;
+  const lines = $('routes-decisions');
+  lines.replaceChildren();
+  function line(label, text) {
+    const p = document.createElement('p');
+    const title = document.createElement('strong');
+    title.textContent = label;
+    p.append(title, ' · ' + text);
+    lines.append(p);
+  }
+  const fallback = (family, status) => {
+    if (!status && routes.state.default.exit) return '未知（无法读取默认出口状态）';
+    return status?.active?.includes(family) ? exitName(status.interface) : SYSTEM;
+  };
+  if (result.dns) {
+    for (const d of result.dns) {
+      const label = d.family === 4 ? 'IPv4（A）' : 'IPv6（AAAA）';
+      if (d.suppressed) {
+        line(label, '命中仅支持 IPv4 的规则，Gate 返回空应答');
+        continue;
+      }
+      const hit = hits.find(h => h.rule === d.rule);
+      const pool = hit?.['pool' + d.family];
+      const path = hit ? `${hit.rule} → ${exitName(hit.interface)}${pool ? '（Fake-IP ' + pool + '）' : ''}`
+        : `无专用出口，按目的 IP 查表，默认出口为${fallback(d.family, routes.state.default.status)}`;
+      const status = d.status === 'NODATA' ? '无此类型记录' : d.status;
+      line(label, `${path} · DNS ${d.upstream}（${d.dns_rule || '默认 DNS'}） · ${status} · ${d.ms} ms`);
+      renderRecords(lines, d, result.addresses);
+    }
+  } else {
+    renderAddress(lines, result);
+    if (result.excluded) line('排除范围', '此地址在 Gate 排除列表内，匹配记录不代表会安装路由');
+    if (result.conflict) line('规则冲突', '无法生成一致的路由，请检查重叠网段和 DNS 学习记录');
+    for (const hit of result.expected || []) {
+      const via = hit['via' + family];
+      const installed = result.routes?.find(r => r.table === hit.table);
+      let comparison = '';
+      if (!result.ledger_unavailable) {
+        if (!installed) comparison = ' · 账本中未找到对应路由';
+        else comparison = installed.interface === hit.interface && installed.via === via ? ' · 与账本一致' : ' · 与账本不一致';
+      }
+      line(`预期出口 · 表 ${hit.table}`, `${exitName(hit.interface)}，下一跳 ${via}${comparison}`);
+    }
+    if (result.ledger_unavailable) line('Gate 账本', '暂时无法读取，无法确认出口');
+    else if (result.routes?.length) {
+      for (const r of result.routes) line(`Gate 账本 · 表 ${r.table}`, `${r.prefix} → ${exitName(r.interface)}，下一跳 ${r.via}`);
+    } else {
+      line('Gate 账本', `没有覆盖该地址的专用路由，默认出口为${fallback(family, result.default_route)}`);
+    }
+  }
+  $('routes-result').textContent = `${result.target} · ${hits.length ? '匹配 ' + hits.length + ' 条记录' : '未命中规则'} · ${new Date().toLocaleTimeString()}`;
+  $('routes-matches').hidden = !hits.length;
+  fillBody($('routes-matches').tBodies[0], hits.length, (row, i) => {
+    const hit = hits[i];
+    const priority = routes.state.groups.findIndex(group => group.rules.includes(hit.rule));
+    const via = result.dns ? [hit.via4, hit.via6].filter(Boolean).join(' / ') : hit['via' + family];
+    setCells(row, [priority < 0 ? '—' : String(priority + 1), hit.rule, matchSource(hit), hit.pattern || '历史迁移', exitName(hit.interface), via || '—', String(hit.table)]);
+  });
+  $('routes-details').hidden = false;
+}
+
+async function diagnose(event) {
+  event.preventDefault();
+  const target = $('routes-target').value.trim();
+  const status = $('routes-result');
+  $('routes-target').readOnly = true;
+  $('routes-check').disabled = true;
+  $('routes-details').hidden = true;
+  status.classList.remove('error');
+  status.textContent = '正在核对 DNS 和 VPP 路由…';
+  try {
+    renderDiagnosis(await postJSON(API + 'diagnose', { target }));
+  } catch (err) {
+    status.classList.add('error');
+    status.textContent = err.message;
+  } finally {
+    $('routes-target').readOnly = false;
+    $('routes-check').disabled = false;
+  }
+}
+
 export function start() {
+  $('routes-diagnose').onsubmit = diagnose;
+  $('routes-target').oninput = () => {
+    $('routes-details').hidden = true;
+    $('routes-result').textContent = '';
+  };
   $('routes-dns-hijack').onchange = async () => {
     const enabled = $('routes-dns-hijack').checked;
     await apply('dns-hijack', { enabled }, `${enabled ? '开启' : '关闭'} VPP 侧 DNS 劫持。`);

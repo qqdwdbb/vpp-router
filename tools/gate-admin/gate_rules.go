@@ -99,6 +99,7 @@ type adminSystem interface {
 	flush() error                // undo what a stopped Gate did at run time, with its leases
 	start() error                // start Gate
 	ledger() (gateLedger, error) // the routes Gate has installed now, and its default route
+	diagnose(string) (gate.Diagnosis, error)
 }
 
 // gateLedger is what the running Gate says about its routes.
@@ -2497,6 +2498,16 @@ func (a *Admin) Handler() http.Handler {
 	mux.HandleFunc("GET /gate/state", func(w http.ResponseWriter, r *http.Request) {
 		state, err := a.State()
 		reply(w, state, err)
+	})
+	mux.HandleFunc("POST /gate/diagnose", func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Target string `json:"target"`
+		}
+		if !decode(w, r, &request) {
+			return
+		}
+		result, err := a.diagnose(request.Target)
+		reply(w, result, err)
 	})
 	mux.HandleFunc("POST /gate/dns-hijack", func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
