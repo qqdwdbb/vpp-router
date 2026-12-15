@@ -89,6 +89,11 @@ def has_pd_lease(text, group):
     return re.search(r'prefix group: ' + re.escape(group) + r',', text) is not None
 
 
+def pppoe_client(text, interface):
+    """True if VPP has a PPPoE client whose PPPoX interface is interface."""
+    return re.search(r'runtime pppox-interface ' + re.escape(interface) + r'\s', text) is not None
+
+
 def pppoe_session(text, interface):
     """(session id, IPv6CP local link-local) once both are up, else None."""
     for block in re.split(r'(?m)(?=^\[\d+\] access-interface )', text):

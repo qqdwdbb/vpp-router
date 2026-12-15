@@ -169,6 +169,52 @@ class PrefixPublisherTests(unittest.TestCase):
             restarted.prefixes.remember_lease(snapshot(cli, lease.replace(':10::', ':20::')))
             self.assertEqual(make(config, cli).prefixes.hint, '2001:db8:0:20::/60')
 
+    def test_pppoe_pd_asks_for_the_saved_prefix_before_ipv6cp(self):
+        # The startup file's client solicits without the hint until the rebind after
+        # IPv6CP; while the session is down it is replaced by one that asks for it.
+        down = '[0] access-interface wan0\n runtime pppox-interface pppoe0 sw-if-index 6\n'
+        up = down + (' runtime session-state PPPOE_CLIENT_SESSION session-id 10\n'
+                     ' runtime ipv6cp-link-local local fe80::1 peer fe80::2\n')
+        hinted = ['dhcp6 pd client pppoe0 disable',
+                  'dhcp6 pd client pppoe0 prefix group wan-pd hint 2001:db8:0:10::/60']
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'pd-hint.json'
+            path.write_text(json.dumps({'prefix': '2001:db8:0:10::/60'}))
+            config = dict(state_file='/run/pd-test/state.json', pppoe_pd=True, wan_interface='pppoe0',
+                          prefix_group='wan-pd', pd_hint_file=str(path))
+            detail, commands = [down], []
+            def cli(command):
+                if command == 'show pppoe client detail':
+                    return detail[0]
+                commands.append(command)
+                return ''
+            publisher = make(config, cli)
+            publisher.prefixes.restart(7)
+            with self.assertLogs(LOG, level='INFO'):
+                self.assertFalse(publisher.prefixes.sync_pppoe_pd(snapshot(cli, '')))
+            self.assertEqual(commands, hinted)
+            # Once per VPP run.
+            self.assertFalse(publisher.prefixes.sync_pppoe_pd(snapshot(cli, '')))
+            self.assertEqual(len(commands), 2)
+            # IPv6CP: the rebind for the session's link-local address, with the hint again.
+            detail[0] = up
+            self.assertTrue(publisher.prefixes.sync_pppoe_pd(snapshot(cli, '')))
+            self.assertEqual(commands[2:], hinted)
+            # A redial while VPP keeps its lease does not re-arm: the client is bound.
+            lease = 'prefix: 2001:db8:0:10::/60, prefix group: wan-pd, preferred lifetime: 120'
+            commands.clear()
+            detail[0] = down
+            publisher.prefixes.restart(8)
+            self.assertFalse(publisher.prefixes.sync_pppoe_pd(snapshot(cli, lease)))
+            self.assertEqual(commands, [])
+            # No PPPoE client on that interface (yet): nothing to arm.
+            detail[0] = '[0] access-interface wan0\n runtime pppox-interface pppoe1 sw-if-index 7\n'
+            self.assertFalse(publisher.prefixes.sync_pppoe_pd(snapshot(cli, '')))
+            self.assertEqual(commands, [])
+            detail[0] = down
+            self.assertFalse(publisher.prefixes.sync_pppoe_pd(snapshot(cli, '')))
+            self.assertEqual(commands, hinted)
+
     def test_pd_hint_file_broken_or_unwritable(self):
         lease = ('prefix: 2001:db8:0:10::/60, prefix group: wan-pd, preferred lifetime: 3600, '
                  'valid lifetime: 7200 (7000.5 remaining)')

@@ -48,6 +48,8 @@ class Prefixes:
         self.published = {}
         self.generation = saved.get('vpp_generation')
         self.pppoe_pd_identity = None
+        # The VPP run whose PD client already asks for the hint before IPv6CP.
+        self.pppoe_pd_armed = None
         # Global /64s on the WAN in the last pass; None until the first one is seen.
         self.wan_prefixes = set(saved['wan_prefixes']) if saved.get('wan_prefixes') else None
         # The delegated prefix last held, asked for again after a new PPPoE session (VPP 0060).
@@ -126,6 +128,7 @@ class Prefixes:
             # Keep the last identity while the link is down: None means "this
             # daemon just started" and would skip the rebind after a redial
             # while VPP still holds the old lease (with a stale source address).
+            self.arm_pppoe_pd(snapshot, interface)
             return False
         identity = (self.generation,) + session
         if identity == self.pppoe_pd_identity:
@@ -141,6 +144,23 @@ class Prefixes:
                      f', asking for {self.hint}' if hinted else '')
         self.pppoe_pd_identity = identity
         return rebind
+
+    def arm_pppoe_pd(self, snapshot, interface):
+        """Before IPv6CP, make the PD client ask for the saved prefix from the start.
+
+        The startup file enables the client without a hint, and it solicits at once
+        (again after about 1, 2, 4, 8 s). One of those that reaches the delegating
+        router between IPv6CP and the rebind above gets a new prefix bound to our
+        DUID, and the hinted Solicit after it is given that binding. Replacing the
+        client while the session is still down leaves only hinted Solicits.
+        """
+        if (not self.hint or not self.hint_supported or self.pppoe_pd_armed == self.generation
+                or not snap.pppoe_client(snapshot.pppoe, interface)
+                or snap.has_pd_lease(snapshot.prefixes, self.config['prefix_group'])):
+            return
+        if self.rebind(interface, self.hint):
+            LOG.info('DHCPv6-PD on %s asks for %s before IPv6CP', interface, self.hint)
+        self.pppoe_pd_armed = self.generation
 
     def rebind(self, interface, hint=None):
         """Start DHCPv6-PD on interface again; with hint, ask for that prefix. True if hinted."""
