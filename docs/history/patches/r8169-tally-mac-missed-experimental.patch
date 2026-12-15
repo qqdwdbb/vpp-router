@@ -1,0 +1,64 @@
+diff --git a/drivers/net/r8169/r8169_ethdev.h b/drivers/net/r8169/r8169_ethdev.h
+index 871dd95..5bbcc43 100644
+--- a/drivers/net/r8169/r8169_ethdev.h
++++ b/drivers/net/r8169/r8169_ethdev.h
+@@ -98,6 +98,10 @@ struct rtl_hw {
+ 
+ 	struct rtl_counters *tally_vaddr;
+ 	u64 tally_paddr;
++	/* RTL8125: rx_mac_missed (32 bit) widened in software for imissed */
++	u64 tally_imissed;
++	u32 tally_mac_missed;
++	bool tally_mac_missed_valid;
+ 
+ 	u8  RequirePhyMdiSwapPatch;
+ 	u8  NotWrMcuPatchCode;
+diff --git a/drivers/net/r8169/r8169_hw.c b/drivers/net/r8169/r8169_hw.c
+index 2eabdce..ea45d2a 100644
+--- a/drivers/net/r8169/r8169_hw.c
++++ b/drivers/net/r8169/r8169_hw.c
+@@ -1042,6 +1042,9 @@ rtl8125_hw_config(struct rtl_hw *hw)
+ 	/* Disable magic packet */
+ 	rtl_mac_ocp_write(hw, 0xC0B6, 0);
+ 
++	/* Enable the extended tally counter (offsets 64-191), as Linux does */
++	rtl_set_mac_ocp_bit(hw, 0xEA84, BIT_1 | BIT_0);
++
+ 	/* Set DMA burst size and interframe gap time */
+ 	RTL_W32(hw, TxConfig, (TX_DMA_BURST_unlimited << TxDMAShift) |
+ 		(InterFrameGap << TxInterFrameGapShift));
+@@ -2621,8 +2624,22 @@ rtl_get_tally_stats(struct rtl_hw *hw, struct rte_eth_stats *rte_stats)
+ 	/* CounterDump completion orders MMIO, not non-coherent DMA memory. */
+ 	rtl_sync_tally_dma(hw);
+ 
+-	/* RX errors */
+-	rte_stats->imissed = rte_le_to_cpu_16(counters->rx_missed);
++	/* RX errors. The legacy rx_missed is 16 bit and wraps within a second
++	 * under overload; RTL8125 has a 32-bit rx_mac_missed in the extended
++	 * tally. Widen it to 64 bits; stats are polled far more often than it
++	 * can wrap. The first read after a reset only takes the baseline.
++	 */
++	if (rtl_is_8125(hw)) {
++		u32 raw = rte_le_to_cpu_32(counters->rx_mac_missed);
++
++		if (hw->tally_mac_missed_valid)
++			hw->tally_imissed += (u32)(raw - hw->tally_mac_missed);
++		hw->tally_mac_missed = raw;
++		hw->tally_mac_missed_valid = true;
++		rte_stats->imissed = hw->tally_imissed;
++	} else {
++		rte_stats->imissed = rte_le_to_cpu_16(counters->rx_missed);
++	}
+ 	rte_stats->ierrors = rte_le_to_cpu_32(counters->rx_errors);
+ 
+ 	/* TX errors */
+@@ -2639,6 +2656,9 @@ rtl_clear_tally_stats(struct rtl_hw *hw)
+ 	if (!hw->tally_paddr)
+ 		return;
+ 
++	hw->tally_imissed = 0;
++	hw->tally_mac_missed_valid = false;
++
+ 	RTL_W32(hw, CounterAddrHigh, (u64)hw->tally_paddr >> 32);
+ 	RTL_W32(hw, CounterAddrLow,
+ 		((u64)hw->tally_paddr & (DMA_BIT_MASK(32))) | CounterReset);

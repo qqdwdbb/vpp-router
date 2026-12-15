@@ -1,0 +1,225 @@
+diff --git a/drivers/net/r8169/r8169_ethdev.c b/drivers/net/r8169/r8169_ethdev.c
+index 4431a26..67587f7 100644
+--- a/drivers/net/r8169/r8169_ethdev.c
++++ b/drivers/net/r8169/r8169_ethdev.c
+@@ -18,6 +18,7 @@
+ #include <ethdev_pci.h>
+ #include <rte_memory.h>
+ #include <rte_malloc.h>
++#include <rte_alarm.h>
+ #include <dev_driver.h>
+ 
+ #include "r8169_ethdev.h"
+@@ -329,6 +330,20 @@ set_offset79(struct rte_pci_device *pdev, u8 setting)
+  * Configure device link speed and setup link.
+  * It returns 0 on success.
+  */
++/* Read the tally often enough that its 16-bit rx_missed never wraps unseen. */
++#define RTL_TALLY_POLL_US 10000
++
++static void
++rtl_tally_alarm(void *arg)
++{
++	struct rte_eth_dev *dev = arg;
++	struct rtl_adapter *adapter = RTL_DEV_PRIVATE(dev);
++
++	rtl_tally_poll(&adapter->hw);
++	if (rte_eal_alarm_set(RTL_TALLY_POLL_US, rtl_tally_alarm, dev))
++		PMD_DRV_LOG(ERR, "r8169: cannot rearm the tally poll");
++}
++
+ static int
+ rtl_dev_start(struct rte_eth_dev *dev)
+ {
+@@ -377,6 +392,9 @@ rtl_dev_start(struct rte_eth_dev *dev)
+ 
+ 	rtl_mdio_write(hw, 0x1F, 0x0000);
+ 
++	if (rte_eal_alarm_set(RTL_TALLY_POLL_US, rtl_tally_alarm, dev))
++		PMD_INIT_LOG(ERR, "r8169: cannot start the tally poll");
++
+ 	return 0;
+ error:
+ 	rtl_stop_queues(dev);
+@@ -404,6 +422,8 @@ rtl_dev_stop(struct rte_eth_dev *dev)
+ 
+ 	rtl_stop_queues(dev);
+ 
++	/* Waits for a running callback to finish. */
++	rte_eal_alarm_cancel(rtl_tally_alarm, dev);
+ 	rtl_tally_free(dev);
+ 
+ 	/* Clear the recorded link status */
+@@ -682,6 +702,8 @@ rtl_xstats_get(struct rte_eth_dev *dev, struct rte_eth_xstat *stats, unsigned in
+ 	ret = rtl_get_tally_stats(hw, &basic);
+ 	if (ret)
+ 		return ret;
++	/* The tally poll may dump into the buffer at any time. */
++	rte_spinlock_lock(&hw->tally_lock);
+ 	for (i = 0; i < count; i++) {
+ 		u64 value = 0;
+ 		memcpy(&value, (const char *)hw->tally_vaddr + rtl_tally_xstats[i].offset,
+@@ -690,6 +712,7 @@ rtl_xstats_get(struct rte_eth_dev *dev, struct rte_eth_xstat *stats, unsigned in
+ 		stats[i].value = rtl_tally_xstats[i].size == sizeof(u64) ?
+ 			rte_le_to_cpu_64(value) : rte_le_to_cpu_32((u32)value);
+ 	}
++	rte_spinlock_unlock(&hw->tally_lock);
+ 	return count;
+ }
+ 
+diff --git a/drivers/net/r8169/r8169_ethdev.h b/drivers/net/r8169/r8169_ethdev.h
+index 871dd95..4b6d8bb 100644
+--- a/drivers/net/r8169/r8169_ethdev.h
++++ b/drivers/net/r8169/r8169_ethdev.h
+@@ -83,6 +83,8 @@ enum rtl_rss_register_content {
+ #define RSS_MASK_BITS_OFFSET 8
+ #define RSS_CPU_NUM_OFFSET   16
+ 
++#include <rte_spinlock.h>
++
+ struct rtl_hw {
+ 	struct rtl_hw_ops hw_ops;
+ 	u8  *mmio_addr;
+@@ -98,6 +100,10 @@ struct rtl_hw {
+ 
+ 	struct rtl_counters *tally_vaddr;
+ 	u64 tally_paddr;
++	/* The 16-bit tally rx_missed, widened in software (rtl_tally_poll) */
++	rte_spinlock_t tally_lock;
++	u64 tally_imissed;
++	u16 tally_missed_last;
+ 
+ 	u8  RequirePhyMdiSwapPatch;
+ 	u8  NotWrMcuPatchCode;
+diff --git a/drivers/net/r8169/r8169_hw.c b/drivers/net/r8169/r8169_hw.c
+index 2eabdce..b32c3bd 100644
+--- a/drivers/net/r8169/r8169_hw.c
++++ b/drivers/net/r8169/r8169_hw.c
+@@ -1042,6 +1042,9 @@ rtl8125_hw_config(struct rtl_hw *hw)
+ 	/* Disable magic packet */
+ 	rtl_mac_ocp_write(hw, 0xC0B6, 0);
+ 
++	/* Enable the extended tally counter (offsets 64-191), as Linux does */
++	rtl_set_mac_ocp_bit(hw, 0xEA84, BIT_1 | BIT_0);
++
+ 	/* Set DMA burst size and interframe gap time */
+ 	RTL_W32(hw, TxConfig, (TX_DMA_BURST_unlimited << TxDMAShift) |
+ 		(InterFrameGap << TxInterFrameGapShift));
+@@ -2588,18 +2591,14 @@ rtl_rar_set(struct rtl_hw *hw, uint8_t *addr)
+ 	rtl_disable_cfg9346_write(hw);
+ }
+ 
+-int
+-rtl_get_tally_stats(struct rtl_hw *hw, struct rte_eth_stats *rte_stats)
++/* Dump the tally into its DMA buffer. Caller holds tally_lock. */
++static int
++rtl_tally_dump(struct rtl_hw *hw)
+ {
+-	struct rtl_counters *counters;
+-	uint64_t paddr;
++	uint64_t paddr = hw->tally_paddr;
+ 	u32 cmd;
+ 	u32 wait_cnt;
+-
+-	counters = hw->tally_vaddr;
+-	paddr = hw->tally_paddr;
+-	if (!counters)
+-		return -ENODEV;
++	u16 raw;
+ 
+ 	/* Discard CPU cache lines before the NIC writes the DMA snapshot. */
+ 	rtl_sync_tally_dma(hw);
+@@ -2621,16 +2620,51 @@ rtl_get_tally_stats(struct rtl_hw *hw, struct rte_eth_stats *rte_stats)
+ 	/* CounterDump completion orders MMIO, not non-coherent DMA memory. */
+ 	rtl_sync_tally_dma(hw);
+ 
+-	/* RX errors */
+-	rte_stats->imissed = rte_le_to_cpu_16(counters->rx_missed);
+-	rte_stats->ierrors = rte_le_to_cpu_32(counters->rx_errors);
++	/*
++	 * rx_missed is 16 bit and wraps after 65536 drops, within 18 ms at
++	 * 2.5G line rate. rtl_tally_poll() runs every 10 ms, so the 16-bit
++	 * difference since the last dump is the exact count.
++	 */
++	raw = rte_le_to_cpu_16(hw->tally_vaddr->rx_missed);
++	hw->tally_imissed += (u16)(raw - hw->tally_missed_last);
++	hw->tally_missed_last = raw;
++	return 0;
++}
++
++int
++rtl_get_tally_stats(struct rtl_hw *hw, struct rte_eth_stats *rte_stats)
++{
++	struct rtl_counters *counters = hw->tally_vaddr;
++	int ret;
++
++	if (!counters)
++		return -ENODEV;
+ 
+-	/* TX errors */
+-	rte_stats->oerrors = rte_le_to_cpu_64(counters->tx_errors);
++	rte_spinlock_lock(&hw->tally_lock);
++	ret = rtl_tally_dump(hw);
++	if (!ret) {
++		/* RX errors */
++		rte_stats->imissed = hw->tally_imissed;
++		rte_stats->ierrors = rte_le_to_cpu_32(counters->rx_errors);
+ 
+-	rte_stats->ipackets = rte_le_to_cpu_64(counters->rx_packets);
+-	rte_stats->opackets = rte_le_to_cpu_64(counters->tx_packets);
+-	return 0;
++		/* TX errors */
++		rte_stats->oerrors = rte_le_to_cpu_64(counters->tx_errors);
++
++		rte_stats->ipackets = rte_le_to_cpu_64(counters->rx_packets);
++		rte_stats->opackets = rte_le_to_cpu_64(counters->tx_packets);
++	}
++	rte_spinlock_unlock(&hw->tally_lock);
++	return ret;
++}
++
++void
++rtl_tally_poll(struct rtl_hw *hw)
++{
++	if (!hw->tally_vaddr)
++		return;
++	rte_spinlock_lock(&hw->tally_lock);
++	rtl_tally_dump(hw);
++	rte_spinlock_unlock(&hw->tally_lock);
+ }
+ 
+ void
+@@ -2639,9 +2673,13 @@ rtl_clear_tally_stats(struct rtl_hw *hw)
+ 	if (!hw->tally_paddr)
+ 		return;
+ 
++	rte_spinlock_lock(&hw->tally_lock);
+ 	RTL_W32(hw, CounterAddrHigh, (u64)hw->tally_paddr >> 32);
+ 	RTL_W32(hw, CounterAddrLow,
+ 		((u64)hw->tally_paddr & (DMA_BIT_MASK(32))) | CounterReset);
++	hw->tally_imissed = 0;
++	hw->tally_missed_last = 0;
++	rte_spinlock_unlock(&hw->tally_lock);
+ }
+ 
+ int
+@@ -2658,6 +2696,7 @@ rtl_tally_init(struct rte_eth_dev *dev)
+ 
+ 	hw->tally_vaddr = mz->addr;
+ 	hw->tally_paddr = mz->iova;
++	rte_spinlock_init(&hw->tally_lock);
+ 	memset(hw->tally_vaddr, 0, sizeof(struct rtl_counters));
+ 	rtl_sync_tally_dma(hw);
+ 
+diff --git a/drivers/net/r8169/r8169_hw.h b/drivers/net/r8169/r8169_hw.h
+index 6adb0e1..2eb9403 100644
+--- a/drivers/net/r8169/r8169_hw.h
++++ b/drivers/net/r8169/r8169_hw.h
+@@ -59,6 +59,7 @@ void rtl_set_link_option(struct rtl_hw *hw, u8 autoneg, u32 speed, u8 duplex,
+ 
+ void rtl_sync_tally_dma(struct rtl_hw *hw);
+ int rtl_get_tally_stats(struct rtl_hw *hw, struct rte_eth_stats *rte_stats);
++void rtl_tally_poll(struct rtl_hw *hw);
+ void rtl_clear_tally_stats(struct rtl_hw *hw);
+ 
+ int rtl_tally_init(struct rte_eth_dev *dev);
