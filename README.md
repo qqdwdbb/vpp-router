@@ -97,8 +97,10 @@ VPP 在用户态轮询网卡，一次处理一批包（向量处理），按节�
 - 下载、打补丁、编译 DPDK 和 VPP。小内存机器自动限制并行数并临时启用 zram。
 - 生成 VPP 配置和 systemd 单元，不与发行版的 vpp 软件包冲突。
 - 收包方式可选自适应中断：流量小时 worker 休眠，由网卡中断唤醒，CPU 可以降频；流量大时自动转为轮询。r8169、mlx4、mlx5 和 N1 平台网卡的中断支持来自本项目的补丁。
-- WAN 支持 DHCP、静态地址或 PPPoE 拨号（VPP 里的 PPPoE 客户端插件，光猫改成桥接），出口做 NAT44-EI（全锥形 NAT）；LAN 用网桥。支持单臂（VLAN 区分 WAN/LAN）、多网卡和 WAN trunk。
-- 可选：dnsmasq 提供 LAN DHCP/DNS（已有系统 dnsmasq 时导入它的配置并替换它），IPv6-PD，IPsec 服务器（strongSwan + VPP），sing-box 代理入口，Gate 策略路由。
+- WAN 支持 DHCP、静态地址或 PPPoE 拨号（VPP 里的 PPPoE 客户端插件，光猫改成桥接，支持 PPPoE 上的 IPv6）。PPPoE 重拨或 VPP 重启后，在请求里带上上次的 IPv4 地址和 IPv6 委派前缀作为提示，运营商接受时地址和前缀不变。
+- 出口 NAT 可选 NAT44-EI（全锥形，默认）或 NAT44-ED（端口复用、端口受限锥形，运营商限制可用端口数时用），以后可在面板切换；可选 NAT 回流（hairpinning），局域网设备用 WAN 地址访问本网的端口转发。
+- 支持单臂（VLAN 区分 WAN/LAN）、多网卡和 WAN trunk。VPP 只有一个 LAN 接口时网关直接配在网口上，不建网桥（小包转发约快 12%）；有多个时用网桥。
+- 可选：dnsmasq 提供 LAN DHCP/DNS（已有系统 dnsmasq 时导入它的配置并替换它），IPv6-PD（可再向下游路由器委派前缀），IPsec 服务器（strongSwan + VPP），sing-box 代理入口，Gate 策略路由。
 - 承载当前 SSH 的网卡交给 VPP 时，可以启用 10 分钟自动回退，没有确认就还原网卡。
 - `--restore` 把网卡还给内核，`--uninstall` 删除程序但保留配置。
 
@@ -108,14 +110,15 @@ VPP 在用户态轮询网卡，一次处理一批包（向量处理），按节�
 
 | 页面 | 内容 |
 |---|---|
-| 监控 | 接口流量、NAT 会话、VPN 客户端、历史曲线 |
-| 接口 | 地址（静态、DHCP、SLAAC、DHCPv6）、VLAN、桥域、MTU，改错 60 秒内不确认就自动回滚 |
+| 总览 | 接口流量和包速率、NAT 会话（可按出口查看连接）、各线程向量率、内存和 Buffer、温度、历史曲线 |
+| 接口 | 地址（静态、DHCP、SLAAC、DHCPv6）、VLAN、网桥、MTU、PPPoE 拨号和它的 IPv6、NAT 出口、NAT 回流开关，改错 60 秒内不确认就自动回滚 |
 | 局域网 | DHCP 地址池和静态分配；按设备列出局域网设备（识别手机的随机 MAC）；可选按设备统计流量（含走代理和 IPv6 的），带历史曲线 |
-| 防火墙 | 端口转发（可限制来源）、开放本机端口、IPv6 入站防火墙 |
-| WireGuard | 隧道和节点的增删、启停 |
-| 系统 | 线程和 CPU 绑定、DPDK 网卡的接入和退出、收包方式和队列分配、NAT 超时和会话表、CPU 调速器 |
-| 代理 | sing-box 上游 |
-| 路由 | Gate 的分流规则和域名列表 |
+| VPN | WireGuard 隧道和节点（可导入配置文件）的增删、启停和在线状态；IPsec |
+| 路由 | Gate 的分流规则和优先级、域名表和网段表、默认出口和默认 DNS、DNS 劫持 |
+| 代理 | sing-box 上游：手动设置、导入节点、订阅，测试连通 |
+| 防火墙 | 端口转发（可限制来源）、开放本机端口、WAN 上的 ping、IPv6 入站防火墙、NAT 出口 |
+| 系统 | 线程和 CPU 绑定、DPDK 网卡的接入和退出、收包方式和队列分配、NAT44-EI/ED 切换、NAT 超时和会话表、CPU 调速器 |
+| 维护 | 服务的启停和日志、VPP 内部日志、网络测试（从 VPP 或主机 ping、traceroute、DNS 查询）、配置备份 |
 
 **策略路由**（`tools/vpp-egress-gate`，简称 Gate）
 - 按域名分流：Gate 转发 DNS 查询，应答命中规则时，先通过 VPP API 下发目的地址路由，路由生效后才把应答发给客户端；失败时返回 SERVFAIL，不会出现"解析到了但流量走错出口"。
@@ -123,8 +126,12 @@ VPP 在用户态轮询网卡，一次处理一批包（向量处理），按节�
 - 支持 Fake-IP；可选在 VPP 里拦截客户端发往公网 DNS 的查询，手动设置了 DNS 的设备也会经过 Gate。
 - VPP 和 Gate 谁先启动都可以，VPP 重启后路由自动重新下发。
 
+**后台服务**
+- `vpp-router-sync`：WAN 跟随（DHCP 换址、PPPoE 重拨、出口切换时同步 WireGuard 源接口、IPsec 地址、端口转发），IPv6-PD 同步（前缀变化时重新发布、废弃旧前缀），记住委派前缀供下次请求，可选向下游路由器委派前缀（DHCPv6-PD 服务端）。
+- `vpp-firewall`：按默认路由认出 WAN，端口转发和本机端口跟随主出口；NAT44-EI 下多个出口各用自己的地址池（`nat-ei-context`）；局域网目的地址阻断（VPP 输入分类表，不保存会话）。
+
 **VPP/DPDK 补丁和插件**
-- VPP 补丁：NAT44-EI 批量查找和若干修复、NAT44-ED 多出口与 hairpin 修复、ACL 缓存、FIB 删除接口时的路径复制、WireGuard 和 IPv6 ND/RA 修复、GRO 合并的两处错误、DHCPv6-PD 前缀提示、worker 休眠与唤醒、mlx4/mlx5 收包中断、多口设备命名等，完整列表见 [patches/README.md](patches/README.md) 和 [patches/vpp/series](patches/vpp/series)。
+- VPP 补丁：NAT44-EI 批量查找和若干修复、NAT44-ED 多出口与 hairpin 修复、不把局域网设成 inside 的 NAT 回流（ED 含分片和 ICMP 差错）、ACL 缓存、FIB 删除接口时的路径复制、WireGuard 和 IPv6 ND/RA 修复、GRO 合并的两处错误、DHCPv6-PD 前缀提示、worker 休眠与唤醒、mlx4/mlx5 收包中断、多口设备命名等，完整列表见 [patches/README.md](patches/README.md) 和 [patches/vpp/series](patches/vpp/series)。
 - DPDK 补丁：r8169 多队列收包中断和组播接收；netvsc（Hyper-V）收包中断；RTL8125 非一致性 DMA PMD 和 RSS 配置。
 - 树外插件：NAPT66、NAT 映射域（`nat-ei-context`）、DNS 拦截、WireGuard 与 NAT 的顺序调整、IPsec IKE 转交，strongSwan 的 VPP 后端，以及 PPPoE 客户端（取自 [vpp-pppoeclient](https://github.com/Hi-Jiajun/vpp-pppoeclient)，移植到 VPP 26.06 并修正了几处问题，见 [plugins/pppoeclient](plugins/pppoeclient/README.md)）。
 
