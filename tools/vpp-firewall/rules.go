@@ -368,6 +368,27 @@ func outboundRules(cfg *Config) []acl_types.ACLRule {
 	return []acl_types.ACLRule{anyRule(acl_types.ACL_ACTION_API_PERMIT, false), anyRule(acl_types.ACL_ACTION_API_PERMIT_REFLECT, true)}
 }
 
+// reclaimPort ends the dynamic sessions translated to m's external port on its interface's
+// IPv4 addresses and adds m again; busy is returned when that does not free the port.
+func reclaimPort(v vppAPI, st *vppState, m mapping, busy error) error {
+	dropped := false
+	for _, in := range st.Interfaces {
+		if in.Index != m.ExternalIf {
+			continue
+		}
+		for _, prefix := range in.Addrs {
+			if prefix.Addr().Is4() && v.DropSession(prefix.Addr(), m.Proto, m.ExternalPort) == nil {
+				dropped = true
+				log.Printf("%s %d on %s: ended the dynamic NAT session that held it", protoName(m.Proto), m.ExternalPort, prefix.Addr())
+			}
+		}
+	}
+	if !dropped {
+		return busy
+	}
+	return v.Mapping(m, true)
+}
+
 // sameRules compares rules as VPP returns them: an IPv4 prefix comes back with the rest of
 // the address union zeroed, which is how they are built here too.
 func sameRules(a, b []acl_types.ACLRule) bool {
@@ -376,7 +397,14 @@ func sameRules(a, b []acl_types.ACLRule) bool {
 
 // reconcile makes VPP match cfg. It touches only what carries this service's tags, and
 // keeps other ACLs on the interfaces where they were, ahead of this service's.
-func reconcile(v vppAPI, cfg *Config, st *vppState) error {
+//
+// reclaim is for putting back what is already configured (after VPP restarts, an interface
+// changes, or a failed change is undone): a mapping whose external port a dynamic NAT44-EI
+// session took meanwhile ends that session and takes the port. Right after a restart the
+// router's own and LAN traffic is translated before the mappings are back, and EI hands out
+// ports from the whole range above 1024, so one of them may hold a forwarded port for as
+// long as it is used. A change the user makes is refused instead, with the reason.
+func reconcile(v vppAPI, cfg *Config, st *vppState, reclaim bool) error {
 	var errs []string
 	fail := func(err error) {
 		if err != nil {
@@ -441,7 +469,11 @@ func reconcile(v vppAPI, cfg *Config, st *vppState) error {
 	addFailed := refused("映射添加")
 	for _, m := range desired {
 		if !have[keyOf(m)] {
-			if err := v.Mapping(m, true); err != nil {
+			err := v.Mapping(m, true)
+			if busy := (*portBusyError)(nil); reclaim && errors.As(err, &busy) {
+				err = reclaimPort(v, st, m, err)
+			}
+			if err != nil {
 				addFailed(err)
 			}
 		}

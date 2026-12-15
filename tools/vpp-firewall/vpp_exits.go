@@ -246,9 +246,3 @@ func (v *realVPP) SetNATMap(m natMap, add bool) error {
 		ExternalSwIfIndex: interface_types.InterfaceIndex(m.ExternalIf), VrfID: m.VRF, Tag: m.Tag}).ReceiveReply(reply)
 	return checkRetval(fmt.Sprintf("NAT 静态映射 %s %d", protoName(m.Proto), m.ExternalPort), reply.Retval, err)
 }
-
-func (v *realVPP) DropSession(addr netip.Addr, proto uint8, port uint16) error {
-	reply := &nat44_ei.Nat44EiDelSessionReply{}
-	err := v.ch.SendRequest(&nat44_ei.Nat44EiDelSession{Address: ip4(addr), Protocol: proto, Port: port}).ReceiveReply(reply)
-	return checkRetval("删除 NAT 会话", reply.Retval, err)
-}

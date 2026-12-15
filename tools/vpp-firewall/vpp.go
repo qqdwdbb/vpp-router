@@ -148,6 +148,8 @@ type vppAPI interface {
 	// file when it is current) and, when nat, NAT44 outside: no mapping dump.
 	Topology(nat bool) (*vppState, error)
 	Mapping(m mapping, add bool) error
+	// DropSession deletes the NAT44-EI session translated to addr:port (outside).
+	DropSession(addr netip.Addr, proto uint8, port uint16) error
 	// ReplaceACL creates an ACL when index is noIndex, else replaces it in place.
 	ReplaceACL(index uint32, tag string, rules []acl_types.ACLRule) (uint32, error)
 	DeleteACL(index uint32) error
@@ -592,6 +594,9 @@ func (v *realVPP) Mapping(m mapping, add bool) error {
 		reply := &nat44_ei.Nat44EiAddDelIdentityMappingReply{}
 		err := v.ch.SendRequest(&nat44_ei.Nat44EiAddDelIdentityMapping{IsAdd: add, Protocol: m.Proto, Port: m.ExternalPort,
 			SwIfIndex: interface_types.InterfaceIndex(m.ExternalIf), VrfID: noIndex, Tag: m.Tag}).ReceiveReply(reply)
+		if add && reply.Retval == retvalNoSuchEntry {
+			return &portBusyError{m.Proto, m.ExternalPort}
+		}
 		return checkRetval("NAT identity mapping", reply.Retval, err)
 	}
 	reply := &nat44_ei.Nat44EiAddDelStaticMappingReply{}
@@ -604,11 +609,27 @@ func (v *realVPP) Mapping(m mapping, add bool) error {
 		VrfID: vrf, Tag: m.Tag}).ReceiveReply(reply)
 	// GoVPP reports a non-zero retval as err too, so test the reply itself.
 	if add && reply.Retval == retvalNoSuchEntry {
-		// nat44_ei_reserve_port: the external port is taken, by a dynamic session's translation
-		// on a single WAN address that hands out ports from the whole range above 1024.
-		return fmt.Errorf("%s %d 正被动态 NAT 会话占用，等这些连接结束后再试，或改用其他端口", protoName(m.Proto), m.ExternalPort)
+		return &portBusyError{m.Proto, m.ExternalPort}
 	}
 	return checkRetval(fmt.Sprintf("NAT 静态映射 %s %d", protoName(m.Proto), m.ExternalPort), reply.Retval, err)
+}
+
+// portBusyError is NAT44-EI refusing a static or identity mapping in nat44_ei_reserve_port:
+// a dynamic session's translation holds the external port, on a WAN address that hands out
+// ports from the whole range above 1024.
+type portBusyError struct {
+	proto uint8
+	port  uint16
+}
+
+func (e *portBusyError) Error() string {
+	return fmt.Sprintf("%s %d 正被动态 NAT 会话占用，等这些连接结束后再试，或改用其他端口", protoName(e.proto), e.port)
+}
+
+func (v *realVPP) DropSession(addr netip.Addr, proto uint8, port uint16) error {
+	reply := &nat44_ei.Nat44EiDelSessionReply{}
+	err := v.ch.SendRequest(&nat44_ei.Nat44EiDelSession{Address: ip4(addr), Protocol: proto, Port: port}).ReceiveReply(reply)
+	return checkRetval("删除 NAT 会话", reply.Retval, err)
 }
 
 // retvalNoSuchEntry is VNET_API_ERROR_NO_SUCH_ENTRY.

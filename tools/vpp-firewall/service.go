@@ -394,7 +394,7 @@ func (s *Service) change(user, what string, edit func(cfg *Config, st *vppState)
 	if err := edit(next, st); err != nil {
 		return nil, err
 	}
-	if err := reconcile(v, next, st); err != nil {
+	if err := reconcile(v, next, st, false); err != nil {
 		s.restore(v, st, what, err)
 		return nil, err
 	}
@@ -418,7 +418,7 @@ func (s *Service) restore(v vppAPI, before *vppState, what string, cause error) 
 	st, err := v.Read(true, true, wantedAddresses(s.cfg))
 	if err == nil {
 		s.remember(st)
-		err = reconcile(v, s.cfg, st)
+		err = reconcile(v, s.cfg, st, true)
 	}
 	if err != nil {
 		s.applyError = "恢复原来的规则时出错：" + err.Error()
@@ -856,7 +856,7 @@ func (s *Service) reconcileNow(light bool) error {
 	}
 	defer v.Close()
 	s.migrateRole(st)
-	if err := reconcile(v, s.cfg, st); err != nil {
+	if err := reconcile(v, s.cfg, st, true); err != nil {
 		return err
 	}
 	if !light {

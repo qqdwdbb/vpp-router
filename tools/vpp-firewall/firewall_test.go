@@ -49,6 +49,26 @@ type fakeVPP struct {
 	noACL4 map[uint32]bool
 	// failFeature refuses feature changes.
 	failFeature bool
+	// held are external ports dynamic sessions hold, as EI's port reservation sees them;
+	// dropped lists the sessions DropSession ended.
+	held    map[heldPort]bool
+	dropped []heldPort
+}
+
+type heldPort struct {
+	addr  netip.Addr
+	proto uint8
+	port  uint16
+}
+
+func (f *fakeVPP) DropSession(addr netip.Addr, proto uint8, port uint16) error {
+	key := heldPort{addr, proto, port}
+	if !f.held[key] {
+		return errors.New("no such session")
+	}
+	delete(f.held, key)
+	f.dropped = append(f.dropped, key)
+	return nil
 }
 
 func (f *fakeVPP) Topology(nat bool) (*vppState, error) {
@@ -239,6 +259,9 @@ func (f *fakeVPP) Mapping(m mapping, add bool) error {
 	if add {
 		if f.failAdd != nil && f.failAdd(m) {
 			return errors.New("VPP refused")
+		}
+		if addr, ok := f.wan4(m.ExternalIf); ok && f.held[heldPort{addr, m.Proto, m.ExternalPort}] {
+			return &portBusyError{m.Proto, m.ExternalPort}
 		}
 		for _, have := range f.mappings {
 			if have.ExternalIf == m.ExternalIf && have.Proto == m.Proto && have.ExternalPort == m.ExternalPort && have.ExternalIf != noIndex {
@@ -1148,5 +1171,41 @@ func TestFailedReapplyAfterMoveWaits(t *testing.T) {
 	s.tick(now)
 	if len(f.ours()) != 1 {
 		t.Fatalf("not applied after retryEvery: %+v", f.mappings)
+	}
+}
+
+// After VPP restarts, LAN and the router's own traffic is translated before the mappings are
+// back, and a dynamic session may take a forwarded port. Putting the configuration back ends
+// that session; a forward the user adds onto a held port is refused instead.
+func TestRestoreReclaimsPortsHeldByDynamicSessions(t *testing.T) {
+	f := newFake()
+	s := newTestService(t, f)
+	if _, err := s.AddForward(Forward{Protocol: "tcp", ExternalPort: 8080, InternalIP: "10.61.30.10", InternalPort: 80}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddPort(Port{Protocol: "udp", Port: 51820}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1000, 0)
+	s.tick(now)
+	f.restart()
+	wan := netip.MustParseAddr("10.61.10.3")
+	f.held = map[heldPort]bool{{wan, protoTCP, 8080}: true, {wan, protoUDP, 51820}: true, {wan, protoUDP, 40000}: true}
+	s.stamp = func(string) (fileStamp, error) { return fileStamp{Ino: 2, Ctime: 2}, nil }
+	s.unitActive = func(string) bool { return true }
+	s.tick(now.Add(2 * time.Second))
+	if len(f.ours()) != 2 || len(f.dropped) != 2 || !f.held[heldPort{wan, protoUDP, 40000}] {
+		t.Fatalf("mappings %+v, dropped %+v, held %+v", f.ours(), f.dropped, f.held)
+	}
+	if s.State().ApplyError != "" {
+		t.Fatalf("apply error %q", s.State().ApplyError)
+	}
+	// A new forward onto a port in use: refused with the reason, the session is left alone.
+	_, err := s.AddForward(Forward{Protocol: "udp", ExternalPort: 40000, InternalIP: "10.61.30.10"}, "admin")
+	if err == nil || !strings.Contains(err.Error(), "udp 40000 正被动态 NAT 会话占用") {
+		t.Fatalf("got %v", err)
+	}
+	if len(f.dropped) != 2 || len(f.ours()) != 2 {
+		t.Fatalf("dropped %+v, mappings %+v", f.dropped, f.ours())
 	}
 }

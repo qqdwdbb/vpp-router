@@ -30,7 +30,7 @@ func lanApply(t *testing.T, f *fakeVPP, cfg *Config) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return reconcile(f, cfg, st)
+	return reconcile(f, cfg, st, false)
 }
 
 // dropped runs a packet's IP header through a bound chain as ip4-inacl or ip6-inacl would.

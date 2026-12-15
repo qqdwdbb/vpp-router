@@ -94,7 +94,7 @@ func TestLiveIPv4SkipsOutboundACL(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := reconcile(v, cfg, st); err != nil {
+		if err := reconcile(v, cfg, st, false); err != nil {
 			t.Fatal(err)
 		}
 	}
