@@ -75,6 +75,8 @@ Renew（最长 T1）才给新的委派前缀，这段时间 LAN 用的是上游�
 - `ipv6.pd_hint_file`（安装器写 `/var/lib/vpp-router-sync/pd-hint.json`）：记下租到的委派前缀，PPPoE 新会话
   时用前缀提示要回它（VPP 补丁 0060），见 `deploy/ipv6/README.md`。只在前缀变化时写；写不了只记警告。
 - `ipv6.downstream_pd`（可选）：向下游路由器委派前缀，见下一节。
+- `ipv6.nat66_policy_file`（可选）：WireGuard 对端的静态一对一 NAT66 策略，前缀变化、撤销和恢复时更新映射
+  （`PD前缀:66::/80`），见 `deploy/nat66/README.md`。
 - `gso.enabled`（安装器写 `true`）：给每个接口（`local0` 除外）加一次 `feature gso`，新建的接口下一轮补上，
   VPP 重启后重新检查。安装器把 `vpp-host` 和 Gate 的 `gate-tproxy` 建成 `gso gro-coalesce` 的 TAP：Linux
   和 VPP 之间传整段 TCP 而不是一个个包，本机程序（sing-box、Gate 等）收发的开销减半以上。VPP 只在有

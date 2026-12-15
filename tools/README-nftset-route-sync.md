@@ -1,6 +1,8 @@
 # DNS Gate 的 VPP 路由后端
 
-当前入口是 `dns-route-gate.py`，配置和域名列表格式见
+> 迁移时的 Python 版 DNS Gate 的组件。安装器不用：现在按域名分流由 [vpp-egress-gate](vpp-egress-gate/README.md) 完成。
+
+这套脚本的入口是 `dns-route-gate.py`，配置和域名列表格式见
 [deploy/dns-route-gate/README.md](../deploy/dns-route-gate/README.md)。
 
 `nftset-route-sync.py` 仅作为公共模块，供 DNS Gate 和 WireGuard 接口导入器

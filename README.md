@@ -267,15 +267,16 @@ cp deploy/profiles/example.profile.json ~/mydevice.profile.json   # 编辑，不
 python3 deploy/install/stage-source.py /tmp/source --profile ~/mydevice.profile.json
 ```
 
-详见 [docs/deployment.md](docs/deployment.md)。新装机器用上面的安装脚本即可，不需要这一步。
+详见 [docs/deployment.md](docs/deployment.md)。新装机器用上面的安装脚本即可，不需要这一步。其中不少模块是迁移时的记录，已被安装器和面板后端取代，这些 README 的开头注明了现在的做法。
 
 ## 运行过的硬件
 
 | 设备 | 架构 | 内核 | 说明 |
 |---|---|---|---|
 | RK3588 开发板（RK3588S） | aarch64 | Rockchip vendor 6.1 | RTL8125B 需要 `platforms/rtl8125-noncoherent` |
+| RK3568 开发板 | aarch64 | 6.18 | RTL8125B 需要 `platforms/rtl8125-noncoherent`；网卡用 `uio_pci_generic`，vfio-pci 打开设备时的复位会让 PCIe PHY 掉电 |
 | Phicomm N1（Amlogic S905D） | aarch64 | 6.18 | 板载网卡需要 `platforms/n1-dwmac` |
-| x86_64 主机 | x86_64 | 7.0 | Ubuntu 26.04 |
+| x86_64 主机 | x86_64 | 7.0 | Ubuntu 26.04；ConnectX-4 Lx（mlx5）测过收包中断 |
 | i5-9300H 主机 | x86_64 | — | ConnectX-3（mlx4） |
 
 其他网卡和平台能否用 DPDK 原生驱动，安装脚本会在安装时判断，不支持的走 AF_PACKET。代理和 Fake-IP 部分没有内置域名和服务规则，需要自己提供。补丁和部署流程只验证到文档写明的程度，生产使用前请自行测试。

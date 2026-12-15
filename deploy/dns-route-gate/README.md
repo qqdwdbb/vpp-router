@@ -2,6 +2,10 @@
 
 下文涉及设备的地址、MAC 和 PCI BDF 为示例，请按目标设备配置替换。
 
+> 这是迁移时 Python 版 DNS Route Gate（`tools/dns-route-gate.py` 加 nftset）的准备记录。现在按域名分流由
+> Go 写的 Gate（[tools/vpp-egress-gate](../../tools/vpp-egress-gate/README.md)）完成，安装器可选安装，不再用
+> nftset；下文“尚未安装”等只反映当时的状态。
+
 LAN DNS 前端同时匹配 `br-mgmt`、实际 LAN 端口 `nic1`、VPP TAP 对端
 `vpp-lan` 和历史接口名 `lan`。这样经过现有二层桥接的客户端仍会进入
 DNS Route Gate，解析出的 `proxylist/proxylist6` 地址才会先完成 VPP 路由屏障。

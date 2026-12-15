@@ -2,6 +2,10 @@
 
 下文涉及设备的地址、MAC 和 PCI BDF 为示例，请按目标设备配置替换。
 
+> 这是迁移时的防火墙方案（`vrouter-firewall.py`、nftables 和 `vrouter-*` 单元）。安装器不用它：现在 WAN 入站过滤、
+> 端口转发、本机端口、IPv6 入站防火墙和 NAT 出口由 [tools/vpp-firewall](../../tools/vpp-firewall/README.md)
+> （`vpp-firewall.service`，面板防火墙页）完成。本目录和下文的服务依赖树保留作参考。
+
 ## 当前设备的持久化入口
 
 `/etc/nftables.conf` 是完整重载入口，末尾包含 `/etc/nftables.d/vrouter-vpp.nft`，

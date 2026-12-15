@@ -2,9 +2,9 @@
 
 下文涉及设备的地址、MAC 和 PCI BDF 为示例，请按目标设备配置替换。
 
-当前生产仍由 Linux dhcpcd 获取 WAN PD、dnsmasq 宣告 LAN 前缀。本目录只部署在
-`/opt/vpp-vrouter-migration/source/scripts/vrouter/ipv6/`，没有改变生产 nic0、dhcpcd、
-dnsmasq 或 strongSwan。
+现在 WAN 的委派前缀由 VPP 自己的 DHCPv6-PD 客户端获取（PPPoE 上同样），LAN 前缀的发布、IPsec 地址池和
+NAT66 的跟随由 `vpp-router-sync` 完成，前缀提示让 VPP 重启后拿回原来的前缀；安装器按选项配置，见
+[安装说明](../install/README.md)。下文关于 Linux dhcpcd、`/opt` 迁移目录和“未切换生产网络”的描述是迁移时的记录。
 
 ## 同步器
 
@@ -88,7 +88,7 @@ VPP 进程本身必须优先加载该目录；`vpp-runtime.conf` 是待整合的
 - `pd-sync.json`：将 `WAN_INTERFACE` 替换为真实 VLAN 100 接口名，核对 BVI。
   未替换时程序拒绝启动。默认 LAN RA 最大周期 10 秒，清除等待 12 秒；
   同步程序的 `ra_max_interval_seconds` 必须与 VPP RA 配置一致。
-- `vrouter-pd-sync.service`：待整体迁移后安装，与 VPP 生命周期关联。状态使用
+- `vrouter-pd-sync.service`：迁移时的单元，现在由安装器装的 `vpp-router-sync.service` 取代。状态使用
   RuntimeDirectory，不添加定时器或持久磁盘状态。
 - 生产运行时配置为 `/etc/vpp/ipsec.conf`，由基础部署配置生成，并由 PD 同步器在
   原文件上更新动态公网地址池。测试使用独立临时配置。旧的
@@ -104,7 +104,7 @@ VPP 进程本身必须优先加载该目录；`vpp-runtime.conf` 是待整合的
 同时验证客户端公网 IPv6 转发、Linux DNS ULA 可达及既有 IPv4 DHCP/DNS/WAN。
 `--tproxy` 可组合验证共享 TAP 的 IPv4/IPv6 TCP/UDP 代理。
 
-`tests/unit/test_vrouter_pd_sync.py` 检查租约过滤、首选期过期、上游默认路由消失、读取
+`tests/unit/test_router_sync_ipv6.py` 检查租约过滤、首选期过期、上游默认路由消失、读取
 失败保留状态、配置稳定及进程恢复；原 IPsec 池单元测试继续复用。
 
 IPv6 DNS 的 RDNSS/DHCPv6 公布与 gate IPv6 监听已完成隔离验证，配置见

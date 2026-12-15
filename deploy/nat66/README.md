@@ -101,6 +101,6 @@ WireGuard 被手动删除重建后，也要重新应用其 NAT66 inside feature�
 原有 NAT66 与 EI 池测试继续通过，额外检查静态策略模式只查询 NAT66 映射，
 不查询 WireGuard 状态；无变化的 NAT66 账本 mtime 保持不变。
 
-本目录和策略仅处于迁移准备状态。生产 nic0、Linux wg0、dnsmasq、nft、IPsec
-没有切换。尚未验证真实运营商/外网客户端、物理吞吐、大报文 PMTU/ICMPv6 错误
+以上是迁移准备时的记录，当时生产尚未切换。现在映射由 `vpp-router-sync` 随 PD 同步（`ipv6.nat66_policy_file`，
+见 `deploy/sync/README.md`）；`ipv6/pd-sync.json` 是旧的平铺配置，载入时转换。当时尚未验证真实运营商/外网客户端、物理吞吐、大报文 PMTU/ICMPv6 错误
 处理或完整出口防火墙；PD 撤销只删除映射，不等同于完整的 WAN ULA 源地址过滤。

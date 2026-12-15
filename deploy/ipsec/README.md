@@ -84,7 +84,9 @@ python3 /opt/vpp-vrouter-migration/source/tests/integration_vrouter_ipsec.py --w
 这证明原有接入功能组合可以使用 VPP 数据面，不表示现有生产证书、真实终端、
 地址池重编号及会话迁移已经验证。结果见 `artifacts/vrouter/ipsec-eap-20261017.json`。
 
-## 生产切换前仍需完成
+## 生产切换前仍需完成（当时的记录）
+
+> 已生产部署（见本文开头），本节保留切换前的待办清单。
 
 现有生产证书/EAP-MSCHAPv2、动态双栈地址池及 IPv6 PD 重编号需要真实客户端
 联测。临时证书/EAP 与双栈动态池已完成隔离验证；实际生产材料和终端仍需接入验收。
@@ -359,5 +361,4 @@ offload 代替。
 本次另行恢复了 LAN `tap2000/vpp-lan` 的 GSO：VPP `gso-enabled=1`，Linux
 仅开启 GSO/GRO，TX checksum offload 与 TSO 保持关闭。IPsec 专用 `tap4061`
 保持 VPP GSO/CSUM 关闭；WAN DPDK checksum 路径和全局网卡 offload 不作改动。
-现场有效 MTU/PMTU 值及备份路径见根目录 `docs/internal/HANDOFF.md` 的
-2026-10-24 章节。
+现场有效 MTU/PMTU 值及备份路径记在设备的私有记录里，不在仓库中。

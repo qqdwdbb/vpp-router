@@ -1,5 +1,8 @@
 # VPP → TAP → ipt2socks → SOCKS5
 
+> 迁移时的透明代理方案和测试记录。现在的代理入口是安装器可选安装的 sing-box（TPROXY、SOCKS5、Fake-IP DNS），
+> 由 [vpp-proxy](../vpp-proxy/README.md) 和面板代理页管理，Gate 的代理出口经 TAP 送到它；安装器不再用 ipt2socks。
+
 服务器：10.61.10.3。IPv4 使用 `inet/mangle/proxylist`，IPv6 使用 `inet/mangle/proxylist6`，原 altroute/wg1 配置不变。
 真实 SOCKS5 后端应监听 `127.0.0.1:1080`（无认证）；ipt2socks 监听 `127.0.0.1:2080` 和 `[::1]:2080`，
 提供 TCP/UDP TPROXY 入口。UDP 还要求 SOCKS5 后端支持 UDP ASSOCIATE。

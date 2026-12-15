@@ -2,6 +2,10 @@
 
 Addresses, MACs and PCI IDs below are examples. Use the values from your device configuration.
 
+> This is the migration-era site helper (`vrouter-dns-intercept`, with an nftables DNAT front end). The
+> installer does not use it: Gate sets up the `dns_intercept` plugin itself from `hijack_vpp` (see
+> `tools/vpp-egress-gate/README.md`), and the panel's 路由 page switches it on and off.
+
 LAN client unicast TCP/UDP destination port 53 is selected by the
 `dns-intercept` VPP plugin (`plugins/dns-intercept`), independently of
 destination address, for IPv4 and IPv6. It is enabled only on loop200 and

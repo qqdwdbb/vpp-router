@@ -1,5 +1,8 @@
 # WireGuard 安装脚本
 
+> 不经面板、手工把 `/etc/wireguard` 配置装进 VPP 的脚本方式。安装器装的是 [vpp-wireguard](vpp-wireguard/README.md)
+> （面板 VPN 页），它也能从 VPP CLI 文件导入；两种做法选一种。
+
 项目入口：`install-wireguard.py`，服务器安装为 `/usr/local/sbin/vpp-install-wireguard`。
 手动运行，从 `/etc/wireguard/wg0.conf`、`wg1.conf` 提取接口地址、密钥、peer 和端口，
 生成 VPP 原生命令文件并创建/更新 VPP 接口。不运行 Linux wg-quick 或配置中的 PostUp。

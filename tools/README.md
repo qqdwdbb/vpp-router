@@ -21,7 +21,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| `dns-route-gate.py`、`dns-route-gate.json`、`dns-route-gate.nft` | DNS 应答放行前先确认对应的 VPP 路由已下发 |
+| `dns-route-gate.py`、`dns-route-gate.json`、`dns-route-gate.nft` | 迁移时的 Python 版 DNS Gate：DNS 应答放行前先确认对应的 VPP 路由已下发。安装器不用，已由 `vpp-egress-gate` 取代 |
 | `nftset-route-sync.py`、`nftset-route-sync.json` | DNS Gate 和导入工具共用的 VPP 路由后端，见 [README-nftset-route-sync.md](README-nftset-route-sync.md) |
 | `dns-nftsets.nft`、`vpp-dns-nftsets.service`、`vpp-dns-route-gate.service`、`vpp-nft-route-sync.service` | 上面两者的 nft 集合和 systemd 单元 |
 | `vpp-egress-nat.py`、`vpp-egress-nat.service` | 维护 NAT44 地址池和 wg0 的 IPv6 源地址转换 |
@@ -37,6 +37,6 @@
 | `wireguard` | WireGuard 端点刷新定时器和 wg0 NAT66 说明 |
 | `templates/wireguard` | VPP WireGuard 全流量 VPN 的服务端、客户端模板 |
 | `ipsec` | strongSwan + VPP IPsec 配置、客户端地址池前缀同步 |
-| `tproxy` | VPP → TAP → ipt2socks → SOCKS5 透明代理 |
+| `tproxy` | 迁移时的 VPP → TAP → ipt2socks → SOCKS5 透明代理；现在的代理入口是 sing-box（`vpp-proxy`） |
 
 `vpp-wireguard`（面板后端）和 `wireguard`（脚本方式的附件）是两套独立的做法，选一种即可。

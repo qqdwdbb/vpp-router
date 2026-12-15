@@ -2,6 +2,10 @@
 
 Addresses, MACs and PCI IDs below are examples. Use the values from your device configuration.
 
+> An optional site unit set from the migration (`vrouter-*`). The installer does not install it: an installed
+> router has `vpp-router.service` with `Restart=on-failure`, and only the install-time automatic rollback
+> (`vpp-router-ctl confirm`) hands the NICs back to Linux.
+
 This deployment uses mgmt0 for management, nic1/nic0 untagged for LAN,
 and nic0 VLAN 100 for WAN. The fallback restores basic IPv4 routing, DHCP,
 DNS and NAT. VPN sessions, transparent proxy routing and delegated IPv6

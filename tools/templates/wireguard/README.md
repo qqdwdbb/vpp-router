@@ -1,5 +1,8 @@
 # VPP WireGuard 全流量 VPN 模板
 
+> 早期的手写模板。现在 WireGuard 隧道和节点由 [vpp-wireguard](../../vpp-wireguard/README.md) 和面板 VPN 页管理，
+> 包括 NAT 和 VPP 重启后的恢复；下文“未部署”“尚未启用”只反映当时的状态。
+
 适用于现有服务器的 VPP 26.06、`host-vpp-wan` 外网口和 `10.61.30.0/24` 内网。仅提供模板，未部署服务、修改服务器配置、创建密钥或添加 peer。
 
 路径：客户端 → WireGuard `wg0` → VPP → 内网，或 NAT44 → `host-vpp-wan` → 上游。无需 Linux wg-quick，也无需开启 Linux IPv4 forwarding。

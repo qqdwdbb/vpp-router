@@ -3,6 +3,11 @@
 下文涉及设备的地址、MAC 和 PCI BDF 为示例，请按目标设备配置替换。
 部署时使用渲染后的设备配置。参见[部署说明](../docs/deployment.md)。
 
+> 这是 2026 年 10 月分阶段迁移时的记录。迁移早已完成，设备由 VPP 转发并在生产运行；现在的设备用
+> `deploy/install/vpp-router-install.sh` 安装（服务 `vpp-router.service`，见 [安装说明](install/README.md)）。
+> 下文的 `/opt` 路径、“生产迁移前仍需完成”、“生产未切换”等只反映当时的状态；`ipv6/pd-sync.py` 现在只是
+> 转到 `sync/router-sync.py`（服务 `vpp-router-sync`）的旧入口。
+
 本目录的隔离测试只绑定测试口 nic1。运行前通过设备配置核对生产口与测试口的 PCI BDF。
 
 ## 测试环境

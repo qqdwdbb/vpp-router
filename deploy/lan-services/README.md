@@ -2,6 +2,10 @@
 
 下文涉及设备的地址、MAC 和 PCI BDF 为示例，请按目标设备配置替换。
 
+> 迁移时的示例和记录。现在安装器可选配置 LAN 的 dnsmasq（`vpp-router-dnsmasq.service`，配置在
+> `/etc/vpp/dnsmasq.conf`），面板局域网页管理 DHCP 和设备，见 [安装说明](../install/README.md)；
+> 下文“尚未应用到生产”等只反映当时的状态。
+
 示例中 DHCP 下发网关 `10.61.20.1`、DNS `10.61.20.2`：
 
 ```
