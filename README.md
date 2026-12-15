@@ -78,7 +78,7 @@ VPP 在用户态轮询网卡，一次处理一批包（向量处理），按节�
 
 **CPU 架构**
 - 安装脚本支持 x86_64 和 aarch64。aarch64 只编通用版本，不编 VPP 针对服务器 CPU 的变体（如 `neoversev2`）。
-- 大小核：RK3588 的 A55 小核 NAT 能力约为 A76 大核的 1/4，但单个 A55 worker 配合自适应收包已足以满足小型网络的需求，小包转发率要求更高时再把 worker 放到大核上。
+- 大小核：2026-11 同样条件下实测，RK3588 的 A55 小核 NAT 能力约为 A76 大核的 1/4（之后的转发优化只在 A55 上复测过），但单个 A55 worker 配合自适应收包已足以满足小型网络的需求，小包转发率要求更高时再把 worker 放到大核上。
 - 非一致性 DMA：RK3588 这类 ARM SoC 上，PCIe 网卡的 DMA 不维护缓存一致性，驱动必须自己做缓存维护。上游 r8169 PMD 不做，不能直接用，要换成 `platforms/rtl8125-noncoherent` 里的 PMD。
 - 多核扩展：NAT44-EI 按源 IP 选 worker，网卡 RSS 按五元组分队列，单个源 IP 的大量流会频繁跨核转交，多 worker 不一定更快。
 - 小内存：内存小于 3 GB 时只编译所选网卡需要的 PMD；更小的设备（比如 1.8 GB 的 N1）只能单线程、不用大页运行。
@@ -165,7 +165,9 @@ VPP 在用户态轮询网卡，一次处理一批包（向量处理），按节�
 
 1518B 大包在 2.5G 线速（约 2.46 Gbps）下零丢包。
 
-**RK3588 开发板单个 A55 小核**：64B 动态 SNAT 1 万流饱和 465 kpps；隧道内吞吐 WireGuard 约 1 Gbps，ESP AES-128-GCM 约 2 Gbps。
+**RK3588 开发板单个 A55 小核**（1.8 GHz，完整生产配置：LAN 输入过滤、DNS 劫持、多出口 NAT44-EI，LAN 直接在网口上，2026-12-13）：64B 动态 SNAT 饱和转发 1 万流 735 kpps、单流 757 kpps。去掉 LAN 网桥提高约 12%，RTL8125 PMD 的缓存行步长优化提高约 9%。隧道内吞吐 WireGuard 约 1 Gbps，ESP AES-128-GCM 约 2 Gbps。
+
+同一块板子上各用一个 A55 核和 Linux 内核转发对比（1.8 GHz）：4 条 TCP 流，内核 flowtable + GRO 约 1.58 Gbps，VPP 跑满 2.5G 口（约 2.31 Gbps）；64B UDP 开始明显丢包时，内核 flowtable 134 kpps，VPP 364 kpps。数据和测试方法见 [RK3588 开发板单 A55 转发开销](docs/rk3588/rk3588-a55-forwarding-cost.md)。
 
 **i5-9300H + ConnectX-3**（mlx4，2 worker，64B VLAN 小包，8 个源地址，NAT44-EI）：超载时 7.4–7.9 Mpps。打开 `no-multi-seg` 并关闭以太网流控之前，只有 5.2 Mpps。打开 `no-multi-seg` 后的 7.1 Mpps 与同一网卡上 testpmd 单队列纯收发的结果相同，说明这里的上限在 ConnectX-3 网卡，而不是 CPU 性能不足。
 
