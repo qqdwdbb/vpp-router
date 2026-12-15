@@ -22,7 +22,7 @@ BVI `loop0`，Linux 经 TAP `vpp-host` 接入，Gate 的 DNS 劫持是 `loop0` �
 | 0041 | EI | inside 接口上 in2out 排到 ABF、dns-intercept 之后 |
 | 0042 | ED | 同 0041 |
 | 0043 | EI | `set interface nat44 ei hairpinning <接口>`：不把局域网设成 inside 也能 hairpin |
-| 0044 | ED | `set interface nat44 hairpinning <接口>`：同 0043 |
+| 0044 | ED | `set interface nat44 hairpinning <接口>`：同 0043，另外 hairpin 后续分片和 ICMP 差错报文 |
 | 0045 | EI | 多 worker 共用的端口位图在运行时扩容，写坏堆 |
 
 每个补丁的细节见补丁文件开头的说明和 [补丁 README](../patches/README.md)。全部只改 NAT 插件（`nat_plugin.so`、
@@ -76,7 +76,18 @@ ED 建 hairpin 会话时，回程流把源地址改回外网地址，却没把�
 - ED：命中非恒等的静态映射，或目的是 NAT 地址且属于已有的流（hairpin 会话里内部服务的回包不对应任何静态
   映射，最初漏了这一种，TCP 连不上）。
 
-恒等映射（比如 IKE 的 UDP 500/4500）不算 hairpin；ICMP 和非首个分片不做 hairpin；在 inside 接口上启用会被拒绝。
+恒等映射（比如 IKE 的 UDP 500/4500）不算 hairpin；在 inside 接口上启用会被拒绝。
+
+ED 还处理两种包（2026-12-15 加进 0044）：
+
+- 后续分片：浅层重组给它们填上首片的端口，按同样的查找分类，in2out 用同一份重组状态翻译。原来只送首片，
+  大于 MTU 的 UDP 包只有首片被 hairpin，其余分片到了 `ip4-local` 被丢掉。
+- ICMP 差错（内网服务回的端口不可达、需要分片）：用 in2out 自己的 `nat_get_icmp_session_lookup_values`
+  从差错里引用的包算出查找键，流存在就送进 in2out。原来这类包到了 `ip4-local` 被丢掉，客户端只能等超时。
+
+echo 不用分类：发往映射地址的请求经默认路由出去，由出口的输出特性 hairpin，回包本来就通。
+EI 不做这两种，原因见下面的已知问题。测试：`tests/integration/integration_nat44_hairpin_icmp_frag.py`
+（单线程和 2 个 worker：4000 字节的数据报和 3000 字节的回答都完整到达；端口不可达让客户端收到 ECONNREFUSED）。
 
 做的过程中的问题：
 
@@ -174,5 +185,12 @@ sudo python3 tests/integration/integration_nat44_partial_checksum.py --nat ed|ei
   （vpp-interfaces），系统页切换 EI/ED 时这一行跟着改写。
 - 分类节点依赖接口上的分片重组；自己解析未分片的 TCP/UDP、只给送往 in2out 的包补字段，每包还能省约 40 个时钟
   周期，代价是要跟着分片重组节点的输出格式走。
-- ICMP 和分片不做 hairpin。
-- 原来就有、与这些补丁无关：EI 下从 WireGuard 隧道另一端 ping 出口自己的地址没有回应。
+- EI 不 hairpin 后续分片和 ICMP 差错。EI 对 TCP/UDP 的 hairpin 在包经过 `ip4-lookup` 到了 `ip4-local` 之后才改
+  目的地址，这时浅层重组给的端口和 flow hash 共用的那块内存可能已被改写，后续分片没有 L4 头可读；EI 的 in2out
+  只在有会话时翻译 ICMP 差错，而经静态映射访问的内网服务没有会话。要支持就得重排 EI 的 hairpin 路径，依赖
+  缓冲区内部布局，升级时容易悄悄坏掉，所以不做。需要这两种的部署可以用 ED。
+- 2026-11 在多出口实验环境里看到：EI 下从 WireGuard 隧道另一端 ping 出口自己的地址没有回应。2026-12-15 用
+  `tests/integration/integration_nat44_ei_wg_exit_local_ping.py` 复测，按 vpp-firewall 的多出口写法（wg1 有自己的
+  context 表和池），加不加载 wg-nat-order、1 个或 2 个 worker，都能回应，已不再出现。WireGuard 出口要有 context
+  或 `nat44 ei output-chain`：两者都没有时，EI 的输出特性之后直接去 `interface-output`，跳过特性链后面的
+  WireGuard 加密，从这个出口出去的所有流量都不通，不只是 ping。

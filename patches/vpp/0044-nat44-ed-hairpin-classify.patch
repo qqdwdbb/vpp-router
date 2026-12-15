@@ -22,12 +22,27 @@ and shares its next-node list; it sets arc_next the way nat-pre-in2out
 does, and the handoff sets it itself. Registering it with its own next
 nodes made in2out loop on a wrong index until the heap ran out.
 
+Non-first fragments are steered like their first fragment: shallow
+reassembly gives them its ports, so the same lookups apply and in2out
+translates them from the same state; skipping them hairpinned only the
+first fragment of a datagram larger than the MTU and lost the rest at
+ip4-local. ICMP errors about a hairpinned flow (port unreachable from the
+inside service, fragmentation needed) go to in2out when the flow that
+nat_get_icmp_session_lookup_values gives for the quoted packet exists, as
+in2out will look it up; otherwise they reached ip4-local and were dropped.
+Echo is left alone: requests to a mapped address leave by the output
+feature, which hairpins them, and their replies already work.
+
 The interface's FIB is counted for per-VRF sessions as an inside
 interface's would be. Only the NAT plugin changes.
 
-Verified in an isolated VPP as for 0043. Test:
-tests/integration/integration_nat44_partial_checksum.py --nat ed --mode hairpin.
+Verified in an isolated VPP as for 0043. Tests:
+tests/integration/integration_nat44_partial_checksum.py --nat ed --mode hairpin,
+tests/integration/integration_nat44_hairpin_icmp_frag.py --nat ed (0 and 2
+workers: a 4000-byte datagram and its 3000-byte answer, and a port
+unreachable reaching the client).
 
+diff -ruN m43/src/plugins/nat/nat44-ed/nat44_ed.c m44/src/plugins/nat/nat44-ed/nat44_ed.c
 --- a/src/plugins/nat/nat44-ed/nat44_ed.c
 +++ b/src/plugins/nat/nat44-ed/nat44_ed.c
 @@ -30,6 +30,8 @@
@@ -79,11 +94,10 @@ tests/integration/integration_nat44_partial_checksum.py --nat ed --mode hairpin.
  
    return error;
  }
-@@ -4183,4 +4190,311 @@
-       *original_dst_port = s->i2o.rewrite.sport;
+@@ -4184,3 +4191,340 @@
      }
    return;
-+}
+ }
 +
 +/* Hairpinning for a LAN that is not an inside interface; see the NAT44-EI
 + * nat44-ei-hairpin-classify. With "set interface nat44 hairpinning", only
@@ -192,10 +206,40 @@ tests/integration/integration_nat44_partial_checksum.py --nat ed --mode hairpin.
 +  clib_bihash_kv_16_8_t kv, value;
 +  u16 dport = vnet_buffer (b)->ip.reass.l4_dst_port;
 +
++  if (ip->protocol == IP_PROTOCOL_ICMP)
++    {
++      /* An error about a hairpinned flow (port unreachable from the inside
++       * service, fragmentation needed) goes back through in2out like the
++       * flow did: look the flow up the way in2out will, from the packet the
++       * error quotes. Echo needs nothing here: its requests to a mapped
++       * address leave by the output feature, which hairpins them. */
++      ip4_address_t saddr, daddr;
++      u16 sport;
++      u8 proto;
++
++      if (vnet_buffer (b)->ip.reass.is_non_first_fragment ||
++	  vnet_buffer (b)->ip.reass.l4_hdr_truncated ||
++	  !icmp_type_is_error_message (
++	    vnet_buffer (b)->ip.reass.icmp_type_or_tcp_flags) ||
++	  clib_net_to_host_u16 (ip->length) <
++	    ip4_header_bytes (ip) + sizeof (icmp46_header_t) + 4 +
++	      sizeof (ip4_header_t) + 8 ||
++	  !nat44_ed_hairpin_addr_match (ip->dst_address.as_u32) ||
++	  nat_get_icmp_session_lookup_values (b, ip, &saddr, &sport, &daddr,
++					      &dport, &proto) ||
++	  (proto != IP_PROTOCOL_TCP && proto != IP_PROTOCOL_UDP))
++	return 0;
++      init_ed_k (&kv, saddr.as_u32, sport, daddr.as_u32, dport,
++		 ip4_fib_table_get_index_for_sw_if_index (
++		   vnet_buffer (b)->sw_if_index[VLIB_RX]),
++		 proto);
++      return !clib_bihash_search_16_8 (&sm->flow_hash, &kv, &value);
++    }
 +  if (ip->protocol != IP_PROTOCOL_TCP && ip->protocol != IP_PROTOCOL_UDP)
 +    return 0;
-+  if (vnet_buffer (b)->ip.reass.is_non_first_fragment)
-+    return 0;
++  /* Non-first fragments carry the ports of their first fragment from
++   * shallow reassembly, so they are steered like it and in2out translates
++   * them from the same state. */
 +  /* also keeps ordinary outbound sessions, whose packets match flows too,
 +   * out of the flow lookup below */
 +  if (!nat44_ed_hairpin_addr_match (ip->dst_address.as_u32))
@@ -265,7 +309,7 @@ tests/integration/integration_nat44_partial_checksum.py --nat ed --mode hairpin.
 +  vlib_buffer_enqueue_to_next (vm, node, from, nexts, frame->n_vectors);
 +  vlib_node_increment_counter (vm, node->node_index, 0, n_hairpin);
 +  return frame->n_vectors;
- }
++}
 +
 +VLIB_REGISTER_NODE (nat44_ed_hairpin_classify_node) = {
 +  .name = "nat44-ed-hairpin-classify",
