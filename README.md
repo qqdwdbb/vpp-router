@@ -87,7 +87,7 @@ VPP 在用户态轮询网卡，一次处理一批包（向量处理），按节�
 - 服务器网卡（Intel、Mellanox 等）：DPDK 原生支持，安装脚本把它们排在前面并标为推荐。ConnectX-3（mlx4）需要设备管理的流表（`mlx4_core log_num_mgm_entry_size=-1`），还要关闭 RX scatter 和以太网流控才能达到满速，这些安装脚本都会自动处理。
 - Realtek：DPDK 26.03 的 r8169 PMD 支持 RTL8125 和部分 RTL8168 型号；常见的 8111B–F、8411 不支持，只能用 AF_PACKET。
 - SoC 板载网卡：很多开发板的板载网卡不是 PCI 设备，DPDK 没有驱动。Phicomm N1 的 DWMAC 用 `platforms/n1-dwmac` 里的原生 PMD 和内核 helper 接入，但这类硬件本身不适合 DPDK，只能当功能验证平台。
-- 收包中断：worker 要在轻载时休眠，网卡驱动必须支持收包中断。r8169 和 mlx4 的中断支持来自本项目的补丁，mlx5 还没有打开。VPP 自身也有让 worker 一直轮询的地方，见 [docs/worker-idle.md](docs/worker-idle.md)。
+- 收包中断：worker 要在轻载时休眠，网卡驱动必须支持收包中断。r8169、mlx4 和 mlx5 的中断支持来自本项目的补丁。VPP 自身也有让 worker 一直轮询的地方，见 [docs/worker-idle.md](docs/worker-idle.md)。
 
 
 ## 实现的功能
@@ -96,7 +96,7 @@ VPP 在用户态轮询网卡，一次处理一批包（向量处理），按节�
 - 检测 CPU、内存、大页、IOMMU 和全部网卡。DPDK 原生支持的网卡优先，不支持的走 AF_PACKET，非 PCI 平台网卡按 `platforms/*/vpp-router.conf` 匹配原生 PMD。
 - 下载、打补丁、编译 DPDK 和 VPP。小内存机器自动限制并行数并临时启用 zram。
 - 生成 VPP 配置和 systemd 单元，不与发行版的 vpp 软件包冲突。
-- 收包方式可选自适应中断：流量小时 worker 休眠，由网卡中断唤醒，CPU 可以降频；流量大时自动转为轮询。r8169、mlx4 和 N1 平台网卡的中断支持来自本项目的补丁。
+- 收包方式可选自适应中断：流量小时 worker 休眠，由网卡中断唤醒，CPU 可以降频；流量大时自动转为轮询。r8169、mlx4、mlx5 和 N1 平台网卡的中断支持来自本项目的补丁。
 - WAN 支持 DHCP、静态地址或 PPPoE 拨号（VPP 里的 PPPoE 客户端插件，光猫改成桥接），出口做 NAT44-EI（全锥形 NAT）；LAN 用网桥。支持单臂（VLAN 区分 WAN/LAN）、多网卡和 WAN trunk。
 - 可选：dnsmasq 提供 LAN DHCP/DNS（已有系统 dnsmasq 时导入它的配置并替换它），IPv6-PD，IPsec 服务器（strongSwan + VPP），sing-box 代理入口，Gate 策略路由。
 - 承载当前 SSH 的网卡交给 VPP 时，可以启用 10 分钟自动回退，没有确认就还原网卡。
@@ -124,7 +124,7 @@ VPP 在用户态轮询网卡，一次处理一批包（向量处理），按节�
 - VPP 和 Gate 谁先启动都可以，VPP 重启后路由自动重新下发。
 
 **VPP/DPDK 补丁和插件**
-- 32 个 VPP 补丁：NAT44-EI 批量查找和若干修复、ACL 缓存、FIB 删除接口时的路径复制、WireGuard 和 IPv6 ND/RA 修复、worker 休眠与唤醒、mlx4 收包中断、多口设备命名等，见 [patches/README.md](patches/README.md)。
+- 32 个 VPP 补丁：NAT44-EI 批量查找和若干修复、ACL 缓存、FIB 删除接口时的路径复制、WireGuard 和 IPv6 ND/RA 修复、worker 休眠与唤醒、mlx4/mlx5 收包中断、多口设备命名等，见 [patches/README.md](patches/README.md)。
 - DPDK 补丁：r8169 多队列收包中断；RTL8125 非一致性 DMA PMD 和 RSS 配置。
 - 树外插件：NAPT66、NAT 映射域（`nat-ei-context`）、DNS 拦截、WireGuard 与 NAT 的顺序调整、IPsec IKE 转交，strongSwan 的 VPP 后端，以及 PPPoE 客户端（取自 [vpp-pppoeclient](https://github.com/Hi-Jiajun/vpp-pppoeclient)，移植到 VPP 26.06 并修正了几处问题，见 [plugins/pppoeclient](plugins/pppoeclient/README.md)）。
 

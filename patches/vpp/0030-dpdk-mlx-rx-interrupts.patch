@@ -1,4 +1,4 @@
-dpdk: mlx4 RX queue interrupts, consumed through the PMD
+dpdk: mlx4 and mlx5 RX queue interrupts, consumed through the PMD
 
 net_mlx4 shared a driver entry with qede and bnxt that left
 enable_rxq_int unset, so VPP never probed for interrupts and gave the
@@ -16,16 +16,31 @@ every packet was lost once the workers slept. Switching back to polling
 also failed, because rx_intr_disable returns -EAGAIN when no event is
 pending.
 
-A new driver flag, int_ack_by_disable (set for net_mlx4), makes
+A new driver flag, int_ack_by_disable (set for net_mlx4 and mlx5_pci), makes
 dpdk_rx_read_ready consume pending events with rte_eth_dev_rx_intr_disable
 instead of read(), and the switch to polling treats -EAGAIN from it as
 success. dpdk_port_conf_t keeps its size (a spare bit of the u16 field).
+
+mlx5_pci (ConnectX-4/5/6) had the same gap: no enable_rxq_int, so -9 on
+adaptive and workers polling at 100%. Its PMD handles RX interrupts the
+same way: the queue fd is a DevX event channel (an ibverbs completion
+channel without DevX), rx_intr_enable arms the CQ, rx_intr_disable takes
+the event off the channel, advances the CQ arm sequence and returns
+-EAGAIN when none is pending, and a read() does not consume the event. So
+mlx5_pci gets enable_rxq_int and int_ack_by_disable too.
+
+Tested on a ConnectX-4 Lx (x86_64, 1 worker, 2 RX queues, receive only):
+adaptive was refused and the worker polled at 100% before; with this the
+worker sleeps at 0.2% CPU, every frame the port counted (33 in 60 s) was
+received on an interrupt wake-up, and polling, adaptive and interrupt
+switch both ways. High-rate wake-ups were not tested on mlx5.
 
 Tested on a ConnectX-3 (i5-9300H, 2 workers, 2 RX queues, NAT44-EI, 64 B):
 idle workers at 0.9% CPU instead of 100%, no loss from 1 kpps to 1 Mpps
 while workers wake from interrupts, 7.3-8.1 Mpps above the NIC ceiling as
 when polling, and polling/adaptive switches work both ways.
 
+diff -ruN m29/src/plugins/dpdk/device/common.c m30/src/plugins/dpdk/device/common.c
 --- a/src/plugins/dpdk/device/common.c
 +++ b/src/plugins/dpdk/device/common.c
 @@ -362,8 +362,20 @@
@@ -51,6 +66,7 @@ when polling, and polling/adaptive switches work both ways.
    if (qidx < vec_len (dpdk_rxq_int_armed))
      dpdk_rxq_int_armed[qidx] = 0;
    if (rxq->mode != VNET_HW_IF_RX_MODE_POLLING)
+diff -ruN m29/src/plugins/dpdk/device/device.c m30/src/plugins/dpdk/device/device.c
 --- a/src/plugins/dpdk/device/device.c
 +++ b/src/plugins/dpdk/device/device.c
 @@ -740,7 +740,12 @@
@@ -67,19 +83,21 @@ when polling, and polling/adaptive switches work both ways.
    else if (mode == VNET_HW_IF_RX_MODE_POLLING)
      {
        rxq = vec_elt_at_index (xd->rx_queues, qid);
+diff -ruN m29/src/plugins/dpdk/device/dpdk.h m30/src/plugins/dpdk/device/dpdk.h
 --- a/src/plugins/dpdk/device/dpdk.h
 +++ b/src/plugins/dpdk/device/dpdk.h
-@@ -126,6 +126,9 @@
+@@ -126,6 +126,10 @@
    u32 use_intel_phdr_cksum : 1;
    u32 int_unmaskable : 1;
    u32 need_tx_prepare : 1;
-+  /* RX interrupts come on an ibverbs completion channel: rx_intr_disable
-+     consumes and acks the event, a read() of the fd does not */
++  /* RX interrupts come on an ibverbs completion channel (mlx4) or a DevX
++     event channel (mlx5): rx_intr_disable consumes and acks the event and
++     re-arms the CQ sequence, a read() of the fd does not */
 +  u32 int_ack_by_disable : 1;
  } dpdk_driver_t;
  
  dpdk_driver_t *dpdk_driver_find (const char *name, const char **desc);
-@@ -145,6 +148,7 @@
+@@ -145,6 +149,7 @@
      u16 disable_tx_checksum_offload : 1;
      u16 disable_rss : 1;
      u16 disable_rx_scatter : 1;
@@ -87,6 +105,7 @@ when polling, and polling/adaptive switches work both ways.
      u16 n_rx_queues;
      u16 n_tx_queues;
      u16 n_rx_desc;
+diff -ruN m29/src/plugins/dpdk/device/driver.c m30/src/plugins/dpdk/device/driver.c
 --- a/src/plugins/dpdk/device/driver.c
 +++ b/src/plugins/dpdk/device/driver.c
 @@ -83,8 +83,12 @@
@@ -104,6 +123,16 @@ when polling, and polling/adaptive switches work both ways.
  			     { "net_bnxt", "Broadcom NetXtreme E/S-Series" }),
    },
    {
+@@ -98,6 +102,8 @@
+   {
+     .drivers = DPDK_DRIVERS ({ "mlx5_pci", "Mellanox ConnectX-4/5/6 Family" }),
+     .supported_flow_actions = DPDK_VNET_FLOW_SUPPORTED_ACTIONS,
++    .enable_rxq_int = 1,
++    .int_ack_by_disable = 1,
+   },
+   {
+     .drivers = DPDK_DRIVERS ({ "net_enic", "Cisco VIC" }),
+diff -ruN m29/src/plugins/dpdk/device/init.c m30/src/plugins/dpdk/device/init.c
 --- a/src/plugins/dpdk/device/init.c
 +++ b/src/plugins/dpdk/device/init.c
 @@ -374,6 +374,7 @@

@@ -61,7 +61,7 @@ VPP 0029 将启动配置前固定的 2 秒等待替换为 Unix 配置完成且�
 先创建接口。只修改 libvlib，不改变结构体布局；验证记录见
 [RK3588 开发板热重启](../docs/rk3588/rk3588-pmd-warm-restart.md)。
 
-VPP 0030 让 mlx4（ConnectX-3）支持 interrupt、adaptive 收包模式。原来 `net_mlx4` 和
+VPP 0030 让 mlx4（ConnectX-3、ConnectX-3 Pro）和 mlx5（ConnectX-4/5/6）支持 interrupt、adaptive 收包模式。原来 `net_mlx4` 和
 qede、bnxt 共用一个驱动条目，没有 `.enable_rxq_int`，设置 adaptive 时返回 Unimplemented (-9)。
 只加这个标记还不够：mlx4 的队列 fd 是 ibverbs 完成通道，不是 eventfd，事件要用
 `ibv_get_cq_event` 取出并确认（PMD 在 `rx_intr_disable` 里做），VPP 原来 `read()` 8 字节
@@ -70,6 +70,15 @@ qede、bnxt 共用一个驱动条目，没有 `.enable_rxq_int`，设置 adaptiv
 （没有待取的事件）当作成功。136（i5-9300H、ConnectX-3、2 worker／2 队列、NAT44-EI）实测：
 空闲时每个 worker 0.9% CPU（轮询为 100%），1 kpps 到 1 Mpps 由中断唤醒不丢包，
 满载 7.3–8.1 Mpps 与轮询相同，轮询和 adaptive 可以来回切换。
+
+mlx5 的 `mlx5_pci` 条目同样没有 `.enable_rxq_int`，设置 adaptive 失败，worker 一直 100%。mlx5 PMD
+取事件的方式和 mlx4 相同（队列 fd 是 DevX 事件通道，没有 DevX 时是 ibverbs 完成通道；`rx_intr_disable`
+取走事件、推进 CQ 的武装序号，没有事件时返回 -EAGAIN），所以同样加上 `enable_rxq_int` 和
+`int_ack_by_disable`。2026-12-15 在 ConnectX-4 Lx（x86_64，1 worker／2 队列，只收不发）上实测：
+修补前设置 adaptive 报 `unable to set rx-mode`，worker 100%；修补后 adaptive 下 worker 0.20%，
+60 秒内端口收到的 33 帧全部由中断唤醒收下（`dpdk-input` 处于 interrupt wait，调用 33 次），
+polling、adaptive、interrupt 来回切换时收包数都与端口计数一致。这次只有每 2 秒一帧左右的广播，
+没有测高包率下的唤醒丢包和满载吞吐。
 
 VPP 0031 让同一 PCI 设备的几个口分别命名。dpdk 段的 `dev` 块按 PCI 地址匹配，PMD 为这个
 地址建的每个口都用它的设置和名字；mlx4 经一个 PCI 功能驱动 ConnectX-3 的两个口，第二个口
