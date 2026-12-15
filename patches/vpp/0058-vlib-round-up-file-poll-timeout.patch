@@ -6,7 +6,7 @@ less than 1 ms becomes a zero timeout, so the thread polls epoll without
 sleeping until the timer expires. The main thread runs two processes that
 wake every 10 ms (wg-timer-manager, and tap-refill-retry from 0005), so an
 idle main thread spun for up to a millisecond before each wake-up: about
-300k main loops a second and 10-20% of a CPU on an R6S and an i5 router
+300k main loops a second and 10-20% of a CPU on an RK3588 board and an i5 router
 with no traffic. Round up instead; a timer then fires at most 1 ms late.
 
 --- a/src/vlib/file.c

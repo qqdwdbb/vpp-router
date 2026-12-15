@@ -159,7 +159,7 @@ gso_size 的包，凡是 Linux 要软件分段的地方（cake 默认的 split-g
 现在 TAP 写 virtio 头时，载荷不超过 gso_size 的 GSO 包只带校验和卸载，不带 gso_type。GSO 标记本身要留着：
 TAP 的发送节点对收到的包做 GRO，跳过已标 GSO 的包，而冲刷出来的包正是再经这个节点发出。0056 的第一版
 （2026-12-09）在 `gro_fixup_header` 里干脆不给单独的包打标记，结果发送节点又把它存回流表，10 µs 后再冲刷，
-如此往复：包永远发不出去，持有这个队列的线程也不再睡眠。2026-12-11 R6S 的 gate-tproxy TAP 上流表 16 项
+如此往复：包永远发不出去，持有这个队列的线程也不再睡眠。2026-12-11 RK3588 开发板的 gate-tproxy TAP 上流表 16 项
 全被这样占住，worker 在几百 pps 时约 25%。只改 tap_plugin。
 
 VPP 0057 让 GRO 合并出的包带上伪首部校验和。合并后的包标成 GSO、TCP 校验和由下游补算，TAP 发出时带
@@ -171,21 +171,21 @@ NEEDS_CSUM；按约定这时 TCP 校验和字段里应是伪首部的和，Linux
 
 0057 同时修了 `ip/ip_psh_cksum.h` 的 `ip4_pseudo_header_cksum` 和 `ip6_pseudo_header_cksum`：它们按字段填一个
 `ip4_psh_t`/`ip6_psh_t`，再当成 u32 数组读回来求和，违反严格别名规则；GCC 12 在 `-O3` 下读到的是初始化时的
-零，结果只含源地址和目的地址，没有协议号和长度（R6S 上实测合并包的字段恒为地址之和）。TAP、virtio、
+零，结果只含源地址和目的地址，没有协议号和长度（RK3588 开发板上实测合并包的字段恒为地址之和）。TAP、virtio、
 af_packet、vhost、gso 做校验和卸载时都用它。现在直接把 IP 首部的 16 位字段相加。要重编包含这两个头文件的
 目标：libvnet（virtio、pg、gso）、tap_plugin、af_packet_plugin，用到的话还有 cnat 和 vhost。
 
 VPP 0058 让 `vlib_file_poll` 把 epoll 超时向上取整到毫秒。原来把离第一个进程定时器的时间（10 µs 一格）
 向下除成毫秒，不到 1 ms 就成了 0，线程不睡、一直轮询 epoll 直到定时器到期。主线程上有两个每 10 ms 醒一次的
-进程（`wg-timer-manager` 和 0005 的 `tap-refill-retry`），空闲的主线程每次醒来前都空转最多 1 ms：R6S 上
+进程（`wg-timer-manager` 和 0005 的 `tap-refill-retry`），空闲的主线程每次醒来前都空转最多 1 ms：RK3588 开发板上
 没有流量时每秒约 30 万次主循环、占 10–20% 的 CPU（i5 路由器上也是约 10%）。现在定时器最多晚 1 ms 触发。
 只改 libvlib。
 
 VPP 0059 让 `tap-refill-retry`（0005）只在有补充失败时运行。它原来不管有没有队列补充失败都每 10 ms 在主线程
 醒一次；现在 RX 节点在 `refill_pending` 从 0 变 1 时给它发事件，它平时等事件，只在还有队列待补时每 10 ms
 轮询。管理状态 down 的接口的队列也让它继续轮询，因为标志一直置着，接口再 up 时不会有新的事件。只改
-tap_plugin。2026-12-10 在 R6S 上和 0058 一起部署：`vpp_main` 空闲时从 13.2% 降到 3.4%，主循环从每秒约
-30 万次降到约 350 次。同日在 R6S 上用隔离 VPP 跑 `tests/integration/integration_tap_refill_retry.py`
+tap_plugin。2026-12-10 在 RK3588 开发板上和 0058 一起部署：`vpp_main` 空闲时从 13.2% 降到 3.4%，主循环从每秒约
+30 万次降到约 350 次。同日在 RK3588 开发板上用隔离 VPP 跑 `tests/integration/integration_tap_refill_retry.py`
 （故障注入构建见 `build_tap_refill_fault.py`）：0 和 2 个 worker 下三轮耗尽后都自动补满、管理 down 期间
 耗尽的队列 up 后补满、空闲时进程停在 `event wait`、带待补状态删接口无事；去掉信号的对照构建三轮都卡住，
 不为 down 接口轮询的对照构建在 down 一项失败。
@@ -202,7 +202,7 @@ Solicit），Request、Renew、Rebind 照旧带租到的前缀；`::/<长度>` �
 2026-12-15 部署到 RK3588 开发板：不带提示时重启 VPP 后 PPPoE 新会话拿到的是新前缀，带提示后给回了同一个前缀。
 
 2026-12-10 `vpp-router-sync` 和 `source-routes.py` 改用一条常驻 CLI 连接（`routersync/vppcli.py`，不再每条
-命令起一个 vppctl），部署到 R6S。曾试过让 `wg-timer-manager`（每 10 ms）和 ip4/ip6 full reassembly 过期扫描
+命令起一个 vppctl），部署到 RK3588 开发板。曾试过让 `wg-timer-manager`（每 10 ms）和 ip4/ip6 full reassembly 过期扫描
 （各每 50 ms）只在有事可做时醒来，合计只省约 0.5% 的一个 A55 核；前者依赖 vppinfra 时间轮的内部细节，后者
 依赖重组只在一处、持锁创建，升级后都可能悄悄失效（定时器算错、重组不再过期），所以都放弃了。主线程剩下的
 唤醒主要是这三个进程、`api-rx-from-ring` 处理的 API 消息（约 28 次/s，来自每次轮询都新建 API 连接的

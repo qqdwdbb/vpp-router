@@ -890,7 +890,7 @@ ask_network() {
 	done
 	if [ ${#cands[@]} -gt 0 ]; then
 		note "2) Linux 用自己的网卡，和 VPP 的 LAN 口接在同一个交换机（同一 VLAN）上。VPP 只剩一个 LAN 接口时"
-		note "   不用网桥，网关直接配在该接口上，每个包少走网桥的三个节点（R6S 单 A55 小包转发约快 12%）；"
+		note "   不用网桥，网关直接配在该接口上，每个包少走网桥的三个节点（RK3588 开发板单 A55 小包转发约快 12%）；"
 		note "   VPP 停止或重启时本机仍在 LAN 上，DHCP、DNS 和 SSH 不断"
 		[ "${PREV_HOST_LINK:-}" = nic ] && def=2
 	fi
@@ -1569,7 +1569,7 @@ intx_rx_interrupts() {
 	[ "$n" = 1 ]
 }
 
-# 内核是否带这个 PCI 驱动（模块或编进内核）。有的开发板内核两个都没有，例如 R66S 的 6.1 rk35xx-ophub
+# 内核是否带这个 PCI 驱动（模块或编进内核）。有的开发板内核两个都没有，例如一块 RK3568 开发板的 6.1 rk35xx-ophub
 kmod_available() {
 	modinfo "$1" >/dev/null 2>&1 || [ -d "/sys/bus/pci/drivers/$1" ]
 }
@@ -2595,7 +2595,7 @@ wan_mac() {
 }
 
 # 其他网卡在 VPP 里的 MAC，同样固定：VPP 的 DHCPv6 DUID 取第一个以太网硬件接口（按设备顺序）的 MAC，
-# 不一定是 WAN，例如 R66S 的 LAN 网卡 PCI 地址排在 WAN 之前。来源顺序同 wan_mac：上次 router.vpp 里
+# 不一定是 WAN，例如一块 RK3568 开发板的 LAN 网卡 PCI 地址排在 WAN 之前。来源顺序同 wan_mac：上次 router.vpp 里
 # 固定的（PINNED_MACS，每行“接口名 MAC”），安装时内核看到的，按接口名和机器生成的。
 nic_mac() {
 	local i=$1 m
@@ -2659,7 +2659,7 @@ gen_router_vpp() {
 	tap_mac=$(stable_mac tap0)
 	echo "# 由 vpp-router-install.sh 生成于 $(date -Is)；重新运行 --config-only 会覆盖"
 	# 处理过两个以上包的一轮之后，线程要空转这么多轮才再查 epoll（可能睡眠）。VPP 默认 1024 在小核上
-	# 每次被唤醒都空转约 1 ms：R6S 几百 pps 时 worker 26% → 7%；这段时间里 TAP 和中断模式网卡的
+	# 每次被唤醒都空转约 1 ms：RK3588 开发板几百 pps 时 worker 26% → 7%；这段时间里 TAP 和中断模式网卡的
 	# eventfd 也没人读，经 vpp-host 的 ping 3.5 → 1.1 ms。需要补丁 0022
 	echo "set file-poll busy-loops 16"
 	for i in "${SEL[@]}"; do

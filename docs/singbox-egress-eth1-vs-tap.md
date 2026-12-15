@@ -1,6 +1,6 @@
-# sing-box 出口走内核网卡还是 TAP：R6S 实测
+# sing-box 出口走内核网卡还是 TAP：RK3588 开发板实测
 
-2026-12-11 在 R6S（RK3588S，4×A55 + 4×A76，VPP 26.06，单个 VPP worker，sing-box 1.14.3）上做的实验：
+2026-12-11 在 RK3588 开发板（RK3588S，4×A55 + 4×A76，VPP 26.06，单个 VPP worker，sing-box 1.14.3）上做的实验：
 sing-box 连上游的流量，一种走现有的 vpp-host TAP（`gso gro-coalesce`），另一种走一块交还给内核的物理网卡
 （r8125，2.5G），网线接回交换机，再从 VPP 的 LAN 口进 VPP。两条路都经 VPP 路由和 NAT44 从 WAN 出去。
 
@@ -25,7 +25,7 @@ iperf3 客户端 ─ 127.0.0.1 ─ sing-box（direct 入站 → trojan/TLS 出�
                测试机：VLAN 100 子接口上的 trojan 服务端 → 本机 iperf3
 ```
 
-- R6S 原来的 lan0（0004:41:00.0，没插线、不在桥里）先用面板的"退出 DPDK 网卡"交还内核，得到 eth1；
+- RK3588 开发板原来的 lan0（0004:41:00.0，没插线、不在桥里）先用面板的"退出 DPDK 网卡"交还内核，得到 eth1；
   `router.vpp` 里只引用它的两行（`promiscuous`、`state up`）要先删掉，否则退出检查会拒绝。
 - eth1 地址 192.0.2.3/24，和 vpp-host 同在 LAN 网段。只有测试 sing-box 的流量走 eth1：
   出站设 `routing_mark` 0x40000，`ip rule fwmark 0x40000/0x40000 lookup 2601`，表 2601 只有一条经 eth1 的默认路由。
@@ -89,7 +89,7 @@ cpu1 上平时还有 vpp_main 和 VPP 的 dpdk-intr 线程，对两种方式一�
 
 ## 注意事项
 
-- **网卡中断不能落在 VPP worker 的核上。** R6S 的 VPP worker 实际在 lcore 2（A55），而 r8125 的 RX 中断默认按队列分到 cpu2、cpu3 等。
+- **网卡中断不能落在 VPP worker 的核上。** RK3588 开发板的 VPP worker 实际在 lcore 2（A55），而 r8125 的 RX 中断默认按队列分到 cpu2、cpu3 等。
   流被 RSS 分到队列 0 时，内核软中断和满载轮询的 worker 抢同一个核：eth1 下载在 1.3–2.1G 之间跳，worker 向量数升到 60–85。
   把 eth1 的中断绑到 A76 后稳定。注意 `echo N | sudo -S ... tee` 这类写法会让 sudo 读走标准输入，绑核没有生效。
 - **网卡地址不能放在 LAN 网段里做默认路由。** 主机经 eth1 发出的 53 端口查询会被 Gate 的 DNS 劫持送回 vpp-host，

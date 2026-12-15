@@ -1,6 +1,6 @@
 # sing-box 接入 VPP Host Stack（VCL）实验
 
-2026-12-09 在 R66S（RK3568，单核 A55 VPP worker，VPP 26.06，sing-box 1.14.3）上做的实验：
+2026-12-09 在 RK3568 开发板（单核 A55 VPP worker，VPP 26.06，sing-box 1.14.3）上做的实验：
 让 sing-box 不经 TAP 和内核，直接用 VPP Host Stack（VCL）接管客户端连接、从 VPP 连出上游。
 
 结论：功能可行，但在这类硬件上比现有的 GSO TAP + 内核 TPROXY 方案更慢、更费 CPU，不采用。

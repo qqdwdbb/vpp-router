@@ -164,7 +164,7 @@
     },
     "trace_loss": false
   },
-  "large_trace_artifact": "/Users/lei/Downloads/r6s-dvfs-sd-results-20261128/detail-trace.txt.gz",
+  "large_trace_artifact": "~/Downloads/rk3588-dvfs-sd-results-20261128/detail-trace.txt.gz",
   "receiver_bitmap_per_burst_verified": true,
   "direct": {
     "normal": {

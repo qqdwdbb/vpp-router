@@ -1,7 +1,7 @@
 {
   "kernel": "6.1.57",
   "installed_uboot": "2017.09-g9abd042ed72-231221 #fa (Aug 16 2024)",
-  "artifact_directory": "/Users/lei/Downloads/r6s-emmc-boot-20261127",
+  "artifact_directory": "~/Downloads/rk3588-emmc-boot-20261127",
   "cold_boot_verified": false,
   "checks": [
     "Two image-builder unit tests passed",

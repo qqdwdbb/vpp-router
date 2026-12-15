@@ -3,11 +3,11 @@
 2026-11-27 制作并读回校验一张 8 GB microSD，使用原内核 `6.1.57`。
 2026-11-28 用户报告启动成功，随后只读检查确认卡上的启动标记已生效、系统继续使用
 eMMC，VPP 相关服务正常。**尚未加入调频补丁，未验证最早阶段 U-Boot 的来源，
-也未执行拔卡回退和用户上网路径的独立验收。** 制作与检查期间代理没有重启 R6S。
+也未执行拔卡回退和用户上网路径的独立验收。** 制作与检查期间代理没有重启开发板。
 目标是由 microSD 提供引导程序、内核、DTB、initramfs，实际系统继续使用 eMMC 上的
 rootfs 与 userdata overlay。不是把整个系统复制到 SD，也不是刷机卡。
 
-镜像与说明位于本机 `/Users/lei/Downloads/r6s-emmc-boot-20261127/`。
+镜像与说明位于本机 `~/Downloads/rk3588-emmc-boot-20261127/`。
 [镜像布局、启动配置与实际读回验证](measurements/boot-only-sd-20261127)。
 
 2026-11-28 后续按用户授权，已在 SD 添加并设为默认的补丁内核项，保留原内核项。
@@ -66,7 +66,7 @@ data=PARTUUID=b8530000-0000-471e-8000-1ff800001c58
 256 MiB FAT32 `VPPBOOT`，含原 Image、initramfs、live DTB 和启动配置；其默认引导项
 附加 `vpp_boot_source=sd-emmc-baseline`。未使用 kexec 显示节点禁用 DTB。
 
-镜像构建器为 [build_r6s_boot_card.py](../../deploy/boot/build_r6s_boot_card.py)，只生成新文件，
+镜像构建器为 [build_rk3588_boot_card.py](../../deploy/boot/build_rk3588_boot_card.py)，只生成新文件，
 不打开物理盘。两个测试检查双 GPT CRC、分区边界、固件保护、misc 清空和拒绝未知布局。
 实际 FAT 镜像通过 `fsck.vfat -n`；macOS 只读挂载后核对了全部引导文件和配置哈希。
 

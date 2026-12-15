@@ -2,7 +2,7 @@
 
 这些是站点专用脚本，`vpp-router-install.sh` 不安装。它们让 LAN 访问网关地址的
 服务落到 Linux 主机，并给 coturn 这类需要固定 WAN 端口的服务一条专用 TAP 路径。
-目前 R6S 在用，装在 `/usr/local/libexec/vpp-router/site/`：
+目前 RK3588 开发板在用，装在 `/usr/local/libexec/vpp-router/site/`：
 
 | 单元 | 作用 |
 | --- | --- |
@@ -68,7 +68,7 @@ LAN 与 Linux 主机共用 WAN 动态 NAT 地址 `10.61.10.2`，与上级光猫�
   内网路由优先，公网默认路由使用专用 TAP，并 SNAT 到 `10.63.20.2`。
   VPP 固定端口再转换到 `.0.2`，其余临时端口由同一 `.0.2` 动态池处理。
 - coturn UDP 入站及主动 SNAT 的 reply 方向逐包核对 socket 所属
-  `system.slice/<owner_unit>`（R6S 上是 `vpp-coturn.service`），同 UID 其他进程不能借旧 conntrack 接管端口。
+  `system.slice/<owner_unit>`（RK3588 开发板上是 `vpp-coturn.service`），同 UID 其他进程不能借旧 conntrack 接管端口。
   TCP 控制端口按固定端口准入。专用 TAP 默认丢弃未准入流量。
 - LAN 客户端可以使用与固定服务相同的本地源端口；VPP 为其分配其他外部端口，
   避开固定端口和 coturn 中继范围。WAN ACL 保留反欺骗，允许发往 `.0.2` 的

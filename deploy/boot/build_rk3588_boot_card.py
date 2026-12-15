@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a boot-only R6S GPT image; never open or write a physical disk.
+"""Build a boot-only RK3588 board GPT image; never open or write a physical disk.
 
 Preserve the installed Rockchip loader, U-Boot, DTBO and resource images.
 Omit legacy kernel/boot/root partitions so distro boot can load extlinux
@@ -44,7 +44,7 @@ def layout(table, total_bytes):
     source_guids = {p['uuid'].lower() for p in table['partitions']}
     for source, (name, start, size) in zip(table['partitions'][:4], expected):
         if (source['name'], source['start'], source['size']) != (name, start, size):
-            raise ValueError('source partition layout does not match this R6S')
+            raise ValueError('source partition layout does not match this board')
         parts.append(dict(name=name, start=start, size=size, type=source['type'],
                           uuid=str(uuid.uuid4()), attributes=0))
     if len(parts) != 4:
@@ -73,7 +73,7 @@ def build(prefix_path, table_path, fat_path, output, total_bytes):
     parts = layout(table, total_bytes)
     prefix = bytearray(Path(prefix_path).read_bytes())
     if len(prefix) != PREFIX_SIZE or prefix[32768:32772] not in (b'RKNS', b'RRNS'):
-        raise ValueError('expected the installed R6S boot prefix with a new IDB header')
+        raise ValueError('expected the boot prefix installed on this board, with a new IDB header')
     if prefix[8 * 1024 * 1024:8 * 1024 * 1024 + 4] != b'\xd0\x0d\xfe\xed':
         raise ValueError('missing U-Boot FIT at the expected offset')
     with Path(fat_path).open('rb') as fat:

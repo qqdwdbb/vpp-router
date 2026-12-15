@@ -21,7 +21,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei
 <text x="40" y="82" font-size="26" class="b">两网口 + VLAN 交换机：LAN 网关直接在网口上，Linux 用自己的网口</text>
 <text x="40" y="110" font-size="14" class="m">VPP 的网口用 802.1Q trunk 同时承载 LAN（不打标签）和 WAN（VLAN 100），不建网桥；Linux 的网口接在同一个 LAN 上，不经过 VPP 的 TAP。地址均为示例。</text>
 <rect x="40" y="146" width="520" height="440" rx="16" fill="#f5f7fb" stroke="#d3dbe7"/>
-<text x="60" y="174" font-size="14" class="b">路由器（两个网口，比如 R6S、R66S、N100 小主机）</text>
+<text x="60" y="174" font-size="14" class="b">路由器（两个网口，比如 RK3588、RK3568 开发板或 N100 小主机）</text>
 <rect x="60" y="190" width="420" height="196" rx="12" fill="#fff" stroke="#9cc0ec" stroke-width="1.6"/>
 <text x="78" y="216" font-size="14" class="b" style="fill:#1d4f86">VPP · 转发</text>
 <text x="168" y="216" font-size="12" class="m">DPDK 收发，路由、NAT44、WireGuard、DNS 接管</text>
@@ -99,7 +99,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei
 <text x="1150" y="586" font-size="12" class="m">交换机就不需要 VLAN。</text>
 <rect x="40" y="612" width="1360" height="288" rx="16" fill="#f5f7fb" stroke="#d3dbe7"/>
 <text x="60" y="646" font-size="16" class="b">为什么：每个 LAN → WAN 的包在 VPP 里少走三个节点</text>
-<text x="60" y="670" font-size="12" class="m">同一台 R6S（单个 A55 小核 1.8 GHz）、同一套完整生产配置，64 B 小包 NAT 饱和转发：</text>
+<text x="60" y="670" font-size="12" class="m">同一台 RK3588 开发板（单个 A55 小核 1.8 GHz）、同一套完整生产配置，64 B 小包 NAT 饱和转发：</text>
 <text x="60" y="712" font-size="13" class="b">网桥 + TAP</text>
 <text x="60" y="730" font-size="12" class="m">（单网口部署）</text>
 <rect x="180" y="703" width="96" height="26" rx="13" fill="#fff" stroke="#c9d3e2" stroke-width="1.4"/>
@@ -152,5 +152,5 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei
 <text x="1380" y="786" font-size="16" class="mono b" text-anchor="end" style="fill:#2563a6">734.6 kpps</text>
 <text x="1380" y="804" font-size="12" class="m" text-anchor="end">+11.5%（单流 +12.2%）</text>
 <text x="60" y="852" font-size="12" class="m">橙色的二层节点（MAC 学习、按 MAC 查表转发、交给 BVI）约占整条路径的 11.5%，分散在三个节点里，没有哪个配置能单独省掉；只有一个 LAN 接口时网桥本来就用不着。</text>
-<text x="60" y="874" font-size="12" class="m">Linux 用自己的网口而不是 VPP 的 TAP：VPP 停止或重启时本机仍在局域网上；sing-box 等本机程序的流量走网卡硬件，R6S 上 2.5G 上传少用约 35% 的 CPU。</text>
+<text x="60" y="874" font-size="12" class="m">Linux 用自己的网口而不是 VPP 的 TAP：VPP 停止或重启时本机仍在局域网上；sing-box 等本机程序的流量走网卡硬件，RK3588 开发板上 2.5G 上传少用约 35% 的 CPU。</text>
 </svg>

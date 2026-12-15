@@ -1,5 +1,5 @@
 /* AArch64 CPU-only RX cost comparison. Private memory only, no device DMA.
- * Run on one pinned core. See docs/rk3588/r6s-rx-buffer-reuse.md. */
+ * Run on one pinned core. See docs/rk3588/rk3588-rx-buffer-reuse.md. */
 #define _GNU_SOURCE
 #include <sched.h>
 #include <stdint.h>

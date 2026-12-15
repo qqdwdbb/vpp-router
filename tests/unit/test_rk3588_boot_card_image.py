@@ -8,7 +8,7 @@ import unittest
 import uuid
 import zlib
 
-SCRIPT = Path(__file__).resolve().parents[2] / 'deploy/boot/build_r6s_boot_card.py'
+SCRIPT = Path(__file__).resolve().parents[2] / 'deploy/boot/build_rk3588_boot_card.py'
 spec = importlib.util.spec_from_file_location('boot_card', SCRIPT)
 boot = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(boot)

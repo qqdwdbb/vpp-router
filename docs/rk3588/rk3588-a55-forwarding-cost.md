@@ -1,4 +1,4 @@
-# R6S 单 A55 的物理 NAT 转发开销
+# RK3588 开发板单 A55 的物理 NAT 转发开销
 
 2026-12-12，VPP v26.06.0-router，工作区 e83f183。以下只覆盖 LAN 到 wan0.100 的 IPv4 UDP 上传。回程有 WAN 入站 ACL 和 out2in，PPPoE 还要封装，不能套用此表。
 
@@ -34,7 +34,7 @@ CPU1 主线程，CPU2 单 worker，RTL8125 单 RX 队列 adaptive。保留 sched
 | 出口 | interface-output、wan0-output、wan0-tx | 264 |
 | 余量 | 含 RX、框架调度、其他工作及测量误差 | 约 500 |
 
-万流主路径每个节点约 197 万个向量，in2out 每次约 254 包，dpdk-input 每次 256 包。单流 in2out 约 148 ns，万流增加约 48 ns。首轮万流的采样尾部落入空闲期，仅保留吞吐数。原始记录在本机 `artifacts/r6s-path-20261212/`，其中 `repeat/` 是万流复测。可在该目录执行 `python3 calc.py f1 repeat/f10000` 查看差分，忽略 dpdk-input 的计时列。
+万流主路径每个节点约 197 万个向量，in2out 每次约 254 包，dpdk-input 每次 256 包。单流 in2out 约 148 ns，万流增加约 48 ns。首轮万流的采样尾部落入空闲期，仅保留吞吐数。原始记录在本机 `artifacts/rk3588-path-20261212/`，其中 `repeat/` 是万流复测。可在该目录执行 `python3 calc.py f1 repeat/f10000` 查看差分，忽略 dpdk-input 的计时列。
 
 ## 值得投入的方向
 
@@ -43,7 +43,7 @@ CPU1 主线程，CPU2 单 worker，RTL8125 单 RX 队列 adaptive。保留 sched
 1. **先。** wan0、tap0 与 loop0 同在 BD 1。就算省掉全部 184 ns，上限也只有约 11.3%。只关学习最多省约 39 ns，且可能增加未知单播泛洪。应在隔离环境比较纯三层入口，核对 Linux TAP、DHCP、广播、IPv6 邻居发现及管理可达性，再决定是否值得改拓扑。
 2. **驱动是最大单项。** rtl_nc_rearm 13.0%、rtl_recv_pkts 10.0%、rtl_xmit_pkts 6.5%、rtl8125_tx_clean 3.2%。[现有 PMD](../../platforms/rtl8125-noncoherent/dpdk-patches/0001-net-r8169-vrouter-rtl8125-noncoherent-dma-pmd.patch) 已按 8 行合批。rearm 按接收缓冲区可写范围做 DMA 同步，随后发布描述符。即使 rearm 耗时减半，整机约提升 7%。优先比较不同收包后端或硬件，保留同一转发配置。不可按上一个包的长度缩短下一包的 DMA 同步范围。
 3. **要在原硬件上争取 20% 以上，先验证能否合并多个环节。** 对稳定路由和已建会话评估复用策略、邻接和转换结果的净节省，计入查表、校验、计数和失效代价。必须覆盖路由、邻居、ACL、多出口和 NAT 会话变化，分片、异常包和未命中回到完整路径。此方案维护成本高，先做隔离原型。仅 NAT 核心即便省一半也只提高约 5.7%。
-4. **不再优先做小补丁。** 当前 LAN 分类表只有一条 TCP 目的地址规则，UDP 仍付出分类成本。即使分类和 DNS 全部免费也只省约 161 ns。保留策略语义。若允许换核，先在同一 R6S、同一套策略下做 A55/A76 对照，连同功耗和低负载延迟一起测。
+4. **不再优先做小补丁。** 当前 LAN 分类表只有一条 TCP 目的地址规则，UDP 仍付出分类成本。即使分类和 DNS 全部免费也只省约 161 ns。保留策略语义。若允许换核，先在同一台 RK3588 开发板、同一套策略下做 A55/A76 对照，连同功耗和低负载延迟一起测。
 
 ## 同日补测：完整配置、纯三层与最小 NAT
 
@@ -68,11 +68,11 @@ CPU1 主线程，CPU2 单 worker，RTL8125 单 RX 队列 adaptive。保留 sched
 
 万流 B 相比 D 节省约 205 ns（+12.11%），包含去掉标签剥离节点的收益。B 相比现网 A 只节省约 77 ns（+4.55%）。C 相比 B 节省约 395 ns（+30.45%）。优先在同一出口和策略下分项验证输入过滤、DNS、GSO 与多出口处理的合计成本。不能把 30.45% 归给入口 NAT，或据此取消生产过滤和多出口逻辑。
 
-原始数据在本机 `artifacts/r6s-matrix-20261212/dual/`，含 results.json、替换前的 original.json、逐轮计数、运行时快照和 validate.py。设备备份在 `/var/lib/vpp-router/backups/a55-path-matrix-20261212-01/`。已撤销临时配置、恢复 schedutil，生产 VPP 的 PID、启动文件校验和、原有接口与 NAT 特性保持一致。
+原始数据在本机 `artifacts/rk3588-matrix-20261212/dual/`，含 results.json、替换前的 original.json、逐轮计数、运行时快照和 validate.py。设备备份在 `/var/lib/vpp-router/backups/a55-path-matrix-20261212-01/`。已撤销临时配置、恢复 schedutil，生产 VPP 的 PID、启动文件校验和、原有接口与 NAT 特性保持一致。
 
 ## 同日补测：单 A55 的 L2 xconnect 和纯 IPv4 路由
 
-R6S 的 CPU2 固定 1.8 GHz，单 worker，RTL8125 单队列 adaptive，同一物理口收发。测试使用独立 802.1ad 子接口，UDP 帧长 64 B 含 FCS。发包机三个线程按 32 包分批发送，固定 IP 和目的端口，改变 UDP 源端口。正式轮每档 4 秒，单位 kpps。表中用测试出口包数除以实际发包时间，包含队列排空的少量影响。
+RK3588 开发板的 CPU2 固定 1.8 GHz，单 worker，RTL8125 单队列 adaptive，同一物理口收发。测试使用独立 802.1ad 子接口，UDP 帧长 64 B 含 FCS。发包机三个线程按 32 包分批发送，固定 IP 和目的端口，改变 UDP 源端口。正式轮每档 4 秒，单位 kpps。表中用测试出口包数除以实际发包时间，包含队列排空的少量影响。
 
 | 路径 | 流数 | 发 1,536 | 发 1,728 | 发 1,920 | 平均 | ns/包 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -90,7 +90,7 @@ R6S 的 CPU2 固定 1.8 GHz，单 worker，RTL8125 单队列 adaptive，同一�
 
 21:57:37（UTC+8），我在生产 VPP 上配置单向交叉连接，并单独关闭 L2 IPv4 GSO 特性。出口特性列表缺少最终 OUTPUT，低速探测时 VPP 在 l2_out_feat_arc_node_fn + 0x3a4 发生 SIGSEGV。21:57:53 systemd 报告服务重新启动，重拨后公网 IPv6 前缀变化。未独立验证两项配置各自对故障的影响。改用双向交叉连接和专用 GSO 命令，先在隔离进程验证 9,600 包，再核对物理接口具备 OUTPUT 后进行测试。同步服务曾为新接口补上 GSO，相关探测不计入正式轮。
 
-临时接口、邻居、路由表和接收命名空间均已清理。调频恢复 schedutil，两个启动文件哈希未变，六项服务 active，HTTPS 返回 200。设备记录位于 `/var/lib/vpp-router/backups/a55-limits-20261212-01/`。本地 `artifacts/r6s-limits-20261212/` 下的 trials.jsonl 编号 60–71 为正式轮，confirm.jsonl 编号 81–83 为停抓复测。
+临时接口、邻居、路由表和接收命名空间均已清理。调频恢复 schedutil，两个启动文件哈希未变，六项服务 active，HTTPS 返回 200。设备记录位于 `/var/lib/vpp-router/backups/a55-limits-20261212-01/`。本地 `artifacts/rk3588-limits-20261212/` 下的 trials.jsonl 编号 60–71 为正式轮，confirm.jsonl 编号 81–83 为停抓复测。
 
 ## L2 xconnect 饱和时的 worker 指令采样
 
@@ -135,7 +135,7 @@ R6S 的 CPU2 固定 1.8 GHz，单 worker，RTL8125 单队列 adaptive，同一�
 
 [RTL8125 PMD 补丁](../../platforms/rtl8125-noncoherent/dpdk-patches/0001-net-r8169-vrouter-rtl8125-noncoherent-dma-pmd.patch) 中的 rtl_nc_sync_range 使用全局 rtl_nc_line。线上反汇编在每次 dc civac 后还执行 ldr 重新取步长。只在源码副本里将步长保存到局部常量，同一编译器的循环从 dc civac、ldr、add、cmp、b.hi 变为 dc civac、add、cmp、b.hi。保留同步范围、缓存操作和屏障。物理 A/B 见下节。ldr 与 add 附近的样本可能包含等待缓存操作完成的时间，不能用这些样本直接预测收益。若整个回填同步循环耗时降低 20%，其余不变时 L2 吞吐约提高 5.1%。
 
-原始记录在本机 `artifacts/r6s-l2-profile-20261212/`，可在该目录运行 `python3 split.py` 重新汇总。设备目录 `/var/lib/vpp-router/backups/a55-l2-profile-20261212-01/` 保存原始 IP 样本、映射、窗口快照与离线编译结果。同参数加调试信息重编的对象与原构建反汇编一致，四个热点函数与已安装插件比对时，所有差异均位于重定位处。测试后撤销子接口，恢复 schedutil，启动文件和线上 DPDK 插件哈希未变，VPP PID 及重启计数未变。
+原始记录在本机 `artifacts/rk3588-l2-profile-20261212/`，可在该目录运行 `python3 split.py` 重新汇总。设备目录 `/var/lib/vpp-router/backups/a55-l2-profile-20261212-01/` 保存原始 IP 样本、映射、窗口快照与离线编译结果。同参数加调试信息重编的对象与原构建反汇编一致，四个热点函数与已安装插件比对时，所有差异均位于重定位处。测试后撤销子接口，恢复 schedutil，启动文件和线上 DPDK 插件哈希未变，VPP PID 及重启计数未变。
 
 ## 缓存行步长优化的物理 A/B
 
@@ -151,11 +151,11 @@ R6S 的 CPU2 固定 1.8 GHz，单 worker，RTL8125 单队列 adaptive，同一�
 - 第一次换上 stride 后的首轮低速预热缺 224/32,000 包，之后同速率 4 轮各 320,000 包零缺失，后两次重启未重现。
 - 未重测 L2 xconnect、下行、PPPoE 和功耗。
 
-改动已并入上述 PMD 补丁，R6S 保留 stride（SHA-256 前缀 e4847e91）。原版与回退脚本在 `/var/lib/vpp-router/backups/stride-ab-20261212-01/`，原始数据在本机 `artifacts/r6s-stride-ab-20261212/`。
+改动已并入上述 PMD 补丁，RK3588 开发板保留 stride（SHA-256 前缀 e4847e91）。原版与回退脚本在 `/var/lib/vpp-router/backups/stride-ab-20261212-01/`，原始数据在本机 `artifacts/rk3588-stride-ab-20261212/`。
 
 ## 2026-12-13 步长优化后的完整生产 NAT 采样
 
-工作区 c361d3d。R6S 实际映射的 DPDK、NAT44-EI、libvnet SHA-256 前缀分别为 e4847e91、06071f3b、527d9813。VPP PID 2185043，唯一 worker 2185049 在 CPU2，主线程 CPU1，RTL8125 单队列 adaptive。保持 schedutil，8 轮各采 16 次频率，全部 1.8 GHz。没有替换插件、重启服务、改动防火墙或路由。结束后核对进程映射、文件哈希及重启计数，发包机临时网络命名空间已撤销。
+工作区 c361d3d。RK3588 开发板实际映射的 DPDK、NAT44-EI、libvnet SHA-256 前缀分别为 e4847e91、06071f3b、527d9813。VPP PID 2185043，唯一 worker 2185049 在 CPU2，主线程 CPU1，RTL8125 单队列 adaptive。保持 schedutil，8 轮各采 16 次频率，全部 1.8 GHz。没有替换插件、重启服务、改动防火墙或路由。结束后核对进程映射、文件哈希及重启计数，发包机临时网络命名空间已撤销。
 
 沿用无标签 LAN → BD 1 → loop0 → IPv4 策略和路由 → 多出口 context、输出 NAT → wan0.100。入口 UDP 64 B 含 FCS，源端口 40000–49999，固定目的端口 45996。双线程每轮发送 5,952,000 包，实际 989.7–991.4 kpps。接收端按 SNAT 后唯一序号数除以接收时间跨度。每个目的地址预热 32,000 包收齐。接收环无丢弃、冻结、重复或无效包，跨流有乱序。供包超过容量，端到端有损失。以下均为饱和吞吐。前次固定频率 A/B 的发包速率和采样开销不同，不能按两次之差判断回退。
 
@@ -201,7 +201,7 @@ DPDK 使用实际 stride 候选源码重编调试对象，核对四个热点函�
 3. **HA 暂缓。** 已核实 NAT HA 关闭，但 0x3894c 仍调用 nat_ha_sref，进入后检查 dst_port 才返回。函数本身约 0.51%，传参加载与必须执行的统计更新交织。为此引入一份 HA 状态或绕过运行时开关不划算。
 4. **PMD 循环展开暂缓。** rtl_nc_rearm 的 0x18f698–0x18f6a4 为 dc civac、add、cmp、b.hi，1,443 样本，占完整 NAT 的 4.52%。在 CPU3 离线运行相同 RX 模拟环、包头改写和 TX 数据清理，GCC -O3，原版/4 倍/8 倍/8 倍/4 倍/原版，每项 14 轮中位数。60 B 分别为 351.0/353.0/353.7 ns，60 与 1514 B 交替为 405.6/407.6/409.3 ns。反汇编确认展开。模拟内存池和描述符，不含真实 NIC DMA。没有加速证据。rtl_rx_scan_ready 占 2.81%，0x18fdd8 和主循环 0x18fb64 都检查 OWN，但扫描仅服务批量分配，删除检查会牵涉错误、部分分配及硬件所有权，不列入小改动。
 
-原始资料在本机 artifacts/r6s-nat-perf-20261213/。运行 python3 stats.py 复核各轮，python3 agg.py 查看首四轮，python3 bucket.py 验证哈希，python3 micro.py 汇总离线对照。R6S 端留档在 /var/lib/vpp-router/backups/nat-perf-20261213.0h5b/。
+原始资料在本机 artifacts/rk3588-nat-perf-20261213/。运行 python3 stats.py 复核各轮，python3 agg.py 查看首四轮，python3 bucket.py 验证哈希，python3 micro.py 汇总离线对照。开发板端留档在 /var/lib/vpp-router/backups/nat-perf-20261213.0h5b/。
 
 ## 2026-12-13 NAT 会话预取物理 A/B/C：无收益，不采纳
 
@@ -210,7 +210,7 @@ DPDK 使用实际 stride 候选源码重编调试对象，核对四个热点函�
 - full：预取 +0、+64、+116，覆盖会话可能跨越的全部 64 B 行（3 条 prfm）。
 - two64：预取 +0、+64（2 条 prfm）。
 
-在 R6S 原地用 build-vpp 的编译命令只重编 nat44_ei_in2out.c，然后重新链接。原样重编的基线与线上 06071f3b 的 .text、.rodata、.data、.eh_frame 完全一致。full 和 two64 的 SHA-256 前缀分别为 1822804b 和 a2755780。
+在 RK3588 开发板原地用 build-vpp 的编译命令只重编 nat44_ei_in2out.c，然后重新链接。原样重编的基线与线上 06071f3b 的 .text、.rodata、.data、.eh_frame 完全一致。full 和 two64 的 SHA-256 前缀分别为 1822804b 和 a2755780。
 
 13:32–13:43 按 A/B/C/C/B/A 的顺序依次替换插件，每次都重启 VPP。路径为完整生产配置，CPU2 performance 1.8 GHz。64 B UDP 发往接收地址 B（输入分类空桶），每阶段先预热 32,000 包，然后发 4 轮 10k 流和 2 轮单流。每轮 5,952,000 包，发包约 990 kpps。接收端统计唯一序号，无丢弃、冻结或重复。
 
@@ -222,9 +222,9 @@ DPDK 使用实际 stride 候选源码重编调试对象，核对四个热点函�
 - 10k 流：full +0.14%，two64 −0.07%，均在轮间波动之内。nat44-ei-in2out-output 节点的计时也一样，三者都是 4.39–4.44 个 24 MHz 周期/包，差别不到 2 ns。原因可能是 10k 会话（约 1.2 MB）在 L3 内，加上批量查表前后间隔足够，缺失的那一行没有显著停顿。
 - 单流：full 稳定下降 9%（约 147 ns/包），两次独立重启都复现。two64 不受影响。未深究：full 本身没有收益，可能与多一条 prfm 或代码布局有关。
 
-结论：放弃该改动，补丁 0010 不变。线上已恢复原版（06071f3b，最后一个阶段即原版），deadman 已撤销，调频恢复 schedutil。原始数据见本机 artifacts/r6s-nat-prefetch-ab-20261213/，R6S 端在 /var/lib/vpp-router/backups/nat-prefetch-ab-20261213/（含原版副本和 swap.py）。
+结论：放弃该改动，补丁 0010 不变。线上已恢复原版（06071f3b，最后一个阶段即原版），deadman 已撤销，调频恢复 schedutil。原始数据见本机 artifacts/rk3588-nat-prefetch-ab-20261213/，开发板端在 /var/lib/vpp-router/backups/nat-prefetch-ab-20261213/（含原版副本和 swap.py）。
 
-副作用：测试共重启 VPP 11 次（5 次是脚本参数错误导致的空跑）。每次 PPPoE 重拨都分到新的 PD 前缀。旧前缀已在 RA 中标为 deprecated，但主机按 RFC 4862 两小时规则保留到期，macOS（maxifprefixes 16）和 Linux（max_addresses 16）因此地址数满，无法配置当前前缀，LAN IPv6 中断，到约 15:30 旧地址过期后自愈。以后在 R6S 上做需要重启 VPP 的 A/B，两小时内的重启次数应远少于 16 次。
+副作用：测试共重启 VPP 11 次（5 次是脚本参数错误导致的空跑）。每次 PPPoE 重拨都分到新的 PD 前缀。旧前缀已在 RA 中标为 deprecated，但主机按 RFC 4862 两小时规则保留到期，macOS（maxifprefixes 16）和 Linux（max_addresses 16）因此地址数满，无法配置当前前缀，LAN IPv6 中断，到约 15:30 旧地址过期后自愈。以后在 RK3588 开发板上做需要重启 VPP 的 A/B，两小时内的重启次数应远少于 16 次。
 
 剩余候选（TX 回收预取约 3.8% 的函数上限、LAN 分类表桶数平均约 0.2%、NAT HA 提前判断约 0.5%）收益都不超过这次的量级，按“收益太小不做”的原则暂不推进。
 
@@ -242,11 +242,11 @@ DPDK 使用实际 stride 候选源码重编调试对象，核对四个热点函�
 
 开销是三次节点调度、逐包的 BVI 处理和计数器的固定成本，没有集中热点，也不在 MAC 表上，没有可调的配置项。改 VPP 让 l2_to_bvi 按帧缓存接口查找，最多省约 0.5–1%，不值得。要拿到这 9–11%，只能在单 LAN 口时去掉桥（LAN 地址直接配在网口上，vpp-host 改为路由接入）。多 LAN 口时这是必须付的成本，或者用外部交换机把多口收敛成一个口。
 
-符号表和归类结果在本机 artifacts/r6s-nat-perf-20261213/（nm-libvnet.txt、libvnet-bysym.json）。
+符号表和归类结果在本机 artifacts/rk3588-nat-perf-20261213/（nm-libvnet.txt、libvnet-bysym.json）。
 
 ## 2026-12-13 去掉 LAN 桥：LAN 直接配在 wan0 上，Linux 经 eth1 接入
 
-R6S 的 eth1（Linux 内核网卡）本来就接在交换机的 LAN VLAN 上。14:51 改为：
+RK3588 开发板的 eth1（Linux 内核网卡）本来就接在交换机的 LAN VLAN 上。14:51 改为：
 
 - VPP：删除 bridge 1、loop0、tap0。LAN 网关地址（10.61.30.1/24 这类）、ULA、PD 的 /64 和 RA 都改到 wan0（不带标签的部分）上。链路本地地址沿用原 BVI 的链路本地地址（`set interface ip address wan0 fe80::…/128`），客户端的 IPv6 默认路由不变。wan0.100、wan0.10、bridge 10 不变。
 - Linux：router.env 的 `HOST_TAP=eth1`，vpp-router-ctl post 把 Linux 的 LAN 地址（例如 10.61.30.2/24）和默认路由配到 eth1 上。host-links 给 eth1 设原 vpp-host 的 MAC，客户端的 ARP 缓存和 SLAAC 地址不变。dnsmasq（DHCP、RA）、nft、host-services、router-sync 的 host_interface 都从 vpp-host 改为 eth1。
@@ -266,4 +266,4 @@ R6S 的 eth1（Linux 内核网卡）本来就接在交换机的 LAN VLAN 上。1
 | 10k 流 | 658.7 | 734.6（736.9/733.6/735.6/732.2） | +11.5% |
 | 单流 | 674.8 | 757.2（755.7/758.6） | +12.2% |
 
-与指令级拆分的估计（二层约 11.5%）一致。尚未做重启 R6S 后的开机验证。
+与指令级拆分的估计（二层约 11.5%）一致。尚未做重启开发板后的开机验证。

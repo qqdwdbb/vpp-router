@@ -1,4 +1,4 @@
-# R6S 共享电源轨优化：SD 冷启动实测
+# RK3588 开发板共享电源轨优化：SD 冷启动实测
 
 2026-11-28。优化后的内核已成功冷启动，调用计数证明共享电源轨的重复处理被合并。
 但低频突发测试结果不一致，**尚不能认定 408 MHz 下的丢包问题已解决**。
@@ -106,5 +106,5 @@
 [原始样本、序列位图、分段分析及最终健康检查](measurements/dvfs-sd-cold-20261128/summary.json)
 位于同目录；详细 trace 的关联工作项和阻塞栈节选随记录保存。
 完整详细 trace 压缩包另存在本机
-`/Users/lei/Downloads/r6s-dvfs-sd-results-20261128/detail-trace.txt.gz`，板上原始记录在
+`~/Downloads/rk3588-dvfs-sd-results-20261128/detail-trace.txt.gz`，板上原始记录在
 `/var/lib/vpp-router/backups/dvfs-sd-cold-20261128/`。
