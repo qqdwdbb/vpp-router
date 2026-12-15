@@ -9,12 +9,12 @@
 | 目录 | 面板页面 | 作用 |
 |---|---|---|
 | [`vpp-monitor`](vpp-monitor/README.md) | 全部 | 网页、登录、读取 VPP 统计段和历史数据 |
-| [`vpp-interfaces`](vpp-interfaces/README.md) | 接口、局域网 | 地址、VLAN、桥域、MTU，改错 60 秒内自动回滚；LAN 的 DHCP 地址池、静态分配和设备 |
-| [`vpp-firewall`](vpp-firewall/README.md) | 防火墙 | 端口转发、开放本机端口、IPv6 入站防火墙 |
-| [`vpp-wireguard`](vpp-wireguard/README.md) | WireGuard | 隧道和节点，VPP 重启后恢复 |
-| [`vpp-system`](vpp-system/README.md) | 系统 | 线程布局、DPDK 网卡增删、收包方式、NAT 超时、调速器 |
-| [`vpp-proxy`](vpp-proxy/README.md) | 代理 | sing-box 上游 |
-| [`gate-admin`](gate-admin/README.md) | 路由 | Gate 规则的写入端 |
+| [`vpp-interfaces`](vpp-interfaces/README.md) | 接口、局域网 | 地址、VLAN、桥域、MTU、PPPoE 拨号、NAT 出口和 NAT 回流，改错 60 秒内自动回滚；LAN 的 DHCP 地址池、静态分配和设备 |
+| [`vpp-firewall`](vpp-firewall/README.md) | 防火墙 | 端口转发、开放本机端口、WAN 上的 ping、IPv6 入站防火墙；NAT44-EI 多出口各用自己的地址池；局域网目的地址阻断（只有配置文件） |
+| [`vpp-wireguard`](vpp-wireguard/README.md) | VPN | WireGuard 隧道和节点，VPP 重启后恢复 |
+| [`vpp-system`](vpp-system/README.md) | 系统、维护 | 线程布局、DPDK 网卡增删、收包方式、NAT44-EI/ED 切换和超时、调速器；服务、日志、网络测试、配置备份 |
+| [`vpp-proxy`](vpp-proxy/README.md) | 代理 | sing-box 上游、导入节点和订阅 |
+| [`gate-admin`](gate-admin/README.md) | 路由 | Gate 规则的写入端，DNS 劫持开关 |
 | [`vpp-egress-gate`](vpp-egress-gate/README.md) | — | 按域名和设备选择出口的路由程序（Gate） |
 
 ## 脚本（Python）

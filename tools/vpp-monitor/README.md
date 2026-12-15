@@ -108,6 +108,8 @@ EI 的外部地址需要 `patches/vpp/0012-nat44-ei-session-dump-external-host.p
 
 ## 路由管理
 
+页面顶部的“DNS 劫持”开关控制 VPP 是否把局域网发往任意 DNS 服务器的 53 端口查询送到本机（由 Gate 分流），关闭后客户端自己设置的 DNS 不再被拦截，本机 DNS 服务照常。由 `gate-admin` 执行（见 `tools/gate-admin/README.md`），DoH 和 DoT 不受影响。
+
 添加规则时可填写关键词（每行一个），也可以只填关键词，不选择列表文件。
 规则表每行的“编辑”按钮打开一个窗口，一次修改该组的出口、DNS、域名表、网段表和关键词，
 IPv4/IPv6 一起更新，作为一次修改走确认流程。网段表按地址族分给组里对应的规则。
@@ -135,7 +137,13 @@ Gate 只在启动时读配置，所以每次修改都会：备份涉及的文件
 
 ## 接口管理
 
-“接口”页面分网桥和接口两部分。网桥是一个二层网络（比如局域网），在这里设置它的网关地址、加入和移出成员、新建网桥；网关地址在 VPP 里由 BVI（loopback 接口）承载，所以 BVI 不出现在接口表里。接口表是物理口和 VLAN 子接口，可以按 IPv4（静态、DHCP）和 IPv6（静态、SLAAC、DHCPv6）分别设置地址（PPPoE 拨号接口的两个地址族都经拨号获得），新建、删除 VLAN 子接口和修改 VLAN ID，切换 up/down 和修改 MTU，把接口设为出口（NAT，第二条上行不用再手写 NAT 配置）。这些操作由 `vpp-interfaces` 执行（见 `tools/vpp-interfaces/README.md`），面板通过 `--interfaces-socket` 转发请求，它没运行时这个页面显示不可用。
+“接口”页面分网桥和接口两部分。网桥是一个二层网络（比如局域网），在这里设置它的网关地址、加入和移出成员、新建网桥；网关地址在 VPP 里由 BVI（loopback 接口）承载，所以 BVI 不出现在接口表里。接口表是物理口和 VLAN 子接口，可以按 IPv4（静态、DHCP）和 IPv6（静态、SLAAC、DHCPv6）分别设置地址（PPPoE 拨号接口的两个地址族都经拨号获得），新建、删除 VLAN 子接口和修改 VLAN ID，切换 up/down 和修改 MTU，把接口设为出口（NAT，第二条上行不用再手写 NAT 配置）。
+
+- **PPPoE 拨号**：在承载它的接口上新建 PPPoE 接口（需要 VPP 加载了 PPPoE 客户端插件），填账号和密码，可选 IPv6 也经 PPPoE 获得（把原接口的前缀委派移到新接口）；表里显示拨号状态、重拨次数和最近一次断开的原因（服务器断开、链路检测超时、认证失败等）。改账号或密码会重新拨号，60 秒内不确认就恢复。
+- **NAT 回流**：网桥表每行的开关（LAN 直接在网口上、没有网桥时在接口行），打开后局域网设备用出口的外部地址访问本网的端口转发会转回局域网，默认关闭，见 `docs/nat44-offload-hairpin.md`。
+- LAN 只有一个 VPP 接口、没建网桥时，网关地址直接显示在这个接口上。
+
+这些操作由 `vpp-interfaces` 执行（见 `tools/vpp-interfaces/README.md`），面板通过 `--interfaces-socket` 转发请求，它没运行时这个页面显示不可用。
 
 每次修改同时写入 VPP 的启动 CLI 文件并立即生效，60 秒内不确认就自动恢复。修改 VLAN ID 要重启 VPP。配置文件里没有的接口（WireGuard、TAP 等）只显示，不能修改。依赖接口地址的其他配置（dnsmasq、Gate、Linux 管理口）不会跟着修改。
 
@@ -158,7 +166,7 @@ Gate 只在启动时读配置，所以每次修改都会：备份涉及的文件
 
 “防火墙”页面管理从 WAN 进来的流量：IPv4 端口转发（WAN 端口转给局域网主机，可以是端口段）、开放给路由器本机的端口（同时列出 WireGuard、IPsec 已经开放的）、WAN 上是否响应 ping，以及有状态的 IPv6 入站防火墙和它的放行规则。WAN 接口默认是接口页设为出口（NAT）的接口。这些操作由 `vpp-firewall` 执行（见 `tools/vpp-firewall/README.md`），面板通过 `--firewall-socket` 转发，它没运行时这个页面显示不可用。
 
-修改立即生效并写入 `/etc/vpp/firewall.json`，VPP 重启后由 `vpp-firewall` 装回，没有 60 秒确认：规则只作用在 WAN 上，改错了也不会断开局域网上的面板。开启 IPv6 防火墙或关闭 ping 会在 WAN 上挂 ACL，WAN 进来的每个 IPv4 包也要多查一次。局域网里用 WAN 地址访问转发的端口不通，要用内部地址。
+修改立即生效并写入 `/etc/vpp/firewall.json`，VPP 重启后由 `vpp-firewall` 装回，没有 60 秒确认：规则只作用在 WAN 上，改错了也不会断开局域网上的面板。开启 IPv6 防火墙或关闭 ping 会在 WAN 上挂 ACL，WAN 进来的每个 IPv4 包也要多查一次。局域网里用 WAN 地址访问转发的端口，要在接口页打开 NAT 回流，否则不通，只能用内部地址。
 
 ## 系统
 

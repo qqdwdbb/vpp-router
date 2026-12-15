@@ -101,6 +101,25 @@ vnet 记在队列上；端口启动、探测完以后按每个队列的方式打
 只改 dpdk 插件。2026-11-21 在 ConnectX-3 主机上实测：down 时设的三种方式在 up 后都生效，5 次 down/up
 后每个队列只有一个文件、没有 epoll 报错，WAN 口 3 次 down/up 后 worker 休眠时 ping 全部收到。
 
+VPP 0033–0036 让 NAT44-ED 能做多出口，并保持端点无关映射：
+
+- 0033：ED 先拿内网端口当外部端口，同一个内网地址和端口对所有目的地用同一个外部端口（和 Linux 的
+  masquerade 一样）。有 worker 时端口空间按 worker 切分，内网端口不在负责它的 worker 的范围里时，原来对每个新目的地
+  随机选端口，两个 worker 时约一半的连接变成对称型 NAT。现在把这样的端口折进 worker 的范围
+  （`port % port_per_thread`），同一个内网端口总是请求同一个外部端口，被占用时仍退回随机。
+- 0034：输出特性开在多个接口上时，ED 本该用绑定在出口接口上的地址池地址。`nat44 add interface address`
+  和不带 tenant VRF 的 `nat44 add address` 加的地址原来从不绑定到接口，只按源地址哈希挑一个，客户端可能带着
+  另一个出口的地址从这个出口出去，回包全丢。现在把这类地址绑定到拥有它的出口，输出特性优先用绑定的地址。
+- 0035：特性排序约束里写了没加载的插件的节点时，VPP 本来就会忽略，但每次启动都打一条警告；本仓库的
+  IPsec、WireGuard 排序插件同时写了两个 NAT 插件的节点，只加载一个，每次启动多出十几行。改为 `feature/order`
+  类的 debug 日志，默认不打。
+- 0036：ED 原来把 VPP 自己从出口发出的包也做翻译。ping 路由器出口地址的回复没有会话，被新建会话并换了
+  ICMP 标识（0033 之后折进 worker 范围），对方丢弃；VPP 自己发的 ICMP 差错也一样。现在源地址是地址池地址的
+  ICMP 不翻译，和 EI 的 0025 一样。只限 ICMP：VPP 自己的 TCP、UDP 仍要会话，回包才能进来。
+
+有了 0034，ED 按出口选地址，多出口不需要 vpp-firewall 另建地址池（EI 的做法见
+[tools/vpp-firewall](../tools/vpp-firewall/README.md) 的“NAT44-EI 多出口”）。
+
 0037–0045 的目的、遇到的问题和 `ip4-local` 的缺陷见 [NAT44：TAP 校验和 offload 与 hairpinning](../docs/nat44-offload-hairpin.md)。
 
 VPP 0046 修 0027 留下的问题：节点设回 adaptive 后可能一直轮询。0027 让 adaptive 节点从轮询开始，
@@ -151,6 +170,9 @@ ip6-unicast 上却没有 `abf-input`，包绕过 ABF，先查挂载记录再挂�
 开发板上，WAN 切换时 vpp-wireguard 为跟随新地址删掉重建一条 WireGuard 隧道（下标不变），隧道客户端本该按
 源地址策略经另一个出口走，改走主表从默认 WAN 出去。补丁注册接口增删回调，删除时逐个 detach，只改
 abf_plugin。`source-routes.py` 也会在策略列着却没有 `abf-input` 时重新挂上，没有这个补丁时也能修复。
+
+VPP 0054 让 DHCPv6-PD 只在有 RA 状态的接口上更新 RA 前缀。从 PD 组派生的地址可能配在不发路由通告的接口上
+（比如 PPPoE），地址照常配置，但不再在这个接口上尝试更新 RA 前缀。
 
 VPP 0055 让 DHCPv6-PD 客户端忽略不含前缀的 Advertise 和 Reply（RFC 8415 18.2.9）。客户端原来采用
 第一个到达的 Advertise，不管里面有没有前缀；同一链路上做无状态 DHCPv6 的 dnsmasq（`ra-stateless`）
