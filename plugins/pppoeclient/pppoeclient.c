@@ -5878,6 +5878,9 @@ typedef struct
   u8 dot1ad;
   u16 outer_vlan_id;
   u16 inner_vlan_id;
+  /* The client whose session file goes once the PADT is sent. */
+  u32 sw_if_index;
+  u32 host_uniq;
 } pppoeclient_exit_padt_t;
 
 typedef struct
@@ -5888,9 +5891,10 @@ typedef struct
 
 /*
  * pppoeclient_send_padt_raw_on_iface — send a single PADT frame via AF_PACKET
- * on a Linux netdev that the caller has already brought UP.
+ * on a Linux netdev that the caller has already brought UP.  Returns 0 once
+ * the frame is sent.
  */
-static void
+static int
 pppoeclient_send_padt_raw_on_iface (const pppoeclient_exit_padt_t *p)
 {
   int fd;
@@ -5905,7 +5909,7 @@ pppoeclient_send_padt_raw_on_iface (const pppoeclient_exit_padt_t *p)
     {
       vlib_log (VLIB_LOG_LEVEL_ERR, pppoeclient_log_class, "raw socket failed: %s",
 		strerror (errno));
-      return;
+      return -1;
     }
 
   clib_memset (&ifr, 0, sizeof (ifr));
@@ -5915,7 +5919,7 @@ pppoeclient_send_padt_raw_on_iface (const pppoeclient_exit_padt_t *p)
       vlib_log (VLIB_LOG_LEVEL_ERR, pppoeclient_log_class, "SIOCGIFINDEX(%s) failed: %s",
 		p->linux_ifname, strerror (errno));
       close (fd);
-      return;
+      return -1;
     }
 
   /* Build PADT: Ethernet addresses, optional 802.1Q/802.1ad tag stack, then
@@ -5954,9 +5958,13 @@ pppoeclient_send_padt_raw_on_iface (const pppoeclient_exit_padt_t *p)
   addr.sll_halen = 6;
   clib_memcpy (addr.sll_addr, p->dst_mac, 6);
 
+  int rv = 0;
   if (sendto (fd, frame, off, 0, (struct sockaddr *) &addr, sizeof (addr)) < 0)
-    vlib_log (VLIB_LOG_LEVEL_ERR, pppoeclient_log_class, "raw PADT sendto failed: %s",
-	      strerror (errno));
+    {
+      vlib_log (VLIB_LOG_LEVEL_ERR, pppoeclient_log_class, "raw PADT sendto failed: %s",
+		strerror (errno));
+      rv = -1;
+    }
   else
     vlib_log (VLIB_LOG_LEVEL_INFO, pppoeclient_log_class,
 	      "sent PADT via raw socket on %s session %u vlan-valid %u n-tags %u outer %u "
@@ -5965,6 +5973,7 @@ pppoeclient_send_padt_raw_on_iface (const pppoeclient_exit_padt_t *p)
 	      p->inner_vlan_id);
 
   close (fd);
+  return rv;
 }
 
 /*
@@ -6173,8 +6182,9 @@ pppoeclient_exit (vlib_main_t *vm)
 	  p.dot1ad = vlan_dot1ad;
 	  p.outer_vlan_id = vlan_outer;
 	  p.inner_vlan_id = vlan_inner;
+	  p.sw_if_index = c->sw_if_index;
+	  p.host_uniq = c->host_uniq;
 	  vec_add1 (padts, p);
-	  pppoeclient_delete_session_file (c->sw_if_index, c->host_uniq);
 	}
       else
 	{
@@ -6197,14 +6207,17 @@ pppoeclient_exit (vlib_main_t *vm)
 		  p.session_id = sid;
 		  pppoeclient_padt_vlan_from_client (c, &p.vlan_valid, &p.n_tags, &p.dot1ad,
 						     &p.outer_vlan_id, &p.inner_vlan_id);
+		  p.sw_if_index = c->sw_if_index;
+		  p.host_uniq = c->host_uniq;
 		  vec_add1 (padts, p);
-		  pppoeclient_delete_session_file (c->sw_if_index, c->host_uniq);
 		}
 	    }
 	}
-      /* vpp-router: without a raw PADT (no Linux netdev, as with a DPDK port)
-       * the file stays, and the next run ends the session with a PADT through
-       * VPP before it dials; see pppoeclient_load_stale_session. */
+      /* vpp-router: without a raw PADT (no Linux netdev, as with a DPDK port,
+       * or one that cannot be sent) the file stays, and the next run ends the
+       * session with a PADT through VPP before it dials; see
+       * pppoeclient_load_stale_session.  So the file goes only once the raw
+       * PADT is out, below. */
     }
 
   if (vec_len (padts) > 0)
@@ -6249,7 +6262,8 @@ pppoeclient_exit (vlib_main_t *vm)
 	usleep (PPPOECLIENT_RAW_PADT_LINK_UP_WAIT_US);
 
       for (i = 0; i < vec_len (padts); i++)
-	pppoeclient_send_padt_raw_on_iface (&padts[i]);
+	if (pppoeclient_send_padt_raw_on_iface (&padts[i]) == 0)
+	  pppoeclient_delete_session_file (padts[i].sw_if_index, padts[i].host_uniq);
 
       if (ctl_fd >= 0)
 	{
