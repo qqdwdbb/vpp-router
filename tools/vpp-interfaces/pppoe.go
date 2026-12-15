@@ -33,7 +33,7 @@ type pppoeConfig struct {
 
 // The plugin's options: those with a value, and flags.
 var (
-	pppoeValueOptions = []string{"host-uniq", "name", "username", "password", "ac-name", "service-name", "mtu", "mru", "timeout", "ip4-hint-file"}
+	pppoeValueOptions = []string{"host-uniq", "name", "username", "password", "ac-name", "service-name", "mtu", "mru", "timeout", "linux-ifname", "ip4-hint-file"}
 	pppoeFlags        = []string{"use-peer-dns", "add-default-route", "add-default-route4", "add-default-route6"}
 )
 

@@ -10,6 +10,20 @@ import (
 	"testing"
 )
 
+// The installer's line names the NIC's Linux name too (for the PADT sent when VPP exits).
+func TestParseInstallerPPPoELine(t *testing.T) {
+	text := "create pppoe client port0.100 host-uniq 1 name pppoe0 linux-ifname eth2 username u password p " +
+		"use-peer-dns add-default-route4 add-default-route6 ip4-hint-file /var/lib/vpp-router/pppoe0.ip4"
+	line := parseLine(text)
+	if line.kind != linePPPoE || line.iface != "pppoe0" || line.base != "port0.100" {
+		t.Fatalf("line %+v", line)
+	}
+	if !slices.Equal(line.pppoe.rest, []string{"linux-ifname", "eth2", "use-peer-dns", "add-default-route4", "add-default-route6",
+		"ip4-hint-file", "/var/lib/vpp-router/pppoe0.ip4"}) {
+		t.Fatalf("rest %q", line.pppoe.rest)
+	}
+}
+
 func TestParsePPPoELine(t *testing.T) {
 	line := parseLine("create pppoe client eth0.100 host-uniq 1 name pppoe0 username u@isp password s3cret use-peer-dns add-default-route4 mtu 1480 ip4-hint-file /var/lib/vpp-router/pppoe0.ip4")
 	if line.kind != linePPPoE || line.iface != "pppoe0" || line.base != "eth0.100" {
