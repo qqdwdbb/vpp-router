@@ -199,7 +199,7 @@ Solicit），Request、Renew、Rebind 照旧带租到的前缀；`::/<长度>` �
 再执行一次带提示的命令替换它；Binary API 不变，也不动提示。`show ip6 pd clients` 显示提示。前缀由
 `vpp-router-sync` 记在 `/var/lib/vpp-router-sync/pd-hint.json`（`ipv6.pd_hint_file`），PPPoE 新会话
 重新初始化 DHCPv6-PD 时带上；没有这个补丁的 VPP 拒绝整行，同步器改用不带提示的命令。只改 dhcp_plugin。
-2026-12-15 部署到 R6S：重启 VPP 后 PPPoE 新会话给回了同一个前缀，之前每次重启都换前缀。
+2026-12-15 部署到 RK3588 开发板：不带提示时重启 VPP 后 PPPoE 新会话拿到的是新前缀，带提示后给回了同一个前缀。
 
 2026-12-10 `vpp-router-sync` 和 `source-routes.py` 改用一条常驻 CLI 连接（`routersync/vppcli.py`，不再每条
 命令起一个 vppctl），部署到 R6S。曾试过让 `wg-timer-manager`（每 10 ms）和 ip4/ip6 full reassembly 过期扫描

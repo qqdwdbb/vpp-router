@@ -94,10 +94,11 @@ set pppoe client pppoe0 username 账号 password 密码
 - 服务器端结束会话（杀掉 pppd）后约 31 秒重拨成功（插件的默认冷却 35 秒，防止 BRAS 来不及释放）。
 - 密码错误：记为 `auth-fail`，按退避重试，不会连续猛拨；改回密码后恢复。
 - 重启 VPP：新实例先给旧会话发 PADT（服务器上旧会话的 pppd 随即退出），再拨新会话。
-- 2026-12-15 运营商线路上的 R6S：带 `ip4-hint-file` 重启 VPP，新会话请求并拿回了原来的 IPv4 地址
-  （`ipcp requested-local4` 与 `ipv4 local` 相同，没有 Nak），DHCPv6-PD 前缀提示（VPP 0060）也拿回了
-  同一个前缀；之前每次重启两者都换。别的运营商是否认请求的地址要实测。
+- 2026-12-15 运营商线路上的 RK3588 开发板：带 `ip4-hint-file` 重启 VPP，新会话的 Configure-Request
+  带上了原来的 IPv4 地址，对端直接接受（`ipcp requested-local4` 与 `ipv4 local` 相同，没有 Nak）。
+  这条线路不带请求时重启也常拿回原地址，所以这次只说明请求的格式对端接受，不能说明地址是因为请求才保持的；
+  按会话换地址的运营商上的效果要另外实测。
 - 面板：新建、改账号（含 60 秒回滚）、删除前的检查，密码不出现在页面数据和日志里。
 
-运营商线路上的 R6S 自 2026-11-29 起用它拨号：VLAN 子接口、DPDK 网卡、DHCPv6-PD 经 PPPoE 都在用。
+运营商线路上的 RK3588 开发板自 2026-11-29 起用它拨号：VLAN 子接口、DPDK 网卡、DHCPv6-PD 经 PPPoE 都在用。
 没有测过：QinQ 上的拨号、DPDK 网卡上的吞吐。PPPoX 接口还不能作为 Gate 的出口（Gate 写路由要下一跳），默认路由走它不受影响。
