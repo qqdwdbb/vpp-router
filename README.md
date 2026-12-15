@@ -124,8 +124,8 @@ VPP 在用户态轮询网卡，一次处理一批包（向量处理），按节�
 - VPP 和 Gate 谁先启动都可以，VPP 重启后路由自动重新下发。
 
 **VPP/DPDK 补丁和插件**
-- 32 个 VPP 补丁：NAT44-EI 批量查找和若干修复、ACL 缓存、FIB 删除接口时的路径复制、WireGuard 和 IPv6 ND/RA 修复、worker 休眠与唤醒、mlx4/mlx5 收包中断、多口设备命名等，见 [patches/README.md](patches/README.md)。
-- DPDK 补丁：r8169 多队列收包中断；RTL8125 非一致性 DMA PMD 和 RSS 配置。
+- VPP 补丁：NAT44-EI 批量查找和若干修复、NAT44-ED 多出口与 hairpin 修复、ACL 缓存、FIB 删除接口时的路径复制、WireGuard 和 IPv6 ND/RA 修复、GRO 合并的两处错误、DHCPv6-PD 前缀提示、worker 休眠与唤醒、mlx4/mlx5 收包中断、多口设备命名等，完整列表见 [patches/README.md](patches/README.md) 和 [patches/vpp/series](patches/vpp/series)。
+- DPDK 补丁：r8169 多队列收包中断和组播接收；netvsc（Hyper-V）收包中断；RTL8125 非一致性 DMA PMD 和 RSS 配置。
 - 树外插件：NAPT66、NAT 映射域（`nat-ei-context`）、DNS 拦截、WireGuard 与 NAT 的顺序调整、IPsec IKE 转交，strongSwan 的 VPP 后端，以及 PPPoE 客户端（取自 [vpp-pppoeclient](https://github.com/Hi-Jiajun/vpp-pppoeclient)，移植到 VPP 26.06 并修正了几处问题，见 [plugins/pppoeclient](plugins/pppoeclient/README.md)）。
 
 ## 实际运行截图
