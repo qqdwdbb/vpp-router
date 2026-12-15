@@ -26,7 +26,11 @@ const (
 	lanOpaque = 0x66776c6e
 	// lanTableMemory is each table's own heap, locked in memory; a rule takes a few dozen bytes.
 	lanTableMemory = 128 << 10
-	lanBuckets     = 16
+	// lanBuckets: a table with few rules still hashes its keys, and a packet whose key lands
+	// in a rule's bucket is compared with that rule. 16 buckets put the receive address of a
+	// benchmark in the bucket of the only rule, which cost that flow about 4% on an A55; 64
+	// make such collisions a quarter as likely. Tables made with another count are remade.
+	lanBuckets = 64
 	// lanDeny is the input ACL node's drop next.
 	lanDeny = 0
 )
@@ -42,6 +46,7 @@ type classifyTable struct {
 	Index       uint32
 	Next, Miss  uint32
 	Skip, Match uint32
+	Buckets     uint32
 	Mask        []byte
 	Sessions    []classifySession
 }
@@ -167,7 +172,7 @@ func sameChain(have []*classifyTable, want []lanTable) bool {
 		return false
 	}
 	for i, t := range have {
-		if !t.ours() || t.Skip != 0 || int(t.Match)*16 != len(want[i].Mask) || !bytes.Equal(t.Mask, want[i].Mask) ||
+		if !t.ours() || t.Skip != 0 || t.Buckets != lanBuckets || int(t.Match)*16 != len(want[i].Mask) || !bytes.Equal(t.Mask, want[i].Mask) ||
 			len(t.Sessions) != len(want[i].Matches) {
 			return false
 		}

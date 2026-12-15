@@ -106,7 +106,7 @@ func (f *fakeVPP) AddClassifyTable(mask []byte, next uint32) (uint32, error) {
 	}
 	index := f.nextTable
 	f.nextTable++
-	f.tables[index] = &classifyTable{Index: index, Next: next, Miss: noIndex, Match: uint32(len(mask) / 16), Mask: slices.Clone(mask)}
+	f.tables[index] = &classifyTable{Index: index, Next: next, Miss: noIndex, Match: uint32(len(mask) / 16), Buckets: lanBuckets, Mask: slices.Clone(mask)}
 	return index, nil
 }
 

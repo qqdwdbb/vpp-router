@@ -649,7 +649,7 @@ func (v *realVPP) ClassifyTables() (map[uint32]*classifyTable, error) {
 			return nil, err
 		}
 		t := &classifyTable{Index: id, Next: info.NextTableIndex, Miss: info.MissNextIndex, Skip: info.SkipNVectors,
-			Match: info.MatchNVectors, Mask: info.Mask}
+			Match: info.MatchNVectors, Buckets: info.Nbuckets, Mask: info.Mask}
 		sessions, err := dumpAll(v.ch, &classify.ClassifySessionDump{TableID: id}, func() (*classify.ClassifySessionDetails, api.Message) {
 			d := &classify.ClassifySessionDetails{}
 			return d, d

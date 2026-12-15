@@ -156,6 +156,28 @@ func TestLANDenyAfterVPPRestartAndMigration(t *testing.T) {
 	}
 }
 
+func TestLANDenyRemakesTablesWithOtherBucketCount(t *testing.T) {
+	f := newFake()
+	cfg := &Config{LANDeny: []LANDenyRule{{Interface: "loop0", Destination: "8.8.8.8/32", Protocol: "tcp"}}}
+	if err := lanApply(t, f, cfg); err != nil {
+		t.Fatal(err)
+	}
+	old := f.inputs[1][0]
+	f.tables[old].Buckets = 16 // made by an earlier version
+	if err := lanApply(t, f, cfg); err != nil {
+		t.Fatal(err)
+	}
+	v4 := f.bound(t, 1, 0)
+	if len(v4) != 1 || len(f.tables) != 1 || f.tables[old] != nil || v4[0].Buckets != lanBuckets ||
+		!dropped(v4, ip4Header("8.8.8.8", protoTCP)) {
+		t.Fatalf("table with 16 buckets not remade: tables %v, inputs %v", f.tables, f.inputs)
+	}
+	next := f.nextTable
+	if err := lanApply(t, f, cfg); err != nil || f.nextTable != next {
+		t.Fatalf("remade table rebuilt again: %v", err)
+	}
+}
+
 func TestLANDenyLeavesForeignTables(t *testing.T) {
 	f := newFake()
 	foreign, _ := f.AddClassifyTable(make([]byte, 16), noIndex)
