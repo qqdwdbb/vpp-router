@@ -85,6 +85,13 @@ typedef struct
    * format_pppox_name prefers this over the generic "pppoxN" pattern.
    * Owned by the vector; released on interface free. */
   u8 *custom_name;
+
+  /* vpp-router: file holding the IPv4 address of the last session (a
+   * NUL-terminated vector, 0 for none).  Each session asks for it in IPCP,
+   * and an address the peer gives is written back. */
+  u8 *ip4_hint_file;
+  /* The address the current session asked for, network order; 0 none. */
+  u32 ip4_requested;
 } pppox_virtual_interface_t;
 
 typedef struct
@@ -107,6 +114,10 @@ typedef struct
    * 0 until LCP reaches OPENED. */
   u32 negotiated_mtu;
   u32 negotiated_mru;
+  /* IPv4 address asked for in IPCP (network order), 0 none; has_hint_file
+   * says whether a hint file is configured at all. */
+  u32 requested_local4;
+  u8 has_hint_file;
 } pppox_ppp_debug_runtime_t;
 
 typedef struct
@@ -169,6 +180,7 @@ u8 pppox_get_ppp_debug_runtime (u32, pppox_ppp_debug_runtime_t *);
 void pppox_set_interface_mtu (int, int);
 int pppox_set_configured_mru (u32 sw_if_index, u16 mru);
 int pppox_set_configured_mtu (u32 sw_if_index, u32 mtu);
+int pppox_set_ip4_hint_file (u32 sw_if_index, const u8 *path);
 
 /* Direct intra-plugin callbacks implemented in pppoeclient.c. */
 void pppoeclient_set_auth (u32 client_index, u8 *username, u8 *password);

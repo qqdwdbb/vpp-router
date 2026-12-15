@@ -2762,7 +2762,7 @@ gen_router_vpp() {
 		l3=$PPPOE_IF
 		echo "# PPPoE 拨号：$wan 承载 PPPoE，拨通后 $l3 得到 IPv4 地址和默认路由（MTU 1492，插件自己修正 TCP MSS）"
 		# IPv6 的默认路由也由插件装，经 IPv6CP 对端的链路本地地址：PPPoX 接口收不到 RA（见下面 IPv6 一段）
-		echo "create pppoe client $wan host-uniq 1 name $l3 linux-ifname ${N_IF[WAN_NIC]} username $PPPOE_USER password $PPPOE_PASS use-peer-dns add-default-route4$([ "${IPV6_PD:-0}" = 1 ] && echo " add-default-route6")"
+		echo "create pppoe client $wan host-uniq 1 name $l3 linux-ifname ${N_IF[WAN_NIC]} username $PPPOE_USER password $PPPOE_PASS use-peer-dns add-default-route4$([ "${IPV6_PD:-0}" = 1 ] && echo " add-default-route6") ip4-hint-file $STATE/$l3.ip4"
 	elif [ "$WAN_MODE" = dhcp ]; then
 		echo "set dhcp client intfc $wan hostname $(hostname -s)"
 	else
@@ -4011,6 +4011,8 @@ ipv6 = config.setdefault('ipv6', {})
 ipv6.update(enabled=ipv6_pd, lan_interface=sys.argv[10], wan_interface=wan,
             pppoe_pd=mode == 'pppoe' and ipv6_pd, prefix_group='wan-pd',
             ra_max_interval_seconds=10, withdraw_seconds=12)
+# The delegated prefix, asked for again after a new PPPoE session (VPP patch 0060).
+ipv6.setdefault('pd_hint_file', '/var/lib/vpp-router-sync/pd-hint.json')
 # DHCPv6-PD server for routers on the LAN; other downstream_pd settings stay as set.
 if sys.argv[9] == '1' or 'downstream_pd' in ipv6:
     ipv6['downstream_pd'] = dict(ipv6.get('downstream_pd') or {}, enabled=ipv6_pd and sys.argv[9] == '1')

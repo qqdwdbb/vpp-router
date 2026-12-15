@@ -49,13 +49,19 @@ LCP/PAP/CHAP-MD5/IPCP/IPv6CP（移植自 pppd），每个客户端一个点对�
   旧会话一直留到 BRAS 自己超时，限制单会话的账号在这期间认证被拒。现在退出时发不了就保留文件，
   下次建客户端时读出旧会话，先经 VPP 发 PADT，等 2 秒再开始 PADI。安装器固定了 WAN 的 MAC，
   所以 PADT 的源 MAC 和旧会话相同。
+- IPCP 请求上次的 IPv4 地址（`ip4-hint-file <路径>`）：会话开始时 `ipcp_init` 清空想要的选项，
+  原来每次都请求 0.0.0.0，按会话从地址池分配的 BRAS 每次重拨、VPP 重启都给一个新地址。现在每个
+  会话开始时从这个文件读出地址，用 Configure-Request 的 IP-Address 选项请求它（RFC 1332，同 pppd
+  的 `地址:` 加 `ipcp-accept-local`）；BRAS 用 Nak 给了别的地址就接受，只多一轮协商。IPCP 拿到
+  地址后，和文件里不同就写回（先写临时文件再改名）。`show pppoe client debug` 显示
+  `ipcp requested-local4`。文件放在 `/var/lib`，整机重启后也请求原地址。
 
 ## 用法
 
 安装器在 WAN 方式里选 “PPPoE 拨号”，`/etc/vpp/router.vpp` 里生成：
 
 ```
-create pppoe client port0.100 host-uniq 1 name pppoe0 username 账号 password 密码 use-peer-dns add-default-route4
+create pppoe client port0.100 host-uniq 1 name pppoe0 username 账号 password 密码 use-peer-dns add-default-route4 ip4-hint-file /var/lib/vpp-router/pppoe0.ip4
 nat44 ei add interface address pppoe0
 set interface nat44 ei out pppoe0 output-feature
 ```
@@ -88,7 +94,10 @@ set pppoe client pppoe0 username 账号 password 密码
 - 服务器端结束会话（杀掉 pppd）后约 31 秒重拨成功（插件的默认冷却 35 秒，防止 BRAS 来不及释放）。
 - 密码错误：记为 `auth-fail`，按退避重试，不会连续猛拨；改回密码后恢复。
 - 重启 VPP：新实例先给旧会话发 PADT（服务器上旧会话的 pppd 随即退出），再拨新会话。
+- 2026-12-15 运营商线路上的 R6S：带 `ip4-hint-file` 重启 VPP，新会话请求并拿回了原来的 IPv4 地址
+  （`ipcp requested-local4` 与 `ipv4 local` 相同，没有 Nak），DHCPv6-PD 前缀提示（VPP 0060）也拿回了
+  同一个前缀；之前每次重启两者都换。别的运营商是否认请求的地址要实测。
 - 面板：新建、改账号（含 60 秒回滚）、删除前的检查，密码不出现在页面数据和日志里。
 
-没有测过：真实 BRAS、VLAN/QinQ 上的拨号、DHCPv6-PD 经 PPPoE（需要能分配前缀的 DHCPv6 服务器）、
-DPDK 网卡上的吞吐。PPPoX 接口还不能作为 Gate 的出口（Gate 写路由要下一跳），默认路由走它不受影响。
+运营商线路上的 R6S 自 2026-11-29 起用它拨号：VLAN 子接口、DPDK 网卡、DHCPv6-PD 经 PPPoE 都在用。
+没有测过：QinQ 上的拨号、DPDK 网卡上的吞吐。PPPoX 接口还不能作为 Gate 的出口（Gate 写路由要下一跳），默认路由走它不受影响。

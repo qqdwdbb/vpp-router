@@ -827,7 +827,7 @@ LOOP_MAC=01:00:5e:00:00:01; gen_router_vpp | grep '^create loopback'
 SEL=(0); LAN=(); N_KIND=(afp); N_IF=(eth0); V_NAME=(host-eth0)
 WAN_NIC=0; SINGLE=1; WAN_VLAN=100; LAN_VLAN=1
 LAN_CIDR=10.61.30.1/24; HOST_CIDR=; WAN_MODE=pppoe; IPSEC=0
-PPPOE_IF=pppoe0; PPPOE_USER=user; PPPOE_PASS=secret
+PPPOE_IF=pppoe0; PPPOE_USER=user; PPPOE_PASS=secret; STATE=/var/lib/vpp-router
 stable_mac(){ echo 02:00:00:00:00:01; }
 IPV6_PD=1; gen_router_vpp
 '''
@@ -835,7 +835,8 @@ IPV6_PD=1; gen_router_vpp
         self.assertEqual(result.returncode, 0, result.stderr)
         create = [line for line in result.stdout.splitlines() if line.startswith('create pppoe client ')]
         self.assertEqual(len(create), 1, result.stdout)
-        self.assertTrue(create[0].endswith(' use-peer-dns add-default-route4 add-default-route6'), create[0])
+        self.assertTrue(create[0].endswith(' use-peer-dns add-default-route4 add-default-route6'
+                                          ' ip4-hint-file /var/lib/vpp-router/pppoe0.ip4'), create[0])
         self.assertNotIn('ip6 nd pppoe0', result.stdout)
         self.assertNotIn('autoconfig pppoe0', result.stdout)
         self.assertNotIn('autoconfig host-eth0.100', result.stdout)
@@ -845,7 +846,7 @@ IPV6_PD=1; gen_router_vpp
         self.assertIn('set ip6 address host-eth0 prefix group wan-pd ::1/64', result.stdout)
         disabled = self.run_shell(['gen_router_vpp', 'wan_l3'], body.replace('IPV6_PD=1', 'IPV6_PD=0'))
         self.assertEqual(disabled.returncode, 0, disabled.stderr)
-        self.assertIn(' use-peer-dns add-default-route4\n', disabled.stdout)
+        self.assertIn(' use-peer-dns add-default-route4 ip4-hint-file /var/lib/vpp-router/pppoe0.ip4\n', disabled.stdout)
         self.assertNotIn('add-default-route6', disabled.stdout)
         self.assertNotIn('dhcp6 pd client', disabled.stdout)
 

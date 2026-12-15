@@ -8,6 +8,10 @@
 #include <sys/ioctl.h>
 #include <inttypes.h>
 #include <syslog.h>
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include <vlib/vlib.h>
 #include <vlib/unix/unix.h>
@@ -269,6 +273,80 @@ pppox_restart_dead_client (void)
 	  pppoeclient_restart_session_with_reason (vif->pppoeclient_index, reason);
 	}
     }
+}
+
+/*
+ * vpp-router: the IPv4 address of the last session, kept in a file so that a
+ * redial, a VPP restart or a reboot asks the access concentrator for it
+ * again (IPCP IP-Address, RFC 1332).  A BRAS that hands out addresses per
+ * session may give the old one back; one that will not Naks with another.
+ * Returns the address in network order, 0 when there is none to ask for.
+ */
+static u32
+pppox_read_ip4_hint (const u8 *path)
+{
+  char buf[64];
+  struct in_addr a;
+  ssize_t n;
+  u32 host;
+  int fd;
+
+  if (!path)
+    return 0;
+  fd = open ((const char *) path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0)
+    return 0;
+  n = read (fd, buf, sizeof (buf) - 1);
+  close (fd);
+  if (n <= 0)
+    return 0;
+  buf[n] = 0;
+  buf[strcspn (buf, " \t\r\n")] = 0;
+  if (inet_pton (AF_INET, buf, &a) != 1)
+    return 0;
+  host = ntohl (a.s_addr);
+  /* Only an address a peer could give: not 0/8, 127/8 or 224/3. */
+  if ((host >> 24) == 0 || (host >> 24) == 127 || (host >> 29) == 7)
+    return 0;
+  return a.s_addr;
+}
+
+/* Write the session's address (network order) when it differs from the
+ * file: a temporary file renamed over it, so a reader never sees half. */
+static void
+pppox_save_ip4_hint (pppox_virtual_interface_t *t, u32 addr)
+{
+  pppox_main_t *pom = &pppox_main;
+  u8 *tmp, *text;
+  int fd, ok, err = 0;
+
+  if (!t->ip4_hint_file || addr == 0 || pppox_read_ip4_hint (t->ip4_hint_file) == addr)
+    return;
+  tmp = format (0, "%s.tmp%c", t->ip4_hint_file, 0);
+  text = format (0, "%U\n", format_ip4_address, &addr);
+  fd = open ((char *) tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+  ok = fd >= 0 && write (fd, text, vec_len (text)) == (ssize_t) vec_len (text);
+  if (!ok)
+    err = errno;
+  if (fd >= 0)
+    {
+      if (ok && fsync (fd) != 0)
+	ok = 0, err = errno;
+      close (fd);
+    }
+  if (ok && rename ((char *) tmp, (char *) t->ip4_hint_file) != 0)
+    ok = 0, err = errno;
+  if (ok)
+    vlib_log (VLIB_LOG_LEVEL_INFO, pom->log_class, "IPv4 address %U saved to %s",
+	      format_ip4_address, &addr, t->ip4_hint_file);
+  else
+    {
+      unlink ((char *) tmp);
+      vlib_log (VLIB_LOG_LEVEL_WARNING, pom->log_class, "cannot save IPv4 address to %s: %s",
+		t->ip4_hint_file, strerror (err));
+    }
+  vec_free (tmp);
+  vec_free (text);
 }
 
 static void
@@ -658,6 +736,7 @@ pppox_free_interface (u32 hw_if_index)
   vec_add1 (pom->free_pppox_hw_if_indices, hw_if_index);
   pom->virtual_interface_index_by_sw_if_index[hi->sw_if_index] = ~0;
   pppox_cleanup_virtual_interface (unit);
+  vec_free (t->ip4_hint_file);
   pool_put (pom->virtual_interfaces, t);
   clib_spinlock_unlock_if_init (&pom->ctrl_lock);
 
@@ -728,6 +807,8 @@ pppox_lower_up (u32 sw_if_index)
   if (t && pppox_unit_is_valid (unit))
     {
       struct protent *protp;
+      /* Read before the lock; the file is the main thread's alone. */
+      u32 ip4_hint = pppox_read_ip4_hint (t->ip4_hint_file);
 
       clib_spinlock_lock_if_init (&pom->ctrl_lock);
       t->pppoe_session_allocated = 1;
@@ -743,6 +824,9 @@ pppox_lower_up (u32 sw_if_index)
       init_auth_context (unit);
       ipcp_wantoptions[unit].default_route = t->add_default_route4;
       ipcp_set_use_peer_dns (unit, t->use_peer_dns);
+      /* vpp-router: ask for the last session's address (ipcp_init cleared it). */
+      t->ip4_requested = ip4_hint;
+      ipcp_set_requested_local (unit, ip4_hint);
 
       /* Apply operator-configured MRU to LCP wantoptions.
        * lcp_init() sets wo->mru = DEFMRU (1500); override here if the
@@ -939,6 +1023,31 @@ pppox_set_use_peer_dns (u32 sw_if_index, u8 enabled)
   return 0;
 }
 
+/* vpp-router: path (a vector, not NUL-terminated) of the file keeping the
+ * last session's IPv4 address; empty or NULL for none.  Takes effect at the
+ * next session. */
+int
+pppox_set_ip4_hint_file (u32 sw_if_index, const u8 *path)
+{
+  pppox_main_t *pom = &pppox_main;
+  pppox_virtual_interface_t *t;
+  u8 *copy = 0;
+  u32 unit;
+
+  t = pppox_get_virtual_interface_by_sw_if_index (pom, sw_if_index, &unit);
+  if (t == 0)
+    return VNET_API_ERROR_INVALID_INTERFACE;
+
+  if (path && vec_len (path))
+    copy = format (0, "%v%c", path, 0);
+  clib_spinlock_lock_if_init (&pom->ctrl_lock);
+  vec_free (t->ip4_hint_file);
+  t->ip4_hint_file = copy;
+  clib_spinlock_unlock_if_init (&pom->ctrl_lock);
+
+  return 0;
+}
+
 int
 pppox_set_configured_mru (u32 sw_if_index, u16 mru)
 {
@@ -1013,6 +1122,8 @@ pppox_get_ppp_debug_runtime (u32 sw_if_index, pppox_ppp_debug_runtime_t *rt)
   rt->default_route4 = ipcp_wantoptions[unit].default_route;
   rt->negotiated_dns1 = ipcp_gotoptions[unit].dnsaddr[0];
   rt->negotiated_dns2 = ipcp_gotoptions[unit].dnsaddr[1];
+  rt->requested_local4 = t->ip4_requested;
+  rt->has_hint_file = t->ip4_hint_file != 0;
   if (lcp_fsm[unit].state == OPENED)
     {
       lcp_options *go = &lcp_gotoptions[unit];
@@ -1128,6 +1239,11 @@ ifaddr_callback (void *arg)
       t->our_addr = a->our_adr;
       t->his_addr = a->his_adr;
       pppox_handle_allocated_address (t, 1);
+      if (t->ip4_requested && t->ip4_requested != a->our_adr)
+	vlib_log (VLIB_LOG_LEVEL_INFO, pom->log_class,
+		  "asked for IPv4 address %U, the peer gave %U", format_ip4_address,
+		  &t->ip4_requested, format_ip4_address, &a->our_adr);
+      pppox_save_ip4_hint (t, a->our_adr);
     }
   else
     {

@@ -3749,6 +3749,9 @@ show_pppoeclient_debug_one (vlib_main_t *vm, pppoeclient_t *c,
 			   ppp_debug_rt.default_route4, ppp_debug_rt.req_dns1,
 			   ppp_debug_rt.req_dns2, format_ip4_address, &ppp_debug_rt.negotiated_dns1,
 			   format_ip4_address, &ppp_debug_rt.negotiated_dns2);
+	  if (ppp_debug_rt.has_hint_file)
+	    vlib_cli_output (vm, "    ipcp requested-local4 %U", format_ip4_address,
+			     &ppp_debug_rt.requested_local4);
 	  if (ppp_debug_rt.negotiated_mtu || ppp_debug_rt.negotiated_mru)
 	    vlib_cli_output (
 	      vm, "    lcp negotiated tx-mtu %u rx-mru %u (configured mtu %u mru %u)",
@@ -4269,6 +4272,8 @@ pppoeclient_add_del_internal (vnet_pppoeclient_add_del_args_t *a, u32 *pppox_sw_
 	  c->use_peer_route4 = 1;
 	  pppox_set_add_default_route4 (*pppox_sw_if_index, 1);
 	}
+      if (a->ip4_hint_file && vec_len (a->ip4_hint_file))
+	pppox_set_ip4_hint_file (*pppox_sw_if_index, a->ip4_hint_file);
       if (a->add_default_route6)
 	{
 	  c->use_peer_route6 = 1;
@@ -4457,6 +4462,7 @@ pppoeclient_add_del_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_c
   u8 use_peer_dns = 0;
   u8 add_default_route4 = 0;
   u8 add_default_route6 = 0;
+  u8 *ip4_hint_file = 0;
   int rv;
   pppoeclient_main_t *pem = &pppoeclient_main;
   vnet_pppoeclient_add_del_args_t _a, *a = &_a;
@@ -4501,6 +4507,14 @@ pppoeclient_add_del_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_c
 	;
       else if (unformat (line_input, "use-peer-dns"))
 	use_peer_dns = 1;
+      else if (unformat (line_input, "ip4-hint-file %s", &ip4_hint_file))
+	{
+	  if (vec_len (ip4_hint_file) == 0 || ip4_hint_file[0] != '/')
+	    {
+	      error = clib_error_return (0, "ip4-hint-file must be an absolute path");
+	      goto done;
+	    }
+	}
       else if (unformat (line_input, "add-default-route4"))
 	add_default_route4 = 1;
       else if (unformat (line_input, "add-default-route6"))
@@ -4580,6 +4594,7 @@ pppoeclient_add_del_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_c
   a->use_peer_dns = use_peer_dns;
   a->add_default_route4 = add_default_route4;
   a->add_default_route6 = add_default_route6;
+  a->ip4_hint_file = ip4_hint_file;
 
   rv = vnet_pppoeclient_add_del (a, &pppox_sw_if_index);
 
@@ -4608,6 +4623,7 @@ done:
   vec_free (ac_name);
   vec_free (service_name);
   vec_free (username);
+  vec_free (ip4_hint_file);
   if (password)
     clib_memset (password, 0, vec_len (password));
   vec_free (password);
@@ -4617,6 +4633,10 @@ done:
 
 /*?
  * Add or delete a PPPoE client.
+ *
+ * ip4-hint-file names a file that keeps the IPv4 address of the last
+ * session: each session asks the access concentrator for it in IPCP, and an
+ * address it gives is written back.  A peer may ignore it.
  *
  * @cliexpar
  * Example of how to create a PPPoE client:
@@ -4630,7 +4650,7 @@ VLIB_CLI_COMMAND (create_pppoeclient_command, static) = {
 		"[name <ifname>] [linux-ifname <ifname>] [ac-name <name>] [service-name <name>] "
 		"[username <user>] [password <pass>] [mtu <n>] [mru <n>] [timeout <n>] "
 		"[use-peer-dns] [add-default-route | add-default-route4 | add-default-route6] "
-		"[del]",
+		"[ip4-hint-file <path>] [del]",
   .function = pppoeclient_add_del_command_fn,
 };
 

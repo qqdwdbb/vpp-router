@@ -113,6 +113,24 @@ static int ipcp_is_open[NUM_PPP];   /* haven't called np_finished() */
 static bool ask_for_local[NUM_PPP]; /* request our address from peer */
 
 /*
+ * vpp-router: ask the peer for addr (network order) in the next IPCP
+ * Configure-Request, the address the last session had; 0 asks for none.
+ * Like pppd's "addr:" with ipcp-accept-local: a Configure-Nak with another
+ * address is taken, so a peer that will not give it costs one round.
+ * Called after ipcp_init, which clears the want options, for each session.
+ */
+void
+ipcp_set_requested_local (int unit, u_int32_t addr)
+{
+  if (unit < 0 || unit >= NUM_PPP)
+    return;
+
+  ipcp_wantoptions[unit].ouraddr = addr;
+  ipcp_wantoptions[unit].accept_local = 1;
+  ask_for_local[unit] = addr != 0;
+}
+
+/*
  * Callbacks for fsm code.  (CI = Configuration Information)
  */
 static void ipcp_resetci __P ((fsm *) );		    /* Reset our CI */

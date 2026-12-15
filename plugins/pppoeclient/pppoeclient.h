@@ -672,6 +672,9 @@ typedef struct
   u8 use_peer_dns;
   u8 add_default_route4;
   u8 add_default_route6;
+  /* vpp-router: file keeping the last session's IPv4 address, asked for again
+   * in IPCP; empty / NULL for none. */
+  u8 *ip4_hint_file;
 } vnet_pppoeclient_add_del_args_t;
 
 int vnet_pppoeclient_add_del (vnet_pppoeclient_add_del_args_t *, u32 *);

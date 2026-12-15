@@ -11,15 +11,15 @@ import (
 )
 
 func TestParsePPPoELine(t *testing.T) {
-	line := parseLine("create pppoe client eth0.100 host-uniq 1 name pppoe0 username u@isp password s3cret use-peer-dns add-default-route4 mtu 1480")
+	line := parseLine("create pppoe client eth0.100 host-uniq 1 name pppoe0 username u@isp password s3cret use-peer-dns add-default-route4 mtu 1480 ip4-hint-file /var/lib/vpp-router/pppoe0.ip4")
 	if line.kind != linePPPoE || line.iface != "pppoe0" || line.base != "eth0.100" {
 		t.Fatalf("line %+v", line)
 	}
 	c := line.pppoe
-	if c.hostUniq != 1 || c.username != "u@isp" || c.password != "s3cret" || !slices.Equal(c.rest, []string{"use-peer-dns", "add-default-route4", "mtu", "1480"}) {
+	if c.hostUniq != 1 || c.username != "u@isp" || c.password != "s3cret" || !slices.Equal(c.rest, []string{"use-peer-dns", "add-default-route4", "mtu", "1480", "ip4-hint-file", "/var/lib/vpp-router/pppoe0.ip4"}) {
 		t.Fatalf("config %+v", c)
 	}
-	if c.command() != "create pppoe client eth0.100 host-uniq 1 name pppoe0 username u@isp password s3cret use-peer-dns add-default-route4 mtu 1480" {
+	if c.command() != "create pppoe client eth0.100 host-uniq 1 name pppoe0 username u@isp password s3cret use-peer-dns add-default-route4 mtu 1480 ip4-hint-file /var/lib/vpp-router/pppoe0.ip4" {
 		t.Fatalf("command %q", c.command())
 	}
 	if c.deleteCommand() != "create pppoe client eth0.100 host-uniq 1 del" {
@@ -63,7 +63,7 @@ func TestCreatePPPoEOnAnExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	create := "create pppoe client eth0.100 host-uniq 1 name pppoe0 username u@isp password s3cret use-peer-dns add-default-route4 add-default-route6"
+	create := "create pppoe client eth0.100 host-uniq 1 name pppoe0 username u@isp password s3cret use-peer-dns add-default-route4 add-default-route6 ip4-hint-file /var/lib/vpp-router/pppoe0.ip4"
 	want := []string{create, "nat44 ei add interface address pppoe0", "set interface nat44 ei out pppoe0 output-feature"}
 	if !slices.Equal(sys.commands, want) {
 		t.Fatalf("commands %q", sys.commands)
@@ -297,7 +297,7 @@ func TestCreatePPPoEMovesIPv6(t *testing.T) {
 	if _, err := s.CreateDevice(DeviceRequest{Kind: "pppoe", Parent: "eth0.100", Username: "u@isp", Password: "s3cret", IPv6: true}, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	create := "create pppoe client eth0.100 host-uniq 1 name pppoe0 username u@isp password s3cret use-peer-dns add-default-route4 add-default-route6"
+	create := "create pppoe client eth0.100 host-uniq 1 name pppoe0 username u@isp password s3cret use-peer-dns add-default-route4 add-default-route6 ip4-hint-file /var/lib/vpp-router/pppoe0.ip4"
 	want := []string{create,
 		"dhcp6 pd client eth0.100 disable", "dhcp6 pd client pppoe0 prefix group wan-pd",
 		"ip6 nd address autoconfig eth0.100 disable", "ip6 nd address autoconfig eth0.100",
@@ -340,7 +340,7 @@ func TestCreatePPPoEKeepsIPv6Unless(t *testing.T) {
 		t.Fatalf("commands %q", sys.commands)
 	}
 	// eth0.100 keeps its IPv6 default route, so the session does not add a second one.
-	if !strings.HasSuffix(sys.commands[0], " use-peer-dns add-default-route4") {
+	if !strings.HasSuffix(sys.commands[0], " use-peer-dns add-default-route4 ip4-hint-file /var/lib/vpp-router/pppoe0.ip4") {
 		t.Fatalf("create %q", sys.commands[0])
 	}
 	if !strings.Contains(read(t, path), "dhcp6 pd client eth0.100 prefix group wan-pd\n") || read(t, pdsync) != pdSyncConfig || len(*ran) != 0 {

@@ -11,13 +11,16 @@ import (
 
 // PPPoE dialling, by the pppoeclient plugin (plugins/pppoeclient). One line of the file,
 //
-//	create pppoe client BASE host-uniq N name IF username U password P use-peer-dns add-default-route4
+//	create pppoe client BASE host-uniq N name IF username U password P use-peer-dns add-default-route4 \
+//		ip4-hint-file /var/lib/vpp-router/IF.ip4
 //
 // dials on BASE, an Ethernet interface or VLAN sub-interface, and creates IF, a point-to-point
 // PPPoX interface that gets the IPv4 address and default route the ISP gives. IF is an
 // interface like any other from then on: it can be an exit, and have IPv6 by SLAAC or DHCPv6.
 // The panel always writes a name: the plugin's own pppoxN follows the order clients are
 // created in, which differs between a running VPP and the file after deletions.
+// ip4-hint-file keeps the session's IPv4 address, which the next session (a redial, a VPP
+// restart or a reboot) asks the access concentrator for again; the plugin reads and writes it.
 
 // pppoeConfig is one client line.
 type pppoeConfig struct {
@@ -30,7 +33,7 @@ type pppoeConfig struct {
 
 // The plugin's options: those with a value, and flags.
 var (
-	pppoeValueOptions = []string{"host-uniq", "name", "username", "password", "ac-name", "service-name", "mtu", "mru", "timeout"}
+	pppoeValueOptions = []string{"host-uniq", "name", "username", "password", "ac-name", "service-name", "mtu", "mru", "timeout", "ip4-hint-file"}
 	pppoeFlags        = []string{"use-peer-dns", "add-default-route", "add-default-route4", "add-default-route6"}
 )
 
@@ -99,6 +102,9 @@ func (c *pppoeConfig) authCommand() string {
 }
 
 func pppoeRestartCommand(name string) string { return "pppoe client restart " + name }
+
+// pppoeIP4HintFile is where a client the panel creates keeps its session's IPv4 address.
+func pppoeIP4HintFile(name string) string { return "/var/lib/vpp-router/" + name + ".ip4" }
 
 // secretWord is a password or the like as a word of a command: the plugin reads words split at
 // white space, up to 255 bytes. The file is a CLI file, so a word cannot begin a comment either.
@@ -186,6 +192,7 @@ func pppoeCreate(file *cliFile, live *liveState, q DeviceRequest) (*pppoeConfig,
 	}
 	n := freeInstance(file, live, 0, func(n int) string { return "pppoe" + strconv.Itoa(n) })
 	c.name = "pppoe" + strconv.Itoa(n)
+	c.rest = append(c.rest, "ip4-hint-file", pppoeIP4HintFile(c.name))
 	return c, nil
 }
 

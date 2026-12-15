@@ -97,3 +97,4 @@ char *ip_ntoa __P ((u_int32_t));
 
 extern struct protent ipcp_protent;
 void ipcp_set_use_peer_dns (int unit, bool enabled);
+void ipcp_set_requested_local (int unit, u_int32_t addr);
