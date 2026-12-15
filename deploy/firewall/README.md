@@ -23,7 +23,7 @@ coturn 的 socket/cgroup 所有权取决于当次启动的 cgroup，不能把旧
 
 ## 1. 架构目标与安全分域
 
-在 NanoPi VROUTER 迁移为 VPP/DPDK 路由器后，防火墙策略采用**双层纵深防御体系**：
+RK3588 开发板改用 VPP/DPDK 转发后，防火墙策略采用**双层纵深防御体系**：
 - **VPP 数据面 ACL（Datapath Security）**：处理物理 WAN（`nic1`/`nic0-dpdk`）、LAN BVI（`loop200`）、WireGuard 隧道接口与 IPsec 解密流的极速包过滤、防欺骗与防泄漏。
 - **Linux 控制面 nftables（Control-Plane & Host Services）**：保护宿主机本地协议栈与服务（`br-mgmt` 上的 DHCP/DNS/SSH、control TAP、TPROXY、Nebula `br0`），拦截非授权管理访问并提供 DNS 重定向与防绕过屏障。
 

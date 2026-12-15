@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automated VPP NAT44-EI Performance Benchmark for NanoPi VROUTER.
+"""Automated VPP NAT44-EI Performance Benchmark for the RK3588 router.
 
 Benchmarks:
 1. Baseline Round-Trip Latency (ICMP ping)
@@ -72,7 +72,7 @@ def main():
 
     results = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "hardware": "NanoPi VROUTER (RK3588, 4x Cortex-A76 + 4x Cortex-A55)",
+        "hardware": "RK3588 board (4x Cortex-A76 + 4x Cortex-A55)",
         "vpp_workers": args.workers,
         "duration_per_test_sec": args.duration,
         "metrics": {}

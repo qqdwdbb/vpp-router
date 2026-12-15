@@ -1,5 +1,5 @@
 [Unit]
-Description=Vector Packet Processor (VPP) Router Core for NanoPi VROUTER
+Description=Vector Packet Processor (VPP) Router Core
 Documentation=https://fd.io
 DefaultDependencies=no
 After=systemd-modules-load.service local-fs.target

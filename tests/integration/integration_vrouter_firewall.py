@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """End-to-end isolated integration test for VROUTER Unified Firewall Policy.
 
-Verifies the dual-layer firewall policy on NanoPi VROUTER:
+Verifies the dual-layer firewall policy on the RK3588 router:
 1. WAN Inbound Filtering: Blocks unauthorized probes (TCP 22/80, random UDP),
    permits authorized VPN/IKE (UDP 500/4500), WireGuard (UDP 42008), and ICMP.
 2. WAN Anti-Spoofing: Drops packets arriving on WAN claiming internal RFC1918/ULA sources.

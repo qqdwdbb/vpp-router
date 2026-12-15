@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Linux Kernel Stack NAT Performance Benchmark for NanoPi VROUTER.
+"""Linux Kernel Stack NAT Performance Benchmark for the RK3588 router.
 
 Measures native Linux iptables/nftables NAT (Netfilter / Conntrack) performance
 under a single CPU core (Cortex-A76 Core 4 via RPS), directly mirroring the VPP
@@ -59,7 +59,7 @@ def main():
 
     results = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "hardware": "NanoPi VROUTER (RK3588, 4x Cortex-A76 + 4x Cortex-A55)",
+        "hardware": "RK3588 board (4x Cortex-A76 + 4x Cortex-A55)",
         "stack": "Linux Kernel Netfilter / Conntrack (MASQUERADE)",
         "router_core": args.router_core,
         "client_core": args.client_core,

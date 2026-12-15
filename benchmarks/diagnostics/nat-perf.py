@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VPP NAT44-EI Performance Benchmark Tool for NanoPi VROUTER.
+"""VPP NAT44-EI Performance Benchmark Tool for the RK3588 router.
 
 Measures:
 1. TCP Throughput (Single-stream and multi-stream parallel flows)
