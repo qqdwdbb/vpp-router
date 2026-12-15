@@ -167,16 +167,16 @@ VPP 在用户态轮询网卡，一次处理一批包（向量处理），按节�
 
 **RK3588 开发板单个 A55 小核**（1.8 GHz，完整生产配置：LAN 输入过滤、DNS 劫持、多出口 NAT44-EI，LAN 直接在网口上，2026-12-13）：64B 动态 SNAT 饱和转发 1 万流 735 kpps、单流 757 kpps。去掉 LAN 网桥提高约 12%，RTL8125 PMD 的缓存行步长优化提高约 9%。隧道内吞吐 WireGuard 约 1 Gbps，ESP AES-128-GCM 约 2 Gbps。
 
-同一块板子上各用一个 A55 核（1.8 GHz），和 Linux 内核转发对比：
+同一块板子上各用一个 A55 核（1.8 GHz），和 Linux 内核的 NAT 对比（LAN→WAN 动态 SNAT，回程经同一条 NAT 会话）：
 
-| 转发方式 | 4 条 TCP 流，上传 / 下载 | 64B UDP，开始明显丢包时的实收 |
+| NAT 实现 | 4 条 TCP 流，上传 / 下载 | 64B UDP，开始明显丢包时的实收 |
 |---|---:|---:|
-| 内核 NAT | 1053 / 1076 Mbps | 104 kpps |
-| 内核 NAT + GRO | 1444 / 1445 Mbps | — |
-| 内核 flowtable + GRO | 1582 / 1585 Mbps | 134 kpps |
-| VPP | 2313 / 2317 Mbps（2.5G 线速） | 750 kpps（到 700 kpps 零丢包） |
+| 内核 nftables masquerade | 1053 / 1076 Mbps | 104 kpps |
+| 内核 masquerade + GRO | 1444 / 1445 Mbps | — |
+| 内核 masquerade + flowtable + GRO | 1582 / 1585 Mbps | 134 kpps |
+| VPP NAT44-EI（完整生产配置） | 2313 / 2317 Mbps（2.5G 线速） | 750 kpps（到 700 kpps 零丢包） |
 
-64B UDP 逐级加速，取第一个丢包超过 2% 的台阶；GRO 对 64B UDP 没有作用，只测了不带和带 flowtable 两种内核配置。内核用厂商 r8125 驱动和 6.1.57 内核，只用一个核（不用 RSS 分到多核）。TCP 是 2026-12-12 的数据，VPP 的 UDP 是 2026-12-15 重测。1.2 GHz 的数据和测试方法见 [RK3588 开发板单 A55 转发开销](docs/rk3588/rk3588-a55-forwarding-cost.md)。
+64B UDP 逐级加速，取第一个丢包超过 2% 的台阶；GRO 对 64B UDP 没有作用，内核只测了不带和带 flowtable 两种配置。内核用厂商 r8125 驱动和 6.1.57 内核，只用一个核（不用 RSS 分到多核）。TCP 是 2026-12-12 的数据，VPP 的 UDP 是 2026-12-15 重测。1.2 GHz 的数据和测试方法见 [RK3588 开发板单 A55 转发开销](docs/rk3588/rk3588-a55-forwarding-cost.md)。
 
 **i5-9300H + ConnectX-3**（mlx4，2 worker，64B VLAN 小包，8 个源地址，NAT44-EI）：超载时 7.4–7.9 Mpps。打开 `no-multi-seg` 并关闭以太网流控之前，只有 5.2 Mpps。打开 `no-multi-seg` 后的 7.1 Mpps 与同一网卡上 testpmd 单队列纯收发的结果相同，说明这里的上限在 ConnectX-3 网卡，而不是 CPU 性能不足。
 
