@@ -815,9 +815,12 @@ func (s *Service) tick(now time.Time) {
 		} else if now.Sub(time.Unix(0, stamp.Ctime)) < settle {
 			return
 		}
-		if now.Before(s.retryAt) {
-			return
-		}
+	}
+	// A full apply that failed waits retryEvery, after a restart or a move alike: the topology
+	// is only recorded on success, so a move would otherwise apply (and dump every static
+	// mapping) again on each tick.
+	if (restarted || moved) && now.Before(s.retryAt) {
+		return
 	}
 	// The exits' own pools come before the firewall's mappings: taking a registration over
 	// redoes the mappings on the exit's address.

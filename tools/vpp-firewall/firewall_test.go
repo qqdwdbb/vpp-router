@@ -1115,3 +1115,38 @@ func TestRoutesFile(t *testing.T) {
 		t.Fatal("no file configured")
 	}
 }
+
+// After VPP moves interfaces or routes, a full apply that fails (a port held by a dynamic NAT
+// session, say) waits retryEvery like one after a restart, rather than dumping every static
+// mapping on each two-second tick.
+func TestFailedReapplyAfterMoveWaits(t *testing.T) {
+	f := newFake()
+	s := newTestService(t, f)
+	now := time.Unix(1000, 0)
+	s.now = func() time.Time { return now }
+	if _, err := s.AddForward(Forward{Protocol: "udp", ExternalPort: 50101, InternalIP: "10.61.30.10"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.applied = fileStamp{Ino: 1, Ctime: 1}
+	st, _ := f.Topology(true)
+	s.topology, s.natOutside, s.natAt = st.topology(), st.NATOutside, now
+	s.mu.Unlock()
+	f.mappings = nil
+	f.default4 = []uint32{2}
+	f.failAdd = func(mapping) bool { return true }
+	statics := f.staticReads
+	for i := 1; i <= 4; i++ {
+		now = now.Add(watchEvery)
+		s.tick(now)
+	}
+	if f.staticReads-statics != 1 {
+		t.Fatalf("%d full applies within retryEvery", f.staticReads-statics)
+	}
+	f.failAdd = nil
+	now = now.Add(retryEvery)
+	s.tick(now)
+	if len(f.ours()) != 1 {
+		t.Fatalf("not applied after retryEvery: %+v", f.mappings)
+	}
+}
