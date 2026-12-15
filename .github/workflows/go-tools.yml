@@ -1,0 +1,64 @@
+name: Reproducible Go tools
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Linux ${{ matrix.arch }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Both targets build on an AMD64 runner. Use the installer's
+      # pinned host toolchain and checksum without running the installer.
+      - name: Verify and unpack Go
+        shell: bash
+        run: |
+          installer=deploy/install/vpp-router-install.sh
+          version=$(sed -n 's/^GO_VERSION=//p' "$installer")
+          checksum=$(sed -n 's/^GO_SHA256_amd64=//p' "$installer")
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 -o go.tar.gz "https://go.dev/dl/go${version}.linux-amd64.tar.gz"
+          echo "$checksum  go.tar.gz" | sha256sum --check
+          tar -xzf go.tar.gz
+          echo "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
+
+      - name: Build twice and compare
+        run: python3 build/go-tools.py ${{ matrix.arch }}
+
+      - name: Verify archive and all eight programs
+        working-directory: out/go-tools
+        run: |
+          archive=vpp-go-tools-linux-${{ matrix.arch }}.tar
+          sha256sum --check "$archive.sha256"
+          mkdir verify
+          tar -xf "$archive" -C verify
+          cd verify
+          sha256sum --check SHA256SUMS
+          test "$(find . -type f -executable | wc -l)" -eq 8
+          for program in gate-admin vpp-*; do
+            go version -m "$program" | grep -Fx $'\tbuild\tGOOS=linux'
+            go version -m "$program" | grep -Fx $'\tbuild\tGOARCH=${{ matrix.arch }}'
+            go version -m "$program" | grep -Fx $'\tbuild\tCGO_ENABLED=0'
+          done
+          cat "../$archive.sha256" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vpp-go-tools-linux-${{ matrix.arch }}
+          path: |
+            out/go-tools/vpp-go-tools-linux-${{ matrix.arch }}.tar
+            out/go-tools/vpp-go-tools-linux-${{ matrix.arch }}.tar.sha256
+          if-no-files-found: error

@@ -207,6 +207,29 @@ sudo deploy/install/vpp-router-install.sh  # 检测、选网卡、编译、安�
 
 脚本会依次询问：交给 VPP 的网卡，WAN/LAN 分配，WAN 的 DHCP、静态地址或 PPPoE 账号，收包方式（轮询或自适应中断），以及 dnsmasq、IPv6-PD、IPsec、sing-box、Gate 这些可选项。首次安装面板时，还会要求设置 `admin` 用户的密码（至少 8 位）；后续安装保留已设置的密码。面板账号与 SSH 账号独立。
 
+### 单独构建和验证 Go 管理程序
+
+[Reproducible Go tools](.github/workflows/go-tools.yml) 在推送代码时自动构建，也可从 GitHub Actions 手动运行。每次运行分别提供 Linux ARM64 和 AMD64 两份产物，每份都包含[八个 Go 管理程序](tools/README.md)。VPP、DPDK、插件和设备配置仍由原安装流程处理。上面的源码安装命令不变，也不依赖 Actions 产物。
+
+在仓库根目录运行以下命令。需要 Git、Python 3.9 以上、tar、GNU Make 和安装脚本指定版本的 Go（当前为 1.25.11）。首次构建需要下载 Go 模块。
+
+```sh
+python3 build/go-tools.py arm64
+python3 build/go-tools.py amd64
+```
+
+脚本从当前 Git 提交导出源码，忽略工作区和暂存区的未提交修改。它为每个架构使用两份源码目录和独立的编译缓存，复用各模块的 Makefile，关闭 CGO、工作区、自动工具链切换和 VCS 信息嵌入，固定归档顺序、时间和权限。两轮 tar 的 SHA256 一致后才写入 `out/go-tools/`。
+
+要独立验证下载的包，先在本地检出对应 Actions 运行的提交，执行上面的构建命令。解开 Actions 下载的外层 ZIP，将下面的 `download` 指向解压目录。以 ARM64 为例：
+
+```sh
+download=/path/to/download
+archive=vpp-go-tools-linux-arm64.tar
+cmp "out/go-tools/$archive" "$download/$archive"
+```
+
+`cmp` 退出码为 0 表示两个 tar 逐字节相同。包内的 `BUILDINFO` 记录提交、Go 版本和目标平台，`SHA256SUMS` 可在解包后用 `sha256sum -c SHA256SUMS` 核对。随包的 `.tar.sha256` 可检查下载完整性。两轮自动构建在同一台 runner 上进行，仍建议在独立环境复核。
+
 ### 首次使用与检查
 
 1. 安装完成后，按脚本最后打印的实际地址打开管理面板。面板使用 HTTPS，默认端口 9480，用户名为 `admin`，密码是安装时设置的密码。默认使用自签证书，首次访问时浏览器会提示证书不受信任。启用了 Linux 管理 TAP（`vpp-host`）时面板监听它的地址，否则只监听 `127.0.0.1`，访问方法见[面板文档](tools/vpp-monitor/README.md#构建和安装)中的 SSH 端口转发示例。
