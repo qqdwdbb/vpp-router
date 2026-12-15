@@ -232,6 +232,18 @@ Solicit），Request、Renew、Rebind 照旧带租到的前缀；`::/<长度>` �
 重新初始化 DHCPv6-PD 时带上；没有这个补丁的 VPP 拒绝整行，同步器改用不带提示的命令。只改 dhcp_plugin。
 2026-12-15 部署到 RK3588 开发板：不带提示时重启 VPP 后 PPPoE 新会话拿到的是新前缀，带提示后给回了同一个前缀。
 
+VPP 0061 加分页读取 NAT 会话的 API：`nat44_ei_session_page_get`（NAT44-EI）和 `nat44_ed_session_page_get`
+（NAT44-ED）。原来只能按用户读（`nat44_ei_user_session_v2_dump`、`nat44_user_session_v3_dump`），一个内网地址的
+会话一次全发，每条一个 details 消息，期间 worker 停在屏障处；socket 传输每条消息单独写一次 socket，A55 上
+每条约 2 µs，一个有 12000 条会话的客户端就让转发停约 23 ms。想限制停顿只能整个跳过这种客户端，而且一个用户的
+会话链表按 LRU 排列、每个包都把会话移到末尾，没法从中间接着读。新消息按会话池顺序返回，每次最多 1024 条，全部
+放在一条回复里，并给出下一页的线程号和池下标（读完时为 ~0）。会话存在期间池下标不变，所以一轮读取中一直存在的
+会话恰好读到一次，期间新建或释放的可能读不到。ED 不返回已超时、尚未释放的会话。回复先计数再按实际大小填写，
+都在屏障内。原有消息不变。要重编 nat44_ei_plugin 和 nat_plugin。2026-12-15 在 RK3588 开发板上（NAT44-EI）验证：
+约 12300 条会话时，旧的按用户读取最长停 22.8 ms、合计 25 ms；分页读取每页 1024 条最长 0.31 ms，读完一轮合计约
+3 ms；两种读法读到的会话完全相同，没有重复。曾试过每页仍用流式 details 消息，每条一次 socket 写，1000 条一页
+要停 5.6 ms，合计比按用户读还多一倍，所以改成一条回复带一页。ED 只在编译时检查过。
+
 2026-12-10 `vpp-router-sync` 和 `source-routes.py` 改用一条常驻 CLI 连接（`routersync/vppcli.py`，不再每条
 命令起一个 vppctl），部署到 RK3588 开发板。曾试过让 `wg-timer-manager`（每 10 ms）和 ip4/ip6 full reassembly 过期扫描
 （各每 50 ms）只在有事可做时醒来，合计只省约 0.5% 的一个 A55 核；前者依赖 vppinfra 时间轮的内部细节，后者

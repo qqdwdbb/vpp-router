@@ -368,3 +368,97 @@ func TestClientsBeyondTheDisplayedRowsKeepKindAndExits(t *testing.T) {
 		}
 	}
 }
+
+// pagedNAT is a VPP with the paged session reads of patches/vpp/0061.
+type pagedNAT struct {
+	fakeNAT
+	all   []natSession
+	limit int
+}
+
+func (p *pagedNAT) paged() bool { return true }
+func (p *pagedNAT) allSessions(limit int) ([]natSession, bool, error) {
+	p.limit = limit
+	if len(p.all) > limit {
+		return p.all[:limit], false, nil
+	}
+	return p.all, true, nil
+}
+
+func TestNATPagedReadsTheBusiestDevice(t *testing.T) {
+	// The per-user path would skip 10.0.0.2: it alone has more sessions than natMaxRead.
+	p := &pagedNAT{fakeNAT: fakeNAT{list: []natUser{
+		{Address: "10.0.0.1", Dynamic: 2},
+		{Address: "10.0.0.2", Dynamic: natMaxRead + 3000},
+		{Address: "10.0.0.2", VRF: 1, Dynamic: 1},
+		{Address: "10.0.0.3", Dynamic: 1},
+	}}}
+	for i := 0; i < natMaxRead+3001; i++ {
+		p.all = append(p.all, tcp(fmt.Sprintf("10.0.0.2:%d", i), 1, 1))
+	}
+	p.all = append(p.all, tcp("10.0.0.1:1", 1, 1), tcp("10.0.0.1:2", 1, 1))
+	s := NewNATService(func() (natAPI, error) { return p, nil })
+	report := s.Report()
+	if len(p.dumped) != 0 || p.limit != natPageMax {
+		t.Fatalf("per-user dumps %v, limit %d", p.dumped, p.limit)
+	}
+	if report.Truncated || report.ReadSessions != natMaxRead+3003 || report.TotalSessions != natMaxRead+3004 {
+		t.Fatalf("truncated %v read %d total %d", report.Truncated, report.ReadSessions, report.TotalSessions)
+	}
+	if len(report.Users) != 3 || report.Users[0].Address != "10.0.0.2" || !report.Users[0].Read || report.Users[0].Dynamic != natMaxRead+3001 {
+		t.Fatalf("users %+v", report.Users)
+	}
+	// 10.0.0.3 has no session left (it timed out between the two reads): still read.
+	for _, user := range report.Users {
+		if !user.Read {
+			t.Fatalf("%s not read", user.Address)
+		}
+	}
+	if len(report.Sessions) != natMaxRows {
+		t.Fatalf("%d rows", len(report.Sessions))
+	}
+}
+
+func TestNATPagedReadStopsAtItsLimit(t *testing.T) {
+	p := &pagedNAT{fakeNAT: fakeNAT{list: []natUser{{Address: "10.0.0.1", Dynamic: natPageMax}, {Address: "10.0.0.2", Dynamic: 1}}}}
+	for i := 0; i < natPageMax; i++ {
+		p.all = append(p.all, tcp(fmt.Sprintf("10.0.0.1:%d", i%65536), 1, 1))
+	}
+	p.all = append(p.all, tcp("10.0.0.2:1", 1, 1))
+	report := NewNATService(func() (natAPI, error) { return p, nil }).Report()
+	if !report.Truncated || report.ReadSessions != natPageMax {
+		t.Fatalf("truncated %v read %d", report.Truncated, report.ReadSessions)
+	}
+	if !report.Users[0].Read || report.Users[1].Read {
+		t.Fatalf("users %+v", report.Users)
+	}
+}
+
+func TestNATPageReplyDecodes(t *testing.T) {
+	in := natEIPageGetReply{natPageGetReply{ThreadIndex: 1, Cursor: 77, Sessions: []natPageEntry{
+		{InsideIP: [4]byte{10, 0, 0, 2}, InsidePort: 40000, OutsideIP: [4]byte{1, 1, 1, 1}, OutsidePort: 1025,
+			ExtHostIP: [4]byte{8, 8, 8, 8}, ExtHostPort: 443, Protocol: 6, Flags: 0, TimeSinceLastHeard: 3, TotalBytes: 1 << 40, TotalPkts: 9},
+		{InsideIP: [4]byte{10, 0, 0, 3}, Protocol: 1, Flags: 64, ExtHostIP: [4]byte{9, 9, 9, 9}, ExtHostPort: 7},
+	}}}
+	b, err := in.Marshal(nil)
+	if err != nil || len(b) != 16+2*natPageEntrySize {
+		t.Fatalf("%d bytes, %v", len(b), err)
+	}
+	var out natEIPageGetReply
+	if err := out.Unmarshal(b); err != nil {
+		t.Fatal(err)
+	}
+	if out.Cursor != 77 || out.ThreadIndex != 1 || len(out.Sessions) != 2 || out.Sessions[0] != in.Sessions[0] {
+		t.Fatalf("%+v", out)
+	}
+	tcp := out.Sessions[0].session()
+	if tcp.Inside != "10.0.0.2:40000" || tcp.Outside != "1.1.1.1:1025" || tcp.External != "8.8.8.8:443" || tcp.Bytes != 1<<40 || tcp.Static {
+		t.Fatalf("%+v", tcp)
+	}
+	if !out.Sessions[1].session().Static {
+		t.Fatal("static flag")
+	}
+	if err := out.Unmarshal(b[:len(b)-1]); err == nil {
+		t.Fatal("short reply accepted")
+	}
+}

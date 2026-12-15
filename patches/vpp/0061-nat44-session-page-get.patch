@@ -1,0 +1,370 @@
+nat44: read sessions a page at a time
+
+The only way to read NAT sessions over the binary API is per user:
+nat44_ei_user_session_v2_dump and nat44_user_session_v3_dump send every
+session of one inside address, one details message each, while the
+workers wait at the barrier. The socket transport writes each message to
+the socket on its own, about 2 us a session on a Cortex-A55, so one busy
+client with 12,000 sessions stops forwarding for about 23 ms. A reader
+that wants to bound the stop has to skip such clients altogether, and the
+list of a user cannot be resumed partway: it is in LRU order and every
+packet moves its session to the end.
+
+Add nat44_ei_session_page_get (NAT44-EI) and nat44_ed_session_page_get
+(NAT44-ED). A call returns up to max_sessions sessions (at most 1024) in
+session pool order, all in the one reply, with the thread index and pool
+index where the next page starts (~0 when all were read). A session keeps
+its pool index while it exists, so a pass sees each session that lives
+through it exactly once; sessions made or freed meanwhile may be missed.
+NAT44-ED leaves out sessions that have timed out but are not yet freed.
+The reply is counted first and then filled, both under the barrier, so
+its size is exact. The existing messages are unchanged.
+
+--- a/src/plugins/nat/nat44-ed/nat44_ed.api
++++ b/src/plugins/nat/nat44-ed/nat44_ed.api
+@@ -992,3 +992,69 @@ define nat44_user_session_v3_dump {
+   vl_api_ip4_address_t ip_address;
+   u32 vrf_id;
+ };
++
++/** \brief One NAT session in a session page
++    Ports are in network byte order, as in the session details messages.
++    @param inside_ip_address - inside IPv4 address
++    @param inside_port - inside port, 0 for an unknown protocol
++    @param outside_ip_address - outside IPv4 address
++    @param outside_port - outside port, 0 for an unknown protocol
++    @param ext_host_address - external host IPv4 address
++    @param ext_host_port - external host port
++    @param protocol - IP protocol
++    @param flags - flag NAT_IS_STATIC if session is static
++    @param time_since_last_heard - seconds since the last packet
++    @param total_bytes - count of bytes sent through the session
++    @param total_pkts - count of packets sent through the session
++*/
++typedef nat44_ed_session_page_entry {
++  vl_api_ip4_address_t inside_ip_address;
++  u16 inside_port;
++  vl_api_ip4_address_t outside_ip_address;
++  u16 outside_port;
++  vl_api_ip4_address_t ext_host_address;
++  u16 ext_host_port;
++  u16 protocol;
++  vl_api_nat_config_flags_t flags;
++  u64 time_since_last_heard;
++  u64 total_bytes;
++  u32 total_pkts;
++};
++
++/** \brief Read NAT sessions a page at a time, in session pool order
++    One reply carries the whole page, so a call holds the workers at the
++    barrier only briefly and a caller can read every session in short steps.
++    A session keeps its pool index while it exists, so a full pass sees each
++    session that lives through it exactly once; sessions made or freed
++    meanwhile may be missed.
++    Sessions that have timed out but are not yet freed are left out.
++    @param client_index - opaque cookie to identify the sender
++    @param context - sender context, to match reply w/ request
++    @param thread_index - per-thread data index to start from, 0 at first
++    @param cursor - session pool index to start from, 0 at first
++    @param max_sessions - most sessions to return, 0 or above 1024 means 1024
++*/
++define nat44_ed_session_page_get {
++  u32 client_index;
++  u32 context;
++  u32 thread_index;
++  u32 cursor;
++  u32 max_sessions;
++};
++
++/** \brief A page of NAT sessions
++    @param context - sender context, to match reply w/ request
++    @param retval - return code
++    @param thread_index - where the next page starts, ~0 when all were read
++    @param cursor - where the next page starts, ~0 when all were read
++    @param n_sessions - number of sessions in this page
++    @param sessions - the sessions
++*/
++define nat44_ed_session_page_get_reply {
++  u32 context;
++  i32 retval;
++  u32 thread_index;
++  u32 cursor;
++  u32 n_sessions;
++  vl_api_nat44_ed_session_page_entry_t sessions[n_sessions];
++};
+--- a/src/plugins/nat/nat44-ed/nat44_ed_api.c
++++ b/src/plugins/nat/nat44-ed/nat44_ed_api.c
+@@ -1689,6 +1689,96 @@ vl_api_nat44_user_session_v3_dump_t_handler (
+     }
+ }
+ 
++#define NAT44_ED_SESSION_PAGE_MAX 1024
++
++static void
++nat44_ed_session_page_fill (vl_api_nat44_ed_session_page_entry_t *e,
++			    snat_session_t *s, f64 now)
++{
++  clib_memcpy (e->inside_ip_address, &s->in2out.addr, 4);
++  clib_memcpy (e->outside_ip_address, &s->out2in.addr, 4);
++  clib_memcpy (e->ext_host_address, &s->ext_host_addr, 4);
++  e->ext_host_port = s->ext_host_port;
++  e->inside_port = s->in2out.port;
++  e->outside_port = s->out2in.port;
++  e->protocol = clib_host_to_net_u16 (s->proto);
++  e->flags = NAT_API_IS_EXT_HOST_VALID;
++  if (nat44_ed_is_session_static (s))
++    e->flags |= NAT_API_IS_STATIC;
++  if (nat44_ed_is_twice_nat_session (s))
++    e->flags |= NAT_API_IS_TWICE_NAT;
++  e->time_since_last_heard =
++    clib_host_to_net_u64 ((u64) (now - s->last_heard));
++  e->total_bytes = clib_host_to_net_u64 (s->total_bytes);
++  e->total_pkts = clib_host_to_net_u32 (s->total_pkts);
++}
++
++/* Timed-out sessions wait to be freed; they are left out, as is_timed_out
++ * marks them in the session details. */
++static_always_inline u32
++nat44_ed_session_page_keep (snat_session_t *s, f64 now)
++{
++  return now < s->last_heard + nat44_session_get_timeout (&snat_main, s);
++}
++
++static void
++vl_api_nat44_ed_session_page_get_t_handler (
++  vl_api_nat44_ed_session_page_get_t *mp)
++{
++  vl_api_nat44_ed_session_page_get_reply_t *rmp;
++  snat_main_t *sm = &snat_main;
++  snat_main_per_thread_data_t *tsm;
++  f64 now = vlib_time_now (vlib_get_main ());
++  u32 ti0 = clib_net_to_host_u32 (mp->thread_index);
++  u32 c0 = clib_net_to_host_u32 (mp->cursor);
++  u32 max = clib_net_to_host_u32 (mp->max_sessions);
++  u32 ti, cursor, n = 0;
++  i32 rv = 0;
++
++  if (max == 0 || max > NAT44_ED_SESSION_PAGE_MAX)
++    max = NAT44_ED_SESSION_PAGE_MAX;
++
++  /* Count the page first: the reply is sized to fit it. */
++  for (ti = ti0, cursor = c0; ti < vec_len (sm->per_thread_data);
++       ti++, cursor = 0)
++    {
++      tsm = vec_elt_at_index (sm->per_thread_data, ti);
++      if (pool_is_free_index (tsm->sessions, cursor))
++	cursor = pool_next_index (tsm->sessions, cursor);
++      for (; cursor != ~0; cursor = pool_next_index (tsm->sessions, cursor))
++	{
++	  if (n == max)
++	    goto counted;
++	  n += nat44_ed_session_page_keep (
++	    pool_elt_at_index (tsm->sessions, cursor), now);
++	}
++    }
++  ti = ~0;
++  cursor = ~0;
++
++counted:
++  REPLY_MACRO3_ZERO (
++    VL_API_NAT44_ED_SESSION_PAGE_GET_REPLY,
++    n * sizeof (rmp->sessions[0]), ({
++      u32 t, c, k = 0;
++      rmp->thread_index = clib_host_to_net_u32 (ti);
++      rmp->cursor = clib_host_to_net_u32 (cursor);
++      rmp->n_sessions = clib_host_to_net_u32 (n);
++      for (t = ti0, c = c0; k < n; t++, c = 0)
++	{
++	  tsm = vec_elt_at_index (sm->per_thread_data, t);
++	  if (pool_is_free_index (tsm->sessions, c))
++	    c = pool_next_index (tsm->sessions, c);
++	  for (; c != ~0 && k < n; c = pool_next_index (tsm->sessions, c))
++	    {
++	      snat_session_t *s = pool_elt_at_index (tsm->sessions, c);
++	      if (nat44_ed_session_page_keep (s, now))
++		nat44_ed_session_page_fill (&rmp->sessions[k++], s, now);
++	    }
++	}
++    }));
++}
++
+ /* API definitions */
+ #include <vnet/format_fns.h>
+ #include <nat/nat44-ed/nat44_ed.api.c>
+--- a/src/plugins/nat/nat44-ei/nat44_ei.api
++++ b/src/plugins/nat/nat44-ei/nat44_ei.api
+@@ -869,6 +869,71 @@ define nat44_ei_user_session_v2_details {
+   u16 ext_host_port;
+ };
+ 
++/** \brief One NAT session in a session page
++    Ports are in network byte order, as in the session details messages.
++    @param inside_ip_address - inside IPv4 address
++    @param inside_port - inside port, 0 for an unknown protocol
++    @param outside_ip_address - outside IPv4 address
++    @param outside_port - outside port, 0 for an unknown protocol
++    @param ext_host_address - external host IPv4 address
++    @param ext_host_port - external host port
++    @param protocol - IP protocol
++    @param flags - flag NAT_IS_STATIC if session is static
++    @param time_since_last_heard - seconds since the last packet
++    @param total_bytes - count of bytes sent through the session
++    @param total_pkts - count of packets sent through the session
++*/
++typedef nat44_ei_session_page_entry {
++  vl_api_ip4_address_t inside_ip_address;
++  u16 inside_port;
++  vl_api_ip4_address_t outside_ip_address;
++  u16 outside_port;
++  vl_api_ip4_address_t ext_host_address;
++  u16 ext_host_port;
++  u16 protocol;
++  vl_api_nat44_ei_config_flags_t flags;
++  u64 time_since_last_heard;
++  u64 total_bytes;
++  u32 total_pkts;
++};
++
++/** \brief Read NAT sessions a page at a time, in session pool order
++    One reply carries the whole page, so a call holds the workers at the
++    barrier only briefly and a caller can read every session in short steps.
++    A session keeps its pool index while it exists, so a full pass sees each
++    session that lives through it exactly once; sessions made or freed
++    meanwhile may be missed.
++    @param client_index - opaque cookie to identify the sender
++    @param context - sender context, to match reply w/ request
++    @param thread_index - per-thread data index to start from, 0 at first
++    @param cursor - session pool index to start from, 0 at first
++    @param max_sessions - most sessions to return, 0 or above 1024 means 1024
++*/
++define nat44_ei_session_page_get {
++  u32 client_index;
++  u32 context;
++  u32 thread_index;
++  u32 cursor;
++  u32 max_sessions;
++};
++
++/** \brief A page of NAT sessions
++    @param context - sender context, to match reply w/ request
++    @param retval - return code
++    @param thread_index - where the next page starts, ~0 when all were read
++    @param cursor - where the next page starts, ~0 when all were read
++    @param n_sessions - number of sessions in this page
++    @param sessions - the sessions
++*/
++define nat44_ei_session_page_get_reply {
++  u32 context;
++  i32 retval;
++  u32 thread_index;
++  u32 cursor;
++  u32 n_sessions;
++  vl_api_nat44_ei_session_page_entry_t sessions[n_sessions];
++};
++
+ /** \brief Delete NAT44 session
+     @param client_index - opaque cookie to identify the sender
+     @param context - sender context, to match reply w/ request
+--- a/src/plugins/nat/nat44-ei/nat44_ei_api.c
++++ b/src/plugins/nat/nat44-ei/nat44_ei_api.c
+@@ -1355,6 +1355,100 @@ vl_api_nat44_ei_user_session_v2_dump_t_handler (
+     }
+ }
+ 
++#define NAT44_EI_SESSION_PAGE_MAX 1024
++
++static void
++nat44_ei_session_page_fill (vl_api_nat44_ei_session_page_entry_t *e,
++			    nat44_ei_session_t *s, f64 now)
++{
++  clib_memcpy (e->inside_ip_address, &s->in2out.addr, 4);
++  clib_memcpy (e->outside_ip_address, &s->out2in.addr, 4);
++  clib_memcpy (e->ext_host_address, &s->ext_host_addr, 4);
++  e->ext_host_port = s->ext_host_port;
++  if (nat44_ei_is_unk_proto_session (s))
++    {
++      e->inside_port = 0;
++      e->outside_port = 0;
++      e->protocol = ntohs (s->in2out.port);
++    }
++  else
++    {
++      e->inside_port = s->in2out.port;
++      e->outside_port = s->out2in.port;
++      e->protocol = ntohs (nat_proto_to_ip_proto (s->nat_proto));
++    }
++  if (nat44_ei_is_session_static (s))
++    e->flags |= NAT44_EI_STATIC_MAPPING;
++  e->time_since_last_heard =
++    clib_host_to_net_u64 ((u64) (now - s->last_heard));
++  e->total_bytes = clib_host_to_net_u64 (s->total_bytes);
++  e->total_pkts = clib_host_to_net_u32 (s->total_pkts);
++}
++
++static_always_inline u32
++nat44_ei_session_page_keep (nat44_ei_session_t *s, f64 now)
++{
++  return 1;
++}
++
++static void
++vl_api_nat44_ei_session_page_get_t_handler (
++  vl_api_nat44_ei_session_page_get_t *mp)
++{
++  vl_api_nat44_ei_session_page_get_reply_t *rmp;
++  nat44_ei_main_t *nm = &nat44_ei_main;
++  nat44_ei_main_per_thread_data_t *tnm;
++  f64 now = vlib_time_now (vlib_get_main ());
++  u32 ti0 = clib_net_to_host_u32 (mp->thread_index);
++  u32 c0 = clib_net_to_host_u32 (mp->cursor);
++  u32 max = clib_net_to_host_u32 (mp->max_sessions);
++  u32 ti, cursor, n = 0;
++  i32 rv = 0;
++
++  if (max == 0 || max > NAT44_EI_SESSION_PAGE_MAX)
++    max = NAT44_EI_SESSION_PAGE_MAX;
++
++  /* Count the page first: the reply is sized to fit it. */
++  for (ti = ti0, cursor = c0; ti < vec_len (nm->per_thread_data);
++       ti++, cursor = 0)
++    {
++      tnm = vec_elt_at_index (nm->per_thread_data, ti);
++      if (pool_is_free_index (tnm->sessions, cursor))
++	cursor = pool_next_index (tnm->sessions, cursor);
++      for (; cursor != ~0; cursor = pool_next_index (tnm->sessions, cursor))
++	{
++	  if (n == max)
++	    goto counted;
++	  n += nat44_ei_session_page_keep (
++	    pool_elt_at_index (tnm->sessions, cursor), now);
++	}
++    }
++  ti = ~0;
++  cursor = ~0;
++
++counted:
++  REPLY_MACRO3_ZERO (
++    VL_API_NAT44_EI_SESSION_PAGE_GET_REPLY,
++    n * sizeof (rmp->sessions[0]), ({
++      u32 t, c, k = 0;
++      rmp->thread_index = clib_host_to_net_u32 (ti);
++      rmp->cursor = clib_host_to_net_u32 (cursor);
++      rmp->n_sessions = clib_host_to_net_u32 (n);
++      for (t = ti0, c = c0; k < n; t++, c = 0)
++	{
++	  tnm = vec_elt_at_index (nm->per_thread_data, t);
++	  if (pool_is_free_index (tnm->sessions, c))
++	    c = pool_next_index (tnm->sessions, c);
++	  for (; c != ~0 && k < n; c = pool_next_index (tnm->sessions, c))
++	    {
++	      nat44_ei_session_t *s = pool_elt_at_index (tnm->sessions, c);
++	      if (nat44_ei_session_page_keep (s, now))
++		nat44_ei_session_page_fill (&rmp->sessions[k++], s, now);
++	    }
++	}
++    }));
++}
++
+ static void
+ vl_api_nat44_ei_del_session_t_handler (vl_api_nat44_ei_del_session_t *mp)
+ {

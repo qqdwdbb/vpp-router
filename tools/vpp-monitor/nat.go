@@ -118,6 +118,13 @@ type natAPI interface {
 	close()
 }
 
+// natPager is a natAPI that can also read every session a page at a time
+// (patches/vpp/0061), with no user left out and only short stops of the workers.
+type natPager interface {
+	paged() bool
+	allSessions(limit int) (sessions []natSession, complete bool, err error)
+}
+
 type NATSessionRow struct {
 	Exit     string  `json:"exit"`
 	Protocol string  `json:"protocol"`
@@ -268,23 +275,49 @@ func (s *NATService) read(now time.Time) *NATReport {
 	current := make(map[natKey]natCounters)
 	exits := make(map[string]*NATExitRow)
 	var rows []NATSessionRow
+	// With paged reads every session is read up front and handed to its user by
+	// inside address; a user in several VRFs takes them all on its first row.
+	var byAddress map[string][]natSession
+	pagedComplete := false
+	if pager, ok := s.api.(natPager); ok && pager.paged() {
+		all, complete, err := pager.allSessions(natPageMax)
+		if err != nil {
+			return s.unavailable(now, err)
+		}
+		pagedComplete = complete
+		report.Truncated = !complete
+		byAddress = make(map[string][]natSession)
+		for _, session := range all {
+			address := endpointAddress(session.Inside).String()
+			byAddress[address] = append(byAddress[address], session)
+		}
+	}
 	budget := natMaxRead
 	for _, user := range users {
 		row := NATUserRow{Address: user.Address, Dynamic: user.Dynamic, Static: user.Static}
 		count := int(user.Dynamic + user.Static)
 		report.TotalSessions += uint64(count)
-		// A user that does not fit is left out rather than cut off partway: one dump
-		// cannot be stopped early, and the busiest users are visited first.
-		if count > budget {
-			report.Truncated = true
-			report.Users = append(report.Users, row)
-			continue
+		var sessions []natSession
+		if byAddress != nil {
+			list, ok := byAddress[user.Address]
+			row.Read = ok || pagedComplete
+			delete(byAddress, user.Address)
+			sessions = list
+		} else {
+			// A user that does not fit is left out rather than cut off partway: one dump
+			// cannot be stopped early, and the busiest users are visited first.
+			if count > budget {
+				report.Truncated = true
+				report.Users = append(report.Users, row)
+				continue
+			}
+			list, err := s.api.sessions(user)
+			if err != nil {
+				return s.unavailable(now, err)
+			}
+			row.Read = true
+			sessions = list
 		}
-		sessions, err := s.api.sessions(user)
-		if err != nil {
-			return s.unavailable(now, err)
-		}
-		row.Read = true
 		budget -= len(sessions)
 		report.ReadSessions += len(sessions)
 		for _, session := range sessions {
@@ -420,6 +453,7 @@ type vppNAT struct {
 	conn   *core.Connection
 	ch     api.Channel
 	ed     bool
+	page   bool // the paged session reads of patches/vpp/0061
 	names  map[uint32]string
 	labels *InterfaceLabels
 }
@@ -457,7 +491,9 @@ func dialVPPNAT(socket string, labels *InterfaceLabels) (natAPI, error) {
 		conn.Disconnect()
 		return nil, fmt.Errorf("this VPP has no compatible NAT44-EI or NAT44-ED API: %w", err)
 	}
-	return &vppNAT{conn: conn, ch: ch, ed: ed, labels: labels}, nil
+	v := &vppNAT{conn: conn, ch: ch, ed: ed, labels: labels}
+	v.page = v.pagedSupported()
+	return v, nil
 }
 
 func (v *vppNAT) close() {
