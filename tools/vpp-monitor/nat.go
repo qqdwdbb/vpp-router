@@ -34,6 +34,9 @@ import (
 const (
 	natMinInterval = 5 * time.Second
 	natIdleClose   = 30 * time.Second
+	// Interface addresses are read again this often, so a WAN that gets a new address
+	// (PPPoE redial, DHCP) or a new exit shows up under its name while the page stays open.
+	natExitsMaxAge = 30 * time.Second
 	natMaxRead     = 5000
 	natMaxRows     = 300
 )
@@ -199,6 +202,7 @@ type NATService struct {
 	lastRead time.Time
 	idle     *time.Timer
 	exits    *natLocal
+	exitsAt  time.Time
 }
 
 func NewNATService(dial func() (natAPI, error)) *NATService {
@@ -251,12 +255,12 @@ func (s *NATService) read(now time.Time) *NATReport {
 		}
 		s.api = api
 	}
-	if s.exits == nil {
+	if s.exits == nil || now.Sub(s.exitsAt) >= natExitsMaxAge {
 		exits, err := s.api.exits()
 		if err != nil {
 			return s.unavailable(now, err)
 		}
-		s.exits = exits
+		s.exits, s.exitsAt = exits, now
 	}
 	users, err := s.api.users()
 	if err != nil {

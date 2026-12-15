@@ -12,13 +12,15 @@ import (
 )
 
 type fakeNAT struct {
-	list     []natUser
-	byUser   map[string][]natSession
-	reads    int
-	dumped   []string
-	usersErr error
-	closed   int
-	ed       bool
+	list      []natUser
+	byUser    map[string][]natSession
+	reads     int
+	dumped    []string
+	usersErr  error
+	closed    int
+	ed        bool
+	local     *natLocal
+	exitReads int
 }
 
 func (f *fakeNAT) mode() string {
@@ -29,6 +31,10 @@ func (f *fakeNAT) mode() string {
 }
 
 func (f *fakeNAT) exits() (*natLocal, error) {
+	f.exitReads++
+	if f.local != nil {
+		return f.local, nil
+	}
 	return testLocal(), nil
 }
 
@@ -460,5 +466,27 @@ func TestNATPageReplyDecodes(t *testing.T) {
 	}
 	if err := out.Unmarshal(b[:len(b)-1]); err == nil {
 		t.Fatal("short reply accepted")
+	}
+}
+
+func TestExitsAreReadAgainAfterAnAddressChange(t *testing.T) {
+	session := natSession{Protocol: 6, Inside: "10.0.0.1:1", Outside: "3.3.3.3:5", External: "8.8.8.8:443", Bytes: 1, Packets: 1}
+	f := &fakeNAT{
+		list:   []natUser{{Address: "10.0.0.1", Dynamic: 1}},
+		byUser: map[string][]natSession{"10.0.0.1": {session}},
+	}
+	s, now := natService(f)
+	if report := s.Report(); report.Sessions[0].Exit != "3.3.3.3" {
+		t.Fatalf("sessions = %+v", report.Sessions)
+	}
+	// The WAN redials and gets 3.3.3.3; the page stays open.
+	f.local = &natLocal{Names: map[string]string{"3.3.3.3": "wan"}}
+	*now = now.Add(natMinInterval)
+	if report := s.Report(); report.Sessions[0].Exit != "3.3.3.3" || f.exitReads != 1 {
+		t.Fatalf("exits read %d times, sessions = %+v", f.exitReads, report.Sessions)
+	}
+	*now = now.Add(natExitsMaxAge)
+	if report := s.Report(); report.Sessions[0].Exit != "wan" || f.exitReads != 2 {
+		t.Fatalf("exits read %d times, sessions = %+v", f.exitReads, report.Sessions)
 	}
 }
