@@ -59,11 +59,20 @@ def serve(root, interface='mgmt0', advertise=True):
                 continue
             requested = (root / 'pd-prefix').read_text().strip()
             prefix = ipaddress.IPv6Network(requested) if requested != 'none' else None
+            old = options(fields[25][12:]).get(26)
+            named = ipaddress.IPv6Network((old[9:25], old[8])) if old and len(old) >= 25 and old[8] else None
+            hint = named if kind == 1 else None
+            # Like an ISP that hands out a prefix per session but gives a client the one it
+            # names again (a Solicit hint, RFC 8415 18.2.1, then the Request and Renews that
+            # carry it), when the test asks for that.
+            if (named and named.prefixlen == getattr(prefix, 'prefixlen', None) and
+                    (root / 'pd-honor-hint').exists()):
+                prefix = named
             # Short T1 gives a bounded real Renew test without forcing VPP restart.
             ia_prefix = (struct.pack('!IIB', 120, 180, prefix.prefixlen) + prefix.network_address.packed) if prefix else None
-            old = options(fields[25][12:]).get(26)
             withdrawn = b''
-            if old and (prefix is None or old[9:25] != prefix.network_address.packed):
+            # A Solicit names at most a hint, no lease of its own to withdraw.
+            if old and kind != 1 and (prefix is None or old[9:25] != prefix.network_address.packed):
                 withdrawn = option(26, struct.pack('!IIB', 0, 0, old[8]) + old[9:25])
             ia_pd = fields[25][:4] + struct.pack('!II', 3, 6) + withdrawn + (option(26, ia_prefix) if prefix else b'')
             reply = bytes([2 if kind == 1 else 7]) + packet[1:4]
@@ -72,7 +81,8 @@ def serve(root, interface='mgmt0', advertise=True):
                 reply += option(7, b'\xff')
             sock.sendto(reply, peer)
             with (root / 'pd-events.jsonl').open('a') as log:
-                log.write(json.dumps({'kind': kind, 'prefix': str(prefix) if prefix else None}) + '\n')
+                log.write(json.dumps({'kind': kind, 'prefix': str(prefix) if prefix else None,
+                                      'hint': str(hint) if hint else None}) + '\n')
 
 
 def capture(root):

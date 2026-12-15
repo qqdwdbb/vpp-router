@@ -190,6 +190,17 @@ tap_plugin。2026-12-10 在 R6S 上和 0058 一起部署：`vpp_main` 空闲时�
 耗尽的队列 up 后补满、空闲时进程停在 `event wait`、带待补状态删接口无事；去掉信号的对照构建三轮都卡住，
 不为 down 接口轮询的对照构建在 down 一项失败。
 
+VPP 0060 给 DHCPv6-PD 客户端加前缀提示：`dhcp6 pd client <接口> prefix group <组> hint <前缀>/<长度>`。
+VPP 原来的 Solicit 只带空的 IA_PD。按 PPPoE 会话分配前缀的运营商每次都给一个新前缀，而 PPPoE WAN 上每次
+VPP 重启都是新会话：LAN 重新编址，旧地址作为已弃用地址留在主机上，一天重启多次就占满主机的地址上限
+（macOS 16 个前缀、Linux 每接口 16 个地址），LAN 的 IPv6 整个断掉。提示按 RFC 8415 18.2.1 写成 Solicit 的
+IA Prefix 选项，两个生存期为 0；服务器能再给就给，给不了就忽略。提示只放进 Solicit（包括前缀过期后重新
+Solicit），Request、Renew、Rebind 照旧带租到的前缀；`::/<长度>` 只要求长度。disable 清掉提示，已启用时
+再执行一次带提示的命令替换它；Binary API 不变，也不动提示。`show ip6 pd clients` 显示提示。前缀由
+`vpp-router-sync` 记在 `/var/lib/vpp-router-sync/pd-hint.json`（`ipv6.pd_hint_file`），PPPoE 新会话
+重新初始化 DHCPv6-PD 时带上；没有这个补丁的 VPP 拒绝整行，同步器改用不带提示的命令。只改 dhcp_plugin。
+2026-12-15 部署到 R6S：重启 VPP 后 PPPoE 新会话给回了同一个前缀，之前每次重启都换前缀。
+
 2026-12-10 `vpp-router-sync` 和 `source-routes.py` 改用一条常驻 CLI 连接（`routersync/vppcli.py`，不再每条
 命令起一个 vppctl），部署到 R6S。曾试过让 `wg-timer-manager`（每 10 ms）和 ip4/ip6 full reassembly 过期扫描
 （各每 50 ms）只在有事可做时醒来，合计只省约 0.5% 的一个 A55 核；前者依赖 vppinfra 时间轮的内部细节，后者

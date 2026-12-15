@@ -72,6 +72,8 @@ Renew（最长 T1）才给新的委派前缀，这段时间 LAN 用的是上游�
 - `routes_file`（安装了面板时为 `/run/vpp-router-sync/routes.json`）：默认路由变化时写入 table 0 的
   `0.0.0.0/0`、`::/0` 经过的接口，以及本进程 PID 和 CLI socket 的 inode。vpp-firewall 读它，
   不再自己查这两条路由（那个 API 会让 worker 停一下）；写入者不在或 VPP 重启过，它就自己查。
+- `ipv6.pd_hint_file`（安装器写 `/var/lib/vpp-router-sync/pd-hint.json`）：记下租到的委派前缀，PPPoE 新会话
+  时用前缀提示要回它（VPP 补丁 0060），见 `deploy/ipv6/README.md`。只在前缀变化时写；写不了只记警告。
 - `ipv6.downstream_pd`（可选）：向下游路由器委派前缀，见下一节。
 - `gso.enabled`（安装器写 `true`）：给每个接口（`local0` 除外）加一次 `feature gso`，新建的接口下一轮补上，
   VPP 重启后重新检查。安装器把 `vpp-host` 和 Gate 的 `gate-tproxy` 建成 `gso gro-coalesce` 的 TAP：Linux

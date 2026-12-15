@@ -65,6 +65,9 @@ def validate(config):
     for key in ('lan_interface', 'wan_interface', 'prefix_group'):
         if key in ipv6 and not NAME.fullmatch(ipv6[key]):
             raise ValueError('invalid ipv6.' + key)
+    hint = ipv6.get('pd_hint_file')
+    if hint is not None and not (isinstance(hint, str) and hint.startswith('/') and not hint.startswith('/run/')):
+        raise ValueError('ipv6.pd_hint_file must be an absolute path that outlives a reboot')
     if ipv6.get('wan_interface') == 'WAN_INTERFACE':
         raise ValueError('Configure the actual WAN interface before starting')
     if ipv6.get('enabled', True) and ipv6:

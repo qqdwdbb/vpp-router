@@ -51,6 +51,12 @@ PPPoE WAN 设置 `pppoe_pd: true`（安装器自动生成）。同步器等待 I
 PPPoE `ipv6-up` 每次重启 dhcp6c 相同，T4391）。以前断线时把标识清空，重拨被当成同步器
 重启，旧租约在时不重绑，DHCPv6 继续用旧链路本地地址续租，前缀可能一直拿不回来。
 
+`pd_hint_file`（安装器写 `/var/lib/vpp-router-sync/pd-hint.json`）：租到的委派前缀变化时写进这个文件，
+PPPoE 新会话重新初始化 DHCPv6-PD 时用 `hint` 要回它（VPP 补丁 0060，RFC 8415 18.2.1 的前缀提示）。
+按会话分配前缀的运营商这样在 VPP 重启、重拨和整机重启后多半给回同一个前缀，LAN 不用重新编址。它不在
+`/run` 里，整机重启后也在。上游重新编址时的重绑不带提示：那时要的是新前缀。VPP 没有 0060 时拒绝带提示的
+命令，同步器改用不带提示的，之后同一个 VPP 进程不再尝试。不设这一项就不记也不提示。
+
 可选 `ipsec_config` 使用现有 `tools/ipsec/ipsec-prefix-sync.py` 的池计算与
 原子写入函数，更新两个 `rightsourceip`，保留 IPv4、认证及其他配置。
 证书/`%default` 的 IPv6 范围仍是 `前缀::100–前缀::200`（包含两端），排除已有有效 DHCP 租约。

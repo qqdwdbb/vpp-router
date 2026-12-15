@@ -56,3 +56,4 @@
 0057-gro-pseudo-header-checksum.patch
 0058-vlib-round-up-file-poll-timeout.patch
 0059-tap-refill-retry-on-demand.patch
+0060-dhcp6-pd-solicit-prefix-hint.patch

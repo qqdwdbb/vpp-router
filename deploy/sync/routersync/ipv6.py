@@ -1,8 +1,11 @@
 """IPv6-PD: DHCPv6-PD rebind (PPPoE redial, upstream renumbering) and the RA prefix lifecycle on the LAN."""
 import ipaddress as ip
+import json
 import logging
+from pathlib import Path
 
 from . import snapshot as snap
+from .atomic import write_atomic
 from .config import DEPRECATE_MAX_SECONDS, DEPRECATE_REFRESH_SECONDS, DEPRECATE_SECONDS, DEPRECATED_VALID
 
 LOG = logging.getLogger('vpp-router-sync')
@@ -47,6 +50,49 @@ class Prefixes:
         self.pppoe_pd_identity = None
         # Global /64s on the WAN in the last pass; None until the first one is seen.
         self.wan_prefixes = set(saved['wan_prefixes']) if saved.get('wan_prefixes') else None
+        # The delegated prefix last held, asked for again after a new PPPoE session (VPP 0060).
+        self.hint_path = Path(config['pd_hint_file']) if config.get('pd_hint_file') else None
+        self.hint = self.load_hint()
+        self.hint_supported = True
+        self.hint_unsaved = None
+
+    def load_hint(self):
+        if not self.hint_path:
+            return None
+        try:
+            prefix = ip.ip_network(json.loads(self.hint_path.read_text())['prefix'])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return str(prefix) if prefix.version == 6 and 0 < prefix.prefixlen < 128 else None
+
+    def remember_lease(self, snapshot):
+        """Keep the delegated prefix in /var/lib, so the next session, VPP or system start asks for it.
+
+        A delegating router that assigns prefixes per PPPoE session gives a new one to every
+        empty request; each one renumbers the LAN, and clients that collect deprecated
+        addresses from many of them in a day reach their cap and lose IPv6. The file is
+        written only when the prefix changes.
+        """
+        if not self.hint_path:
+            return
+        leases = [prefix for prefix, preferred, valid, remaining
+                  in snap.pd_leases(snapshot.prefixes, self.config['prefix_group'])
+                  if remaining > 0 and prefix.version == 6 and 0 < prefix.prefixlen < 128]
+        if not leases:
+            return
+        prefix = str(min(leases))
+        if prefix == self.hint:
+            return
+        self.hint = prefix
+        try:
+            write_atomic(self.hint_path, json.dumps({'prefix': prefix}) + '\n')
+        except OSError as exc:
+            # Best effort: still used while this daemon runs; RA publication goes on.
+            if self.hint_unsaved != prefix:
+                LOG.warning('Cannot save the DHCPv6-PD prefix %s to %s (%s)', prefix, self.hint_path, exc)
+            self.hint_unsaved = prefix
+            return
+        LOG.info('DHCPv6-PD prefix %s saved; asked for again after a new session', prefix)
 
     def restart(self, generation):
         """VPP starts without our PIOs. Working prefixes are cleared and published again;
@@ -64,6 +110,8 @@ class Prefixes:
         self.generation = generation
         # A new VPP solicits its lease afresh; its first RA is no renumbering.
         self.wan_prefixes = None
+        # It may be one with patch 0060 now.
+        self.hint_supported = True
 
     def command(self, prefix, value):
         self.cli(f"ip6 nd {self.config['lan_interface']} prefix {prefix} {value}")
@@ -88,14 +136,24 @@ class Prefixes:
         # Preserve a working lease on daemon restart; rebind after a new session.
         rebind = not has_lease or self.pppoe_pd_identity is not None
         if rebind:
-            self.rebind(interface)
-            LOG.info('Reinitialized DHCPv6-PD after IPv6CP on %s', interface)
+            hinted = self.rebind(interface, self.hint)
+            LOG.info('Reinitialized DHCPv6-PD after IPv6CP on %s%s', interface,
+                     f', asking for {self.hint}' if hinted else '')
         self.pppoe_pd_identity = identity
         return rebind
 
-    def rebind(self, interface):
+    def rebind(self, interface, hint=None):
+        """Start DHCPv6-PD on interface again; with hint, ask for that prefix. True if hinted."""
         self.cli(f'dhcp6 pd client {interface} disable')
-        self.cli(f"dhcp6 pd client {interface} prefix group {self.config['prefix_group']}")
+        command = f"dhcp6 pd client {interface} prefix group {self.config['prefix_group']}"
+        if hint and self.hint_supported:
+            # Without 0060 VPP rejects the line before it enables anything.
+            if 'unexpected input' not in self.cli(f'{command} hint {hint}'):
+                return True
+            self.hint_supported = False
+            LOG.warning('This VPP has no DHCPv6-PD prefix hint (patch 0060); asking without it')
+        self.cli(command)
+        return False
 
     def sync_wan_renumbering(self, snapshot):
         """Rebind DHCPv6-PD when a new global /64 appears on the WAN.
@@ -121,6 +179,7 @@ class Prefixes:
                 current.add(str(network))
         added = sorted(current - self.wan_prefixes) if self.wan_prefixes else []
         if added and snap.has_pd_lease(snapshot.prefixes, self.config['prefix_group']):
+            # No hint: the upstream has a new prefix to give, not the old one.
             self.rebind(interface)
             LOG.info('Reinitialized DHCPv6-PD after the upstream renumbered %s (%s)',
                      interface, ', '.join(added))
@@ -160,6 +219,7 @@ class Prefixes:
         redialled = self.sync_pppoe_pd(snapshot)
         if self.sync_wan_renumbering(snapshot) or redialled:
             snapshot.refresh('prefixes')
+        self.remember_lease(snapshot)
         active = consumed(snapshot.prefixes, snapshot.addresses,
                           self.config['lan_interface'], self.config['prefix_group'])
         gateway = snap.default6_gateway(snapshot.default6, self.config['wan_interface'])

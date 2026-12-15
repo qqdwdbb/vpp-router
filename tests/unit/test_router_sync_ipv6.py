@@ -116,6 +116,86 @@ class PrefixPublisherTests(unittest.TestCase):
         failed[0] = False
         self.assertTrue(publisher.prefixes.sync_pppoe_pd(snapshot(cli, '')))
 
+    def test_pppoe_pd_asks_for_the_saved_prefix(self):
+        detail = ('[0] access-interface wan0\n runtime pppox-interface pppoe0 sw-if-index 6\n'
+                  ' runtime session-state PPPOE_CLIENT_SESSION session-id 10\n'
+                  ' runtime ipv6cp-link-local local fe80::1 peer fe80::2\n')
+        lease = ('prefix: 2001:db8:0:10::/60, prefix group: wan-pd, preferred lifetime: 3600, '
+                 'valid lifetime: 7200 (7000.5 remaining)')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'sub' / 'pd-hint.json'
+            config = dict(state_file='/run/pd-test/state.json', pppoe_pd=True, wan_interface='pppoe0',
+                          prefix_group='wan-pd', pd_hint_file=str(path))
+            commands = []
+            def cli(command):
+                if command == 'show pppoe client detail':
+                    return detail
+                commands.append(command)
+                return ''
+            publisher = make(config, cli)
+            # Nothing saved yet: the first session asks without a hint.
+            publisher.prefixes.sync_pppoe_pd(snapshot(cli, ''))
+            self.assertEqual(commands[-1], 'dhcp6 pd client pppoe0 prefix group wan-pd')
+            publisher.prefixes.remember_lease(snapshot(cli, lease))
+            self.assertEqual(json.loads(path.read_text()), {'prefix': '2001:db8:0:10::/60'})
+            mtime = path.stat().st_mtime_ns
+            publisher.prefixes.remember_lease(snapshot(cli, lease))
+            self.assertEqual(path.stat().st_mtime_ns, mtime)
+            # A new daemon (system start) and a new VPP: asks for the saved prefix.
+            commands.clear()
+            restarted = make(config, cli)
+            restarted.prefixes.restart(7)
+            self.assertTrue(restarted.prefixes.sync_pppoe_pd(snapshot(cli, '')))
+            self.assertEqual(commands, ['dhcp6 pd client pppoe0 disable',
+                                        'dhcp6 pd client pppoe0 prefix group wan-pd hint 2001:db8:0:10::/60'])
+            # A VPP without patch 0060 rejects the line: enable without the hint, and stop trying.
+            commands.clear()
+            def old_vpp(command):
+                if command.endswith('hint 2001:db8:0:10::/60'):
+                    commands.append(command)
+                    return "dhcp6 pd client: unexpected input `hint 2001:db8:0:10::/60'"
+                return cli(command)
+            restarted.prefixes.cli = old_vpp
+            restarted.prefixes.rebind('pppoe0', restarted.prefixes.hint)
+            restarted.prefixes.rebind('pppoe0', restarted.prefixes.hint)
+            self.assertEqual(commands, ['dhcp6 pd client pppoe0 disable',
+                                        'dhcp6 pd client pppoe0 prefix group wan-pd hint 2001:db8:0:10::/60',
+                                        'dhcp6 pd client pppoe0 prefix group wan-pd',
+                                        'dhcp6 pd client pppoe0 disable',
+                                        'dhcp6 pd client pppoe0 prefix group wan-pd'])
+            restarted.prefixes.restart(8)
+            self.assertTrue(restarted.prefixes.hint_supported)
+            # The upstream renumbered: a new prefix is saved, the old is not asked for.
+            restarted.prefixes.remember_lease(snapshot(cli, lease.replace(':10::', ':20::')))
+            self.assertEqual(make(config, cli).prefixes.hint, '2001:db8:0:20::/60')
+
+    def test_pd_hint_file_broken_or_unwritable(self):
+        lease = ('prefix: 2001:db8:0:10::/60, prefix group: wan-pd, preferred lifetime: 3600, '
+                 'valid lifetime: 7200 (7000.5 remaining)')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'pd-hint.json'
+            config = dict(state_file='/run/pd-test/state.json', wan_interface='pppoe0',
+                          prefix_group='wan-pd', pd_hint_file=str(path))
+            for text in ('', '{', '{"prefix": "192.0.2.0/24"}', '{"prefix": "::/0"}', '[]'):
+                path.write_text(text)
+                self.assertIsNone(make(config, Mock()).prefixes.hint, text)
+            path.unlink()
+            prefixes = make(config, Mock()).prefixes
+            with patch.object(ipv6, 'write_atomic', side_effect=PermissionError('read-only')):
+                with self.assertLogs(LOG, level='WARNING') as logs:
+                    prefixes.remember_lease(snapshot(Mock(), lease))
+                    prefixes.remember_lease(snapshot(Mock(), lease))
+            self.assertEqual(len(logs.records), 1)
+            self.assertEqual(prefixes.hint, '2001:db8:0:10::/60')
+            # Without pd_hint_file nothing is saved or asked for.
+            config.pop('pd_hint_file')
+            plain = make(config, Mock())
+            plain.prefixes.remember_lease(snapshot(Mock(), lease))
+            self.assertIsNone(plain.prefixes.hint)
+            for bad in ('relative.json', '/run/vpp-router-sync/pd-hint.json', 5):
+                with self.assertRaises(ValueError):
+                    configuration.validate({'ipv6': dict(config, enabled=False, pd_hint_file=bad)})
+
     def test_upstream_renumbering_rebinds_once(self):
         config = dict(state_file='/run/pd-test/state.json', wan_interface='wan0', prefix_group='wan-pd')
         wan = ['wan0 (up):\n L3 192.0.2.2/24\n']

@@ -1,0 +1,164 @@
+dhcp6-pd: optional prefix hint in Solicit
+
+Every new PPPoE session, and so every VPP restart on a PPPoE WAN, asked
+for a prefix with an empty IA_PD. A delegating router that hands prefixes
+out per session gives a new one each time, and the LAN is renumbered:
+clients keep the old addresses as deprecated, and with many restarts in a
+day they reach their per-interface address cap and lose IPv6 altogether.
+
+RFC 8415 18.2.1 lets a client name the prefix it wants in an IA Prefix
+option of the Solicit, with both lifetimes 0; a server that can give it
+out again usually does, and one that cannot ignores it. Add
+
+  dhcp6 pd client <interface> prefix group <name> hint <prefix>/<length>
+
+The hint goes into every Solicit of that client (also when it starts over
+after its prefixes expire), not into Request, Renew or Rebind, which carry
+the leased prefixes as before. A hint of ::/<length> asks for a length
+only. Disable clears it; giving the command again on an enabled client
+replaces it. The binary API is unchanged and leaves the hint alone.
+`show ip6 pd clients` prints it.
+
+--- a/src/plugins/dhcp/dhcp6_pd_client_cp.c
++++ b/src/plugins/dhcp/dhcp6_pd_client_cp.c
+@@ -38,6 +38,9 @@ typedef struct
+   f64 T2_due_time;
+   u32 prefix_count;
+   u8 rebinding;
++  /* Prefix hint for Solicit (RFC 8415 18.2.1); hint_length 0 means none */
++  ip6_address_t hint;
++  u8 hint_length;
+ } client_state_t;
+ 
+ typedef struct
+@@ -216,7 +219,16 @@ send_client_message_start_stop (u32 sw_if_index, u32 server_index,
+ 
+   params.T1 = 0;
+   params.T2 = 0;
+-  if (vec_len (prefix_list) != 0)
++  if (msg_type == DHCPV6_MSG_SOLICIT && start && vec_len (prefix_list) == 0 &&
++      client_state->hint_length != 0)
++    {
++      /* Ask for the prefix held before: the server may ignore it. Lifetimes
++       * are 0 in a hint. */
++      vec_validate (prefixes, 0);
++      prefixes[0].prefix = client_state->hint;
++      prefixes[0].prefix_length = client_state->hint_length;
++    }
++  else if (vec_len (prefix_list) != 0)
+     vec_validate (prefixes, vec_len (prefix_list) - 1);
+   for (i = 0; i < vec_len (prefix_list); i++)
+     {
+@@ -1199,6 +1211,9 @@ ip6_pd_clients_show_command_function (vlib_main_t * vm,
+ 	    rebinding = "";
+ 	  prefix_group =
+ 	    pm->prefix_group_name_by_index[cs->prefix_group_index];
++	  if (cs->hint_length)
++	    vlib_cli_output (vm, "sw_if_index: %u, prefix hint: %U/%u", i,
++			     format_ip6_address, &cs->hint, cs->hint_length);
+ 	  if (cs->T1)
+ 	    vlib_cli_output (vm,
+ 			     "sw_if_index: %u, prefix group: %s, T1: %u (%v), "
+@@ -1225,9 +1240,23 @@ VLIB_CLI_COMMAND (ip6_pd_clients_show_command, static) = {
+ 
+ 
+ 
++static int
++dhcp6_pd_client_enable_disable_hint (u32 sw_if_index, const u8 *prefix_group,
++				     u8 enable, const ip6_address_t *hint,
++				     u8 hint_length);
++
+ int
+ dhcp6_pd_client_enable_disable (u32 sw_if_index,
+ 				const u8 * prefix_group, u8 enable)
++{
++  return dhcp6_pd_client_enable_disable_hint (sw_if_index, prefix_group,
++					      enable, 0, 0);
++}
++
++static int
++dhcp6_pd_client_enable_disable_hint (u32 sw_if_index, const u8 *prefix_group,
++				     u8 enable, const ip6_address_t *hint,
++				     u8 hint_length)
+ {
+   dhcp6_pd_client_cp_main_t *rm = &dhcp6_pd_client_cp_main;
+   ip6_prefix_main_t *pm = &ip6_prefix_main;
+@@ -1262,6 +1291,17 @@ dhcp6_pd_client_enable_disable (u32 sw_if_index,
+       if (old_enabled
+ 	  && prefix_group_index != client_state->prefix_group_index)
+ 	return VNET_API_ERROR_INVALID_VALUE;
++      /* A new client starts without a hint (disable clears the state). On an
++       * enabled one a hint replaces the earlier for later Solicits; no hint
++       * leaves it as it is. */
++      if (hint && hint_length != 0 && hint_length <= 128)
++	{
++	  ip6_address_t mask;
++	  ip6_address_mask_from_width (&mask, hint_length);
++	  client_state->hint = *hint;
++	  ip6_address_mask (&client_state->hint, &mask);
++	  client_state->hint_length = hint_length;
++	}
+     }
+ 
+   if (!old_enabled && enable)
+@@ -1336,6 +1376,9 @@ dhcp6_pd_client_enable_disable_command_fn (vlib_main_t *
+   u8 *prefix_group = 0;
+   u32 sw_if_index = ~0;
+   u8 enable = 1;
++  ip6_address_t hint;
++  u32 hint_length = 0;
++  u8 has_hint = 0;
+   unformat_input_t _line_input, *line_input = &_line_input;
+ 
+   if (!unformat_user (input, unformat_line_input, line_input))
+@@ -1347,6 +1390,16 @@ dhcp6_pd_client_enable_disable_command_fn (vlib_main_t *
+ 	  (line_input, "%U", unformat_vnet_sw_interface, vnm, &sw_if_index))
+ 	;
+       else if (unformat (line_input, "prefix group %s", &prefix_group));
++      else if (unformat (line_input, "hint %U/%u", unformat_ip6_address,
++			 &hint, &hint_length))
++	{
++	  if (hint_length == 0 || hint_length > 128)
++	    {
++	      error = clib_error_return (0, "invalid hint prefix length");
++	      goto done;
++	    }
++	  has_hint = 1;
++	}
+       else if (unformat (line_input, "disable"))
+ 	enable = 0;
+       else
+@@ -1361,8 +1414,9 @@ dhcp6_pd_client_enable_disable_command_fn (vlib_main_t *
+     error = clib_error_return (0, "Prefix group must be set when enabling");
+   else if (sw_if_index != ~0)
+     {
+-      if (dhcp6_pd_client_enable_disable (sw_if_index, prefix_group, enable)
+-	  != 0)
++      if (dhcp6_pd_client_enable_disable_hint (sw_if_index, prefix_group,
++					       enable, has_hint ? &hint : 0,
++					       hint_length) != 0)
+ 	error = clib_error_return (0, "Invalid sw_if_index or prefix group");
+     }
+   else
+@@ -1383,13 +1437,20 @@ done:
+  * @parblock
+  * Example of how to enable DHCPv6 PD client:
+  * @cliexcmd{dhcp6 pd client GigabitEthernet2/0/0 prefix group my-pd-group}
++ * Example of how to ask for the prefix held before a restart (a hint, which
++ * the server may ignore), or for a prefix length only:
++ * @cliexcmd{dhcp6 pd client GigabitEthernet2/0/0 prefix group my-pd-group
++ * hint 2001:db8:0:10::/60}
++ * @cliexcmd{dhcp6 pd client GigabitEthernet2/0/0 prefix group my-pd-group
++ * hint ::/56}
+  * Example of how to disable DHCPv6 PD client:
+  * @cliexcmd{dhcp6 pd client GigabitEthernet2/0/0 disable}
+  * @endparblock
+ ?*/
+ VLIB_CLI_COMMAND (dhcp6_pd_client_enable_disable_command, static) = {
+   .path = "dhcp6 pd client",
+-  .short_help = "dhcp6 pd client <interface> (prefix group <string> | disable)",
++  .short_help = "dhcp6 pd client <interface> (prefix group <string> "
++		"[hint <prefix>/<length>] | disable)",
+   .function = dhcp6_pd_client_enable_disable_command_fn,
+ };
+ 

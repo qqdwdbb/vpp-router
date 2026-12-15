@@ -181,7 +181,7 @@ N_KIND=(afp afp); N_IF=(wan-v lan-v); V_NAME=(host-wan-v host-lan-v)
 SEL=(0 1); LAN=(1); WAN_NIC=0; SINGLE=0; WAN_TRUNK=0; WAN_VLAN=1; LAN_VLAN=1
 WAN_MODE={mode}; LAN_CIDR=198.18.94.1/24; HOST_CIDR=; LAN_ULA=; IPV6_PD={int(ipv6)}
 NAT_MODE=ei; HAIRPIN=0; IPSEC={int(not ipv6)}; IPSEC_NS={self.names['ike']}; IPSEC_TAP_ID=2082
-PPPOE_IF=pppoe0; PPPOE_USER=lab; PPPOE_PASS=lab
+PPPOE_IF=pppoe0; PPPOE_USER=lab; PPPOE_PASS=lab; STATE={self.root}
 stable_mac(){{ echo 02:00:00:94:00:01; }}
 nat44(){{ echo 'nat44 ei'; }}
 '''
@@ -375,6 +375,7 @@ plugins {{ path {plugins} plugin default {{ disable }}
             interval_seconds=1, routes_file=str(self.root / 'routes.json'),
             wan=dict(config_dir=str(self.conf), state_dir=str(state.parent / 'wan')),
             ipv6=dict(enabled=True, pppoe_pd=True, wan_interface='pppoe0', lan_interface='loop0',
+                      pd_hint_file=str(self.root / 'pd-hint.json'),
                       prefix_group='wan-pd', withdraw_seconds=12, ra_max_interval_seconds=10,
                       deprecate_seconds=40, deprecate_max_seconds=40, deprecate_refresh_seconds=15)))
         self.clients.append(self.spawn('router-sync', [sys.executable, str(SOURCE / 'deploy/sync/router-sync.py'),
@@ -392,9 +393,14 @@ plugins {{ path {plugins} plugin default {{ disable }}
             return address
         lan = check('ipv6-pppoe-initial', '2001:db8:4500:')
         self.ipv6_firewall(lan)
+        wait(lambda: (self.root / 'pd-hint.json').exists() and
+             json.loads((self.root / 'pd-hint.json').read_text())['prefix'] == '2001:db8:4500::/56', 'PD prefix saved')
         session = re.search(r'session-id (\d+)', self.cli('show pppoe client detail'))[1]
         # Drop the session from the server side: the client redials with a new
         # session and IPv6CP link-local, and pd-sync must rebind DHCPv6-PD.
+        # The ISP would hand the new session another prefix, but gives the hinted one again.
+        (self.root / 'pd-prefix').write_text('2001:db8:4700::/56\n')
+        (self.root / 'pd-honor-hint').touch()
         events = len((self.root / 'pd-events.jsonl').read_text().splitlines())
         self.ns('isp', 'pkill', '-TERM', '-x', 'pppd')
         wait(lambda: (lambda m: m and m[1] != session)(
@@ -405,6 +411,13 @@ plugins {{ path {plugins} plugin default {{ disable }}
         wait(lambda: any(json.loads(line)['kind'] in (1, 3) for line in
                          (self.root / 'pd-events.jsonl').read_text().splitlines()[events:]), 'DHCPv6 rebind', 60)
         check('ipv6-pppoe-redial', '2001:db8:4500:')
+        solicits = [json.loads(line) for line in (self.root / 'pd-events.jsonl').read_text().splitlines()[events:]
+                    if json.loads(line)['kind'] == 1]
+        assert solicits and solicits[-1]['hint'] == '2001:db8:4500::/56', solicits
+        assert not self.lan_addresses('2001:db8:4700:'), 'the per-session prefix reached the LAN'
+        self.report.append(dict(phase='ipv6-pppoe-redial-hint', hint=solicits[-1]['hint']))
+        print(json.dumps(self.report[-1]), flush=True)
+        (self.root / 'pd-honor-hint').unlink()
         # The ISP delegates another prefix: the new one is published and the
         # old one stays announced as deprecated (preferred lifetime 0).
         (self.root / 'pd-prefix').write_text('2001:db8:4600::/56\n')
