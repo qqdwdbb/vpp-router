@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -277,5 +278,33 @@ func TestEagerRTOIsTighter(t *testing.T) {
 	plain, eager := g.rto("k"), g.eagerRTO("k")
 	if eager <= 160*time.Millisecond || eager > 210*time.Millisecond || plain < eager-50*time.Millisecond {
 		t.Fatalf("plain %s eager %s for a steady 160 ms upstream", plain, eager)
+	}
+}
+
+// Each upstream UDP query used to allocate a fresh 64 KiB read buffer.
+func TestUDPUpstreamReusesReadBuffer(t *testing.T) {
+	up, _ := lossyUpstream(t, func(q []byte, n int) [][]byte { return [][]byte{answerFor(q)} })
+	g := NewGate(&passResolver{}, up)
+	g.Timeout = 2 * time.Second
+	query := queryPacket()
+	msg, err := Decode(query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func() {
+		if _, _, err := g.queryUpstream(query, msg, up, 0, false, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask()
+	const n = 200
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range n {
+		ask()
+	}
+	runtime.ReadMemStats(&after)
+	if per := (after.TotalAlloc - before.TotalAlloc) / n; per > 32<<10 {
+		t.Fatalf("%d bytes allocated per upstream query, want under 32 KiB", per)
 	}
 }

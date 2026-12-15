@@ -331,6 +331,10 @@ func matches(reply, msg Message) bool {
 	return reply.ID == msg.ID && reply.Question == msg.Question && reply.Flags&0x8000 != 0
 }
 
+// udpReadBufs holds the read buffers of upstream UDP queries: one per query
+// would be a fresh 64 KiB heap allocation every time. Answers are copied out.
+var udpReadBufs = sync.Pool{New: func() any { return new([65535]byte) }}
+
 func (g *Gate) queryUpstream(query []byte, msg Message, upstream Upstream, mark uint32, tcp, eager bool) ([]byte, Message, error) {
 	network := "udp"
 	if tcp {
@@ -378,7 +382,9 @@ func (g *Gate) queryUpstream(query []byte, msg Message, upstream Upstream, mark 
 	key := rttKey(addr, mark)
 	sent := map[uint16]time.Time{}
 	copyQuery := append([]byte{}, query...)
-	buf := make([]byte, 65535)
+	bp := udpReadBufs.Get().(*[65535]byte)
+	defer udpReadBufs.Put(bp)
+	buf := bp[:]
 	sched := udpSchedule{eager: eager, gap: g.rto(key)}
 	if eager {
 		sched.gap = g.eagerRTO(key)
