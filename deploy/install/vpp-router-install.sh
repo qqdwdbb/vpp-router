@@ -2762,7 +2762,14 @@ gen_router_vpp() {
 		l3=$PPPOE_IF
 		echo "# PPPoE 拨号：$wan 承载 PPPoE，拨通后 $l3 得到 IPv4 地址和默认路由（MTU 1492，插件自己修正 TCP MSS）"
 		# IPv6 的默认路由也由插件装，经 IPv6CP 对端的链路本地地址：PPPoX 接口收不到 RA（见下面 IPv6 一段）
-		echo "create pppoe client $wan host-uniq 1 name $l3 linux-ifname ${N_IF[WAN_NIC]} username $PPPOE_USER password $PPPOE_PASS use-peer-dns add-default-route4$([ "${IPV6_PD:-0}" = 1 ] && echo " add-default-route6") ip4-hint-file $STATE/$l3.ip4"
+		# linux-ifname 只给 VPP 运行时内核网卡还在的（mlx、AF_PACKET）：插件退出时用它直接发 PADT。
+		# DPDK 接管的网卡没有内核网卡，写上一个不存在的名字，插件退出时会删掉会话文件却发不出
+		# PADT，下次启动也就不会经 VPP 补发；不写时会话文件留下，启动后先经 VPP 发 PADT 再拨号
+		local ifname_opt=
+		case ${N_KIND[WAN_NIC]} in
+		mlx | afp) [ "${N_IF[WAN_NIC]}" != - ] && ifname_opt=" linux-ifname ${N_IF[WAN_NIC]}" ;;
+		esac
+		echo "create pppoe client $wan host-uniq 1 name $l3$ifname_opt username $PPPOE_USER password $PPPOE_PASS use-peer-dns add-default-route4$([ "${IPV6_PD:-0}" = 1 ] && echo " add-default-route6") ip4-hint-file $STATE/$l3.ip4"
 	elif [ "$WAN_MODE" = dhcp ]; then
 		echo "set dhcp client intfc $wan hostname $(hostname -s)"
 	else

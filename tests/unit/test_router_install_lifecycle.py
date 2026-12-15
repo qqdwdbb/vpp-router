@@ -849,6 +849,13 @@ IPV6_PD=1; gen_router_vpp
         self.assertIn(' use-peer-dns add-default-route4 ip4-hint-file /var/lib/vpp-router/pppoe0.ip4\n', disabled.stdout)
         self.assertNotIn('add-default-route6', disabled.stdout)
         self.assertNotIn('dhcp6 pd client', disabled.stdout)
+        # The raw PADT on exit needs the kernel NIC: AF_PACKET (and mlx) keep it, DPDK does not.
+        self.assertIn('create pppoe client host-eth0.100 host-uniq 1 name pppoe0 linux-ifname eth0 username', result.stdout)
+        dpdk = self.run_shell(['gen_router_vpp', 'wan_l3'], body.replace(
+            'N_KIND=(afp); N_IF=(eth0); V_NAME=(host-eth0)', 'N_KIND=(dpdk); N_IF=(eth0); V_NAME=(wan0)'))
+        self.assertEqual(dpdk.returncode, 0, dpdk.stderr)
+        self.assertIn('create pppoe client wan0.100 host-uniq 1 name pppoe0 username', dpdk.stdout)
+        self.assertNotIn('linux-ifname', dpdk.stdout)
 
     def test_lan_macs_are_pinned_before_dhcp6_too(self):
         """VPP's DUID takes the first Ethernet interface's MAC, which may be a LAN NIC."""
