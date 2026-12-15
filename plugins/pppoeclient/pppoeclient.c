@@ -81,6 +81,19 @@ pppoeclient_is_wildcard_client (const pppoeclient_t *c)
 
 static int send_pppoe_pkt (pppoeclient_main_t *pem, pppoeclient_t *c, u8 packet_code,
 			   u16 session_id, int is_broadcast);
+
+/* Whether the device class drives an existing Linux interface (AF_PACKET,
+ * AF_XDP, RDMA), so that interface's name is always there to be found. */
+static int
+pppoeclient_on_linux_netdev (vnet_main_t *vnm, vnet_hw_interface_t *hw)
+{
+  vnet_device_class_t *dc = vnet_get_device_class (vnm, hw->dev_class_index);
+  if (!dc || !dc->name)
+    return 0;
+  return !strcmp (dc->name, "af-packet") || !strcmp (dc->name, "AF_XDP interface") ||
+	 !strcmp (dc->name, "RDMA interface");
+}
+
 static int pppoeclient_get_linux_ifname (vnet_main_t *vnm, u32 sw_if_index, char *buf,
 					 size_t buf_len, u8 noisy);
 static void pppoeclient_control_event_capture_raw_tags (pppoeclient_control_event_t *event,
@@ -811,8 +824,16 @@ pppoeclient_save_session_to_file (pppoeclient_t *c)
 					     sizeof (linux_ifname), 1) == 0)
 	snprintf (c->linux_ifname, sizeof (c->linux_ifname), "%s", linux_ifname);
       else
-	vlib_log (VLIB_LOG_LEVEL_ERR, pppoeclient_log_class,
-		  "save_session: get_linux_ifname FAILED for sw_if_index %u", c->sw_if_index);
+	/* Without a name the exit PADT is not sent raw and the next start
+	 * ends the session through VPP from this file. Normal for DPDK (no
+	 * kernel netdev while VPP runs); a fault for the drivers that open a
+	 * Linux interface, which always has one. */
+	vlib_log (pppoeclient_on_linux_netdev (vnm, hw) ? VLIB_LOG_LEVEL_ERR :
+							  VLIB_LOG_LEVEL_DEBUG,
+		  pppoeclient_log_class,
+		  "save_session: no Linux interface name for sw_if_index %u; "
+		  "the next start ends this session",
+		  c->sw_if_index);
     }
   else
     vlib_log (VLIB_LOG_LEVEL_ERR, pppoeclient_log_class,
